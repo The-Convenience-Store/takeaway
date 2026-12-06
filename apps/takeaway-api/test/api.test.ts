@@ -363,6 +363,38 @@ describe("live calls", () => {
     expect(await ledger("usr_ai", 1)).toEqual([["usage", "ai_tokens", 75]]);
   });
 
+  it("send a bearer token to a provider other than Anthropic", async () => {
+    let sent:
+      | { url: string; auth: string | null; key: string | null }
+      | undefined;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const headers = new Headers(init?.headers);
+      sent = {
+        url: String(input),
+        auth: headers.get("authorization"),
+        key: headers.get("x-api-key"),
+      };
+      return new Response("", {
+        headers: { "content-type": "text/event-stream" },
+      });
+    });
+    const before = env.LLM_BASE_URL;
+    env.LLM_BASE_URL = "https://openrouter.ai/api/v1";
+    const res = await call("/llm/messages", {
+      method: "POST",
+      claims: { sub: "usr_router", scope: "takeaway:write" },
+      body: JSON.stringify({ messages: [{ role: "user", content: "Hi" }] }),
+    }).finally(() => {
+      env.LLM_BASE_URL = before;
+    });
+    expect(res.status).toBe(200);
+    expect(sent).toEqual({
+      url: "https://openrouter.ai/api/v1/messages",
+      auth: "Bearer ant_test",
+      key: null,
+    });
+  });
+
   it("refuse the model when no AI tokens are left", async () => {
     const upstream = vi.spyOn(globalThis, "fetch");
     const res = await call("/llm/messages", {

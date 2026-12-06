@@ -13,7 +13,9 @@ declare namespace Cloudflare {
     PLATFORM_JWKS: string;
     AUDIENCE: string;
     DEEPGRAM_API_KEY: string;
-    ANTHROPIC_API_KEY: string;
+    LLM_API_KEY: string;
+    /** Where Anthropic Messages API requests go. Defaults to Anthropic itself. */
+    LLM_BASE_URL?: string;
     /** The model behind hosted summaries and chat. */
     LLM_MODEL: string;
     USERS: DurableObjectNamespace<import("./index").UserState>;

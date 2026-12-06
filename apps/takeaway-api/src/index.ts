@@ -422,11 +422,17 @@ async function llm(
     body.tools = body.tools.filter(
       (tool) => !tool?.type || tool.type === "custom",
     );
-  const upstream = await fetch("https://api.anthropic.com/v1/messages", {
+  // Any provider that speaks the Anthropic Messages API. Anthropic takes x-api-key, others a bearer token.
+  const base = env.LLM_BASE_URL || "https://api.anthropic.com/v1";
+  const auth: Record<string, string> =
+    new URL(base).hostname === "api.anthropic.com"
+      ? { "x-api-key": env.LLM_API_KEY }
+      : { authorization: `Bearer ${env.LLM_API_KEY}` };
+  const upstream = await fetch(`${base}/messages`, {
     method: "POST",
     headers: {
       "content-type": "application/json",
-      "x-api-key": env.ANTHROPIC_API_KEY,
+      ...auth,
       "anthropic-version": "2023-06-01",
     },
     body: JSON.stringify(body),

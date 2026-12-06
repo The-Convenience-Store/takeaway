@@ -53,7 +53,7 @@ export default defineConfig({
           }),
           TEST_SIGNING_KEY: JSON.stringify({ kty, crv, x, y, d, kid: "test1" }),
           DEEPGRAM_API_KEY: "dg_test",
-          ANTHROPIC_API_KEY: "ant_test",
+          LLM_API_KEY: "ant_test",
           LLM_MODEL: "claude-opus-5-5",
         },
         workers: [

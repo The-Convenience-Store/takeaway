@@ -24,6 +24,7 @@ Everything below is read in `src/index.ts` and typed in `src/env.d.ts`. `wrangle
 | `PLATFORM_ISSUER` | The address of the account service. A token's `iss` must match it |
 | `AUDIENCE` | The address a token must be made for. A token's `aud` must match it. Build or run the Mac app with `TAKEAWAY_AUDIENCE` set to the same value |
 | `LLM_MODEL` | The model id used for hosted summaries and chat. It replaces whatever model a request names |
+| `LLM_BASE_URL` | Where summary and chat requests go. Any provider that speaks the Anthropic Messages API works, such as `https://api.anthropic.com/v1` or `https://openrouter.ai/api/v1`. Defaults to Anthropic |
 | `PLATFORM_JWKS` | The account service's public signing keys, as JWKS JSON. Tokens are checked against these. Set it in your own copy of the config, or in `.dev.vars` locally |
 
 ### Secrets
@@ -31,7 +32,7 @@ Everything below is read in `src/index.ts` and typed in `src/env.d.ts`. `wrangle
 | Name | What it is for |
 | --- | --- |
 | `DEEPGRAM_API_KEY` | The key for the speech provider |
-| `ANTHROPIC_API_KEY` | The key for the model provider |
+| `LLM_API_KEY` | The key for the model provider at `LLM_BASE_URL` |
 
 Set them with `wrangler secret put <NAME>` when deployed, and in `.dev.vars` locally. No value is in this repository.
 
