@@ -1,0 +1,52 @@
+[package]
+name = "speech-client"
+version = "0.0.1"
+edition = "2024"
+
+[features]
+default = []
+local = ["takeaway-audio-utils", "takeaway-transcribe-soniqo", "takeaway-transcribe-speechanalyzer", "hound"]
+
+[dependencies]
+soniox = { workspace = true }
+takeaway-audio-utils = { workspace = true, optional = true }
+takeaway-http = { workspace = true }
+takeaway-language = { workspace = true }
+takeaway-observability = { workspace = true }
+takeaway-transcribe-soniqo = { workspace = true, optional = true }
+takeaway-transcribe-speechanalyzer = { workspace = true, optional = true }
+takeaway-user-error = { workspace = true }
+takeaway-ws-client = { workspace = true }
+
+openai-transcription = { workspace = true }
+speech-interface = { workspace = true }
+
+base64 = { workspace = true }
+bytes = { workspace = true }
+futures-util = { workspace = true }
+hound = { workspace = true, optional = true }
+reqwest = { workspace = true, features = ["json", "multipart", "stream"] }
+reqwest-middleware = { workspace = true, features = ["json", "multipart"] }
+reqwest-tracing = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+strum = { workspace = true, features = ["derive"] }
+tempfile = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["fs", "io-util"] }
+tokio-stream = { workspace = true }
+tracing = { workspace = true }
+url = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }
+
+[dev-dependencies]
+takeaway-audio-utils = { workspace = true }
+takeaway-data = { workspace = true }
+
+deepgram = { workspace = true, features = ["listen"] }
+rodio = { workspace = true }
+tokio = { workspace = true }
+tokio-stream = { workspace = true }
+tokio-tungstenite = { workspace = true }
+tracing-subscriber = { workspace = true }
+wiremock = { workspace = true }

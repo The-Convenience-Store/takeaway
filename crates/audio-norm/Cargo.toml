@@ -1,0 +1,20 @@
+[package]
+name = "audio-norm"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+audioadapter-buffers = "2.0"
+takeaway-afconvert = { workspace = true }
+takeaway-audio-utils = { workspace = true }
+takeaway-mp3 = { workspace = true }
+takeaway-resampler = { workspace = true }
+
+opusic-sys = { version = "0.7.9", default-features = false, features = ["bundled"] }
+rodio = { workspace = true, features = ["symphonia-all"] }
+symphonia = { version = "0.5.5", default-features = false, features = ["mkv", "ogg"] }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+assert_fs = "1"
+takeaway-data = { workspace = true }

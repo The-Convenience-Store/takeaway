@@ -1,0 +1,17 @@
+[package]
+name = "template-eval"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+askama = { workspace = true }
+libtest-mimic = "0.8.1"
+markdown = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+takeaway-openrouter = { workspace = true }
+tokio = { workspace = true, features = ["rt"] }
+
+[dev-dependencies]
+insta = { workspace = true }
+takeaway-askama-utils = { workspace = true }

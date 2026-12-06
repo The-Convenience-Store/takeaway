@@ -1,0 +1,17 @@
+[package]
+name = "transcript"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+speech-interface = { workspace = true }
+
+json-patch = "4.1"
+regex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+specta = { workspace = true, features = ["serde_json"] }
+takeaway-audio = { workspace = true }
+takeaway-template-app = { workspace = true }
+thiserror = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }

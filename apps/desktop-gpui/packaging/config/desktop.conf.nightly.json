@@ -1,0 +1,30 @@
+{
+  "productName": "Takeaway Nightly",
+  "mainBinaryName": "takeaway-nightly",
+  "identifier": "ai.theconveniencestore.takeaway.nightly",
+  "deepLink": {
+    "schemes": ["takeaway-nightly"]
+  },
+  "updater": {
+    "active": false,
+    "endpoints": []
+  },
+  "bundle": {
+    "icon": [
+      "icons/staging/32x32.png",
+      "icons/staging/128x128.png",
+      "icons/staging/128x128@2x.png",
+      "icons/staging/icon.icns",
+      "icons/staging/icon.ico"
+    ],
+    "macOS": {
+      "files": {
+        "Resources/mlx-swift_Cmlx.bundle/default.metallib": "resources/mlx.metallib",
+        "Resources/AppIcon.icns": "resources/staging/AppIcon.icns"
+      },
+      "dmg": {
+        "background": "assets/dmg-background-staging.png"
+      }
+    }
+  }
+}

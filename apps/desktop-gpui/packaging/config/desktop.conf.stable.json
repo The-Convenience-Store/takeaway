@@ -1,0 +1,26 @@
+{
+  "productName": "Takeaway",
+  "mainBinaryName": "takeaway",
+  "identifier": "ai.theconveniencestore.takeaway.stable",
+  "bundle": {
+    "icon": [
+      "icons/stable/32x32.png",
+      "icons/stable/128x128.png",
+      "icons/stable/128x128@2x.png",
+      "icons/stable/icon.icns",
+      "icons/stable/icon.ico"
+    ],
+    "macOS": {
+      "files": {
+        "Resources/AppIcon.icns": "resources/stable/AppIcon.icns"
+      }
+    }
+  },
+  "deepLink": {
+    "schemes": ["takeaway"]
+  },
+  "updater": {
+    "active": false,
+    "endpoints": []
+  }
+}

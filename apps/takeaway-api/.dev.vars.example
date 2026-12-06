@@ -1,0 +1,6 @@
+# Copy to .dev.vars for `wrangler dev` beside a local account service.
+PLATFORM_ISSUER=http://localhost:8790
+# The account service's public signing keys, as JWKS JSON.
+PLATFORM_JWKS={"keys":[]}
+DEEPGRAM_API_KEY=
+ANTHROPIC_API_KEY=

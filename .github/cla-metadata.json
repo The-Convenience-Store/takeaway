@@ -1,0 +1,28 @@
+{
+  "name": {
+    "title": "Full name",
+    "type": "string",
+    "githubKey": "name",
+    "required": true
+  },
+  "email": {
+    "title": "Email",
+    "type": "string",
+    "githubKey": "email",
+    "required": true
+  },
+  "category": {
+    "title": "How do you sign?",
+    "type": {
+      "enum": [
+        "I am signing on behalf of myself.",
+        "I am signing on behalf of my employer or another organization."
+      ]
+    },
+    "required": true
+  },
+  "organization": {
+    "title": "Organization's legal name, if you sign on its behalf",
+    "type": "string"
+  }
+}

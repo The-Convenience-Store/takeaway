@@ -1,0 +1,28 @@
+// Copy to wrangler.staging.local.jsonc (gitignored) and fill in the account service's staging values.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "takeaway-api-staging",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true, // staging has no custom domain, and the Mac app must reach it
+  "preview_urls": false,
+  "vars": {
+    "PLATFORM_ISSUER": "https://REPLACE_WITH_STAGING_ISSUER",
+    "AUDIENCE": "https://takeaway.example.com",
+    "LLM_MODEL": "claude-opus-5-5",
+    "PLATFORM_JWKS": "{\"keys\":[]}",
+  },
+  "kv_namespaces": [{ "binding": "PLATFORM_REVOCATIONS", "id": "REPLACE_WITH_STAGING_REVOCATIONS_KV_ID" }],
+  "durable_objects": { "bindings": [{ "name": "USERS", "class_name": "UserState" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["UserState"] }],
+  "services": [
+    {
+      "binding": "PLATFORM",
+      "service": "platform-metering-staging",
+      "entrypoint": "AppApi",
+      "props": { "app": "takeaway" },
+    },
+  ],
+  "queues": { "producers": [{ "binding": "PLATFORM_LEDGER", "queue": "platform-ledger-takeaway-staging" }] },
+  "observability": { "enabled": true, "redact_query_string": true },
+}

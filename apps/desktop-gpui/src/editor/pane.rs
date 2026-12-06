@@ -1,0 +1,5594 @@
+mod conflict;
+
+use std::{
+    cell::{Cell, RefCell},
+    collections::{HashMap, HashSet},
+    ops::Range,
+    rc::Rc,
+    sync::Arc,
+};
+
+use desktop_runtime::{
+    AttachmentId, CancellationToken, DocumentId, DocumentSnapshot, DocumentWatchEvent, HumanId,
+    ServiceError,
+};
+use futures::{StreamExt, channel::oneshot};
+use gpui::{
+    App, ClipboardItem, Context, DispatchPhase, ElementInputHandler, Entity, EventEmitter,
+    FocusHandle, Focusable, ListAlignment, ListOffset, ListState, MouseButton, Pixels, Point,
+    SharedString, Subscription, Window, accesskit, canvas, div, list, prelude::*, px,
+};
+
+use super::{
+    clipboard,
+    document::{
+        Document, EditResult, MAX_IMAGE_WIDTH, MIN_IMAGE_WIDTH, image_accessible_label, image_width,
+    },
+    find::FindOptions,
+    holds::NoteHolds,
+    menu::{
+        BlockCommand, EditorRequest, MentionCandidate, MentionMenu, MentionResults, MentionTarget,
+        SlashMenu,
+    },
+    model::{EditorModel, Selection},
+    persistence::{ApplyMergeOutcome, Flush, JournalStatus, RebaseOutcome, SaveEvent, SaveJournal},
+    sequence::Measured,
+    surface::{self, BlockStyle, ProjectedBlock, RowPlace, VisibleLayout},
+};
+use crate::{
+    contracts::{EditorEvent, EditorInit, LaneContext},
+    platform::spellcheck::SpellChecker,
+    ui::{
+        a11y::Accessible,
+        caret::Caret,
+        input::{InputEvent, TextInput, TitleToEditorAction},
+        theme::theme,
+    },
+};
+
+const REMOTELY_DELETED_MESSAGE: &str =
+    "This document was removed remotely; local content retained.";
+const EXTERNAL_AVAILABLE_MESSAGE: &str = "A remote revision is available. Your draft and composition are retained; resolve before saving.";
+const WATCH_STOPPED_PREFIX: &str = "Document watch stopped:";
+const SYNC_PROJECTION_MAX_UNITS: usize = 4_096;
+const ACTIVE_SYNC_PROJECTION_MAX_UNITS: usize = 32_768;
+
+#[derive(Clone, Debug)]
+pub(super) enum PendingWatchUpdate {
+    Revision(DocumentSnapshot),
+    Deleted { observed_seq: Option<u64> },
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct ExternalRevision {
+    pub(super) generation: u64,
+    pub(super) snapshot: DocumentSnapshot,
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum ConflictRemote {
+    Loading,
+    LoadFailed,
+    Ready(ExternalRevision),
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum SyncState {
+    Clean,
+    ExternalUpdateDeferred(ExternalRevision),
+    Dirty {
+        external: Option<ExternalRevision>,
+    },
+    SaveError {
+        external: Option<ExternalRevision>,
+    },
+    SaveConflict {
+        generation: u64,
+        remote: ConflictRemote,
+    },
+    RemotelyDeleted {
+        dirty: bool,
+        observed_seq: Option<u64>,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum DocumentLifecycle {
+    Loading {
+        pending_watch: Option<PendingWatchUpdate>,
+        watch_error: Option<String>,
+    },
+    LoadFailed,
+    Loaded(SyncState),
+}
+
+#[derive(Default)]
+struct AttachmentImportState {
+    importing_epoch: Option<u64>,
+    pending_insert: Option<(u64, Vec<super::AttachmentPreview>)>,
+}
+
+impl AttachmentImportState {
+    fn clear(&mut self) {
+        self.importing_epoch = None;
+        self.pending_insert = None;
+    }
+}
+
+struct DropImportContext {
+    epoch: u64,
+    document_id: DocumentId,
+    revision: u64,
+    source: Arc<str>,
+    target: Option<DropTarget>,
+}
+
+pub struct EditorPane {
+    pub context: LaneContext,
+    pub init: EditorInit,
+    pub(super) pending_composition_publish: bool,
+    pub(super) model: Option<EditorModel>,
+    pub(super) focus: FocusHandle,
+    pub(super) caret: Entity<Caret>,
+    pub(super) journal: Option<SaveJournal>,
+    pub(super) lifecycle: DocumentLifecycle,
+    pub(super) message: String,
+    pub(super) list: ListState,
+    list_count: usize,
+    pub(super) projection: HashMap<u64, Arc<ProjectedBlock>>,
+    pub(super) projecting: HashSet<u64>,
+    pub(super) layouts: HashMap<u64, VisibleLayout>,
+    pub(super) slash: Option<SlashMenu>,
+    pub(super) slash_dismissed: Option<usize>,
+    placeholder: Option<SharedString>,
+    /// The note title shown as the first H1.
+    title: Option<SharedString>,
+    pub(super) mention: Option<MentionMenu>,
+    mention_results: MentionResults,
+    mention_enabled: bool,
+    external_mention_provider: bool,
+    mention_cancel: Option<CancellationToken>,
+    focused: bool,
+    /// Whether edits are refused: while `locked`, remotely deleted, or while a deletion holds the note.
+    pub(super) read_only: bool,
+    /// Set by `set_read_only`, for a quit, a closing window or a brief being written.
+    locked: bool,
+    dragging: bool,
+    drag_mode: EditorDragMode,
+    drag_position: Option<Point<Pixels>>,
+    drag_scroll: Option<gpui::Task<()>>,
+    pub(super) wrap_end: bool,
+    pub(super) preferred_x: Option<Pixels>,
+    pub(super) viewport: Option<gpui::Bounds<Pixels>>,
+    pending_reveal: Option<usize>,
+    clipboard_generation: u64,
+    pub(super) external_generation: u64,
+    in_flight_external_reload: Option<ExternalRevision>,
+    watch_cancel: CancellationToken,
+    pub(super) link_input: Option<LinkEditor>,
+    attachment_service: Option<super::AttachmentService>,
+    pub(super) attachment_epoch: u64,
+    attachment_cancel: CancellationToken,
+    /// Rendered after the last block, inside the same scroll.
+    footer: Option<gpui::AnyView>,
+    attachment_previews: HashMap<String, Result<super::AttachmentPreview, String>>,
+    attachment_loading: HashSet<String>,
+    attachment_import: AttachmentImportState,
+    #[cfg(test)]
+    attachment_tasks_pending: usize,
+    pub(super) find: Option<Found>,
+    /// A find match to scroll to the viewport's center once laid out.
+    find_center: Option<usize>,
+    /// Where a dragged note, block, or file would land.
+    pub(super) drop_cursor: Option<DropTarget>,
+    /// True when showing a block-level horizontal drop indicator rather than an inline caret.
+    drop_block_mode: bool,
+    /// The dragged files are one audio file, which the note takes as its recording instead.
+    drop_declined: bool,
+    /// The image under the pointer and the clicked (node-selected) image, by node id.
+    hovered_image: Option<u64>,
+    pub(super) selected_image: Option<(usize, u64)>,
+    /// Each painted image's rendered width, outer container width, and outer bounds.
+    image_widths: HashMap<u64, Pixels>,
+    pub(super) image_container_widths: HashMap<u64, Pixels>,
+    pub(super) image_bounds: HashMap<u64, (usize, gpui::Bounds<Pixels>)>,
+    pub(super) resize: Option<ImageResize>,
+    /// Native spellcheck backend, per-row misspelling cache, and right-click context menu.
+    spell_checker: Arc<dyn SpellChecker>,
+    spell_cache: HashMap<u64, (SpellRowKey, Vec<Range<usize>>)>,
+    pub(super) spell_pending: HashMap<u64, SpellRowKey>,
+    pub(super) spell_generation: u64,
+    pub(super) spell_menu: Option<SpellMenu>,
+    /// Shared per-frame layout snapshot read by `a11y_synthetic_children` right after prepaint.
+    a11y_layouts: Rc<RefCell<HashMap<u64, VisibleLayout>>>,
+    a11y_scale: Rc<Cell<f32>>,
+    pub(super) a11y_map: Rc<RefCell<super::accessibility::A11yEditorMap>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum EditorDragMode {
+    #[default]
+    Character,
+    Word(Range<usize>),
+    Block(Range<usize>),
+}
+
+pub(super) struct LinkEditor {
+    pub(super) input: Entity<TextInput>,
+    _subscriptions: Vec<Subscription>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum DropTarget {
+    Caret(usize),
+    BlockBoundary(usize),
+}
+
+impl DropTarget {
+    fn position(self) -> usize {
+        match self {
+            Self::Caret(position) | Self::BlockBoundary(position) => position,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct SpellRowKey {
+    kind: String,
+    text: SharedString,
+    excluded: Vec<Range<usize>>,
+}
+
+fn spell_row_key(row: &surface::Row) -> Option<SpellRowKey> {
+    if row.kind == "codeBlock" || row.kind == "horizontalRule" || row.text.trim().is_empty() {
+        return None;
+    }
+    let excluded = row
+        .spans
+        .iter()
+        .filter(|span| {
+            span.atom
+                || span
+                    .marks
+                    .iter()
+                    .any(|mark| matches!(mark["type"].as_str(), Some("code" | "link")))
+        })
+        .map(|span| span.bytes.clone())
+        .collect();
+    Some(SpellRowKey {
+        kind: row.kind.clone(),
+        text: row.text.clone(),
+        excluded,
+    })
+}
+
+pub(super) struct SpellMenu {
+    pub(super) doc_range: Range<usize>,
+    pub(super) revision: u64,
+    pub(super) word: String,
+    pub(super) suggestions: Vec<String>,
+    pub(super) position: Point<Pixels>,
+    pub(super) selected: usize,
+}
+
+impl SpellMenu {
+    pub(super) fn item_count(&self) -> usize {
+        self.suggestions.len() + 2
+    }
+}
+
+/// An image being resized from one of its handles.
+pub(super) struct ImageResize {
+    pub(super) id: u64,
+    pub(super) start: usize,
+    pub(super) left: bool,
+    pub(super) origin: Pixels,
+    pub(super) initial: Pixels,
+    pub(super) max: Pixels,
+    /// The drag's width in pixels; it becomes a percentage of the column on release.
+    pub(super) width: Pixels,
+}
+
+/// The note's find query and its matches in the current document.
+pub(super) struct Found {
+    query: String,
+    options: FindOptions,
+    active: usize,
+    pub(super) matches: Vec<std::ops::Range<usize>>,
+    /// The document root the matches were computed for.
+    root: usize,
+}
+
+impl EditorPane {
+    pub fn new(
+        context: LaneContext,
+        init: EditorInit,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::create(context, init, None, window, cx)
+    }
+
+    /// A summary editor: `title` leads the document as its first H1 (added for display
+    /// only; stored bytes change on the first edit).
+    pub fn titled(
+        context: LaneContext,
+        init: EditorInit,
+        title: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::create(context, init, Some(title), window, cx)
+    }
+
+    fn create(
+        context: LaneContext,
+        init: EditorInit,
+        title: Option<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        // An editor opened while its note is held, such as a summary shown during a deletion's
+        // save, starts read-only too.
+        let read_only = NoteHolds::held(cx, &init.session_id);
+        cx.observe_global::<NoteHolds>(|this, cx| this.apply_read_only(cx))
+            .detach();
+        let focus = cx.focus_handle().tab_stop(true);
+        cx.on_focus(&focus, window, |this, _, _| this.focused = true)
+            .detach();
+        cx.on_blur(&focus, window, |this, _, cx| {
+            this.focused = false;
+            this.resize = None;
+            this.dragging = false;
+            this.drag_scroll = None;
+            this.spell_menu = None;
+            this.dismiss_mention();
+            this.maybe_load_deferred_external(cx);
+            cx.notify();
+        })
+        .detach();
+        focus.focus(window, cx);
+        let caret = Caret::new(&focus, window, cx);
+        let watch_cancel = CancellationToken::new();
+        let (sender, mut receiver) = futures::channel::mpsc::channel(1);
+        cx.background_executor()
+            .spawn(super::services::watch(
+                context.runtime.clone(),
+                init.document.id.clone(),
+                watch_cancel.clone(),
+                sender,
+            ))
+            .detach();
+        // The window's focus decides whether a remote revision waits: the `focused` flag is
+        // not updated while the editor is off screen.
+        cx.spawn_in(window, async move |entity, cx| {
+            while let Some(result) = receiver.next().await {
+                if entity
+                    .update_in(cx, |this, window, cx| {
+                        this.handle_watch_result(result, window, cx);
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+        let runtime = context.runtime.clone();
+        let snapshot = init.document.clone();
+        let display_title = title.clone();
+        let load = cx.background_executor().spawn(async move {
+            let (snapshot, latest_on_load) =
+                if snapshot.observed_seq.is_none() && !snapshot.is_unsaved() {
+                    match runtime
+                        .load_document(
+                            snapshot.id.clone(),
+                            Some(snapshot.session_id.clone()),
+                            CancellationToken::new(),
+                        )
+                        .ok()
+                    {
+                        Some(reply) => match reply.receive().await {
+                            Ok(Some(live)) if live.same_revision_content(&snapshot) => (live, None),
+                            Ok(Some(live)) => {
+                                let mut base = snapshot;
+                                base.observed_seq = Some(0);
+                                (base, Some(live))
+                            }
+                            _ => (snapshot, None),
+                        },
+                        None => (snapshot, None),
+                    }
+                } else {
+                    (snapshot, None)
+                };
+            let body: Arc<str> = match snapshot.body_format.as_ref() {
+                "prosemirror_json" => normalize_stored_prosemirror(snapshot.body.clone()),
+                // Imported Markdown is decoded for display; the first edit saves
+                // ProseMirror JSON in its place.
+                "markdown" => takeaway_tiptap::md_to_tiptap_json(&snapshot.body)?
+                    .to_string()
+                    .into(),
+                format => {
+                    return Err(format!(
+                        "Unsupported stored format: {format}. Original bytes retained read-only."
+                    ));
+                }
+            };
+            let mut document = Document::parse(with_title(body, display_title.as_deref()))?;
+            document.ensure_image_trailing_paragraphs();
+            let (journal, events) = SaveJournal::start(runtime, snapshot.clone())
+                .await
+                .map_err(|error| error.to_string())?;
+            Ok((document, snapshot, latest_on_load, journal, events))
+        });
+        cx.spawn_in(window, async move |entity, cx| {
+            let loaded = load.await;
+            let mut events = None;
+            let _ = entity.update_in(cx, |this, window, cx| {
+                let (pending_watch, watch_error) = match &mut this.lifecycle {
+                    DocumentLifecycle::Loading {
+                        pending_watch,
+                        watch_error,
+                    } => (pending_watch.take(), watch_error.take()),
+                    _ => (None, None),
+                };
+                match loaded {
+                    Ok((document, loaded_snapshot, latest_on_load, journal, receiver)) => {
+                        if this.init.document.same_revision_content(&loaded_snapshot)
+                            && this.init.document.observed_seq.is_none()
+                        {
+                            this.init.document.observed_seq = loaded_snapshot.observed_seq;
+                        }
+                        let pending_watch = match (pending_watch, latest_on_load) {
+                            (
+                                Some(PendingWatchUpdate::Deleted {
+                                    observed_seq: del_seq,
+                                }),
+                                Some(live),
+                            ) => {
+                                if is_snapshot_newer_than_deletion(
+                                    &live,
+                                    del_seq,
+                                    &this.init.document,
+                                ) {
+                                    Some(PendingWatchUpdate::Revision(live))
+                                } else {
+                                    Some(PendingWatchUpdate::Deleted {
+                                        observed_seq: del_seq,
+                                    })
+                                }
+                            }
+                            (
+                                Some(PendingWatchUpdate::Deleted {
+                                    observed_seq: del_seq,
+                                }),
+                                None,
+                            ) => {
+                                if del_seq.is_some_and(|del| {
+                                    this.init
+                                        .document
+                                        .observed_seq
+                                        .is_some_and(|base| del <= base)
+                                }) {
+                                    None
+                                } else {
+                                    Some(PendingWatchUpdate::Deleted {
+                                        observed_seq: del_seq,
+                                    })
+                                }
+                            }
+                            (Some(PendingWatchUpdate::Revision(pending)), Some(live)) => {
+                                let chosen = if live.is_newer_than(&pending) {
+                                    live
+                                } else {
+                                    pending
+                                };
+                                Some(PendingWatchUpdate::Revision(chosen))
+                            }
+                            (Some(PendingWatchUpdate::Revision(pending)), None) => {
+                                Some(PendingWatchUpdate::Revision(pending))
+                            }
+                            (None, Some(live)) => Some(PendingWatchUpdate::Revision(live)),
+                            (None, None) => None,
+                        };
+                        this.list_count = document.root.children.render_blocks();
+                        let mut model = EditorModel::new(document);
+                        this.journal = Some(journal);
+                        events = Some(receiver);
+                        match pending_watch {
+                            Some(PendingWatchUpdate::Deleted { observed_seq }) => {
+                                this.lifecycle =
+                                    DocumentLifecycle::Loaded(SyncState::RemotelyDeleted {
+                                        dirty: false,
+                                        observed_seq,
+                                    });
+                                this.read_only = true;
+                                model.read_only = true;
+                                this.model = Some(model);
+                                this.reset_list(cx);
+                                this.message = REMOTELY_DELETED_MESSAGE.into();
+                                this.apply_read_only(cx);
+                            }
+                            Some(PendingWatchUpdate::Revision(snapshot)) => {
+                                this.lifecycle = DocumentLifecycle::Loaded(SyncState::Clean);
+                                this.model = Some(model);
+                                this.apply_read_only(cx);
+                                this.reset_list(cx);
+                                if let Some(error) = watch_error {
+                                    this.message = format!("{WATCH_STOPPED_PREFIX} {error}");
+                                } else {
+                                    this.message.clear();
+                                }
+                                this.apply_external_revision(snapshot, window, cx);
+                            }
+                            None => {
+                                this.lifecycle = DocumentLifecycle::Loaded(SyncState::Clean);
+                                this.model = Some(model);
+                                this.apply_read_only(cx);
+                                this.reset_list(cx);
+                                if let Some(error) = watch_error {
+                                    this.message = format!("{WATCH_STOPPED_PREFIX} {error}");
+                                } else {
+                                    this.message.clear();
+                                }
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        this.lifecycle = DocumentLifecycle::LoadFailed;
+                        this.message = error;
+                    }
+                }
+                cx.notify();
+            });
+            if let Some(mut events) = events {
+                while let Some(event) = events.next().await {
+                    if entity
+                        .update_in(cx, |this, window, cx| {
+                            this.focused = this.focus.is_focused(window);
+                            this.handle_save_event(event, cx);
+                            cx.notify();
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            }
+        })
+        .detach();
+        Self {
+            context,
+            init,
+            pending_composition_publish: false,
+            focus,
+            model: None,
+            journal: None,
+            lifecycle: DocumentLifecycle::Loading {
+                pending_watch: None,
+                watch_error: None,
+            },
+            message: String::new(),
+            list: ListState::new(0, ListAlignment::Top, px(400.)),
+            list_count: 0,
+            projection: HashMap::new(),
+            projecting: HashSet::new(),
+            layouts: HashMap::new(),
+            slash: None,
+            slash_dismissed: None,
+            placeholder: Some("Start writing...".into()),
+            title,
+            mention: None,
+            mention_results: MentionResults::default(),
+            mention_enabled: true,
+            external_mention_provider: false,
+            mention_cancel: None,
+            focused: true,
+            caret,
+            read_only,
+            locked: false,
+            dragging: false,
+            drag_mode: EditorDragMode::Character,
+            drag_position: None,
+            drag_scroll: None,
+            wrap_end: false,
+            preferred_x: None,
+            viewport: None,
+            pending_reveal: None,
+            clipboard_generation: 0,
+            external_generation: 0,
+            in_flight_external_reload: None,
+            watch_cancel,
+            link_input: None,
+            attachment_service: None,
+            attachment_epoch: 0,
+            attachment_cancel: CancellationToken::new(),
+            footer: None,
+            attachment_previews: HashMap::new(),
+            attachment_loading: HashSet::new(),
+            attachment_import: AttachmentImportState::default(),
+            #[cfg(test)]
+            attachment_tasks_pending: 0,
+            find: None,
+            find_center: None,
+            drop_cursor: None,
+            drop_block_mode: false,
+            drop_declined: false,
+            hovered_image: None,
+            selected_image: None,
+            image_widths: HashMap::new(),
+            image_container_widths: HashMap::new(),
+            image_bounds: HashMap::new(),
+            resize: None,
+            spell_checker: crate::platform::spellcheck::shared(),
+            spell_cache: HashMap::new(),
+            spell_pending: HashMap::new(),
+            spell_generation: 0,
+            spell_menu: None,
+            a11y_layouts: Rc::new(RefCell::new(HashMap::new())),
+            a11y_scale: Rc::new(Cell::new(1.0)),
+            a11y_map: Rc::new(RefCell::new(super::accessibility::A11yEditorMap::default())),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn set_spell_checker(&mut self, checker: Arc<dyn SpellChecker>, cx: &mut Context<Self>) {
+        self.spell_checker = checker;
+        self.invalidate_spellcheck();
+        cx.notify();
+    }
+
+    pub(super) fn record_row_layout(&mut self, layout: VisibleLayout, scale: f32) {
+        let id = layout.row.id;
+        self.a11y_scale.set(scale);
+        self.a11y_layouts.borrow_mut().insert(id, layout.clone());
+        self.layouts.insert(id, layout);
+    }
+
+    pub(super) fn layout_for(&self, position: usize) -> Option<&VisibleLayout> {
+        self.layouts.values().find(|layout| {
+            let row_start = layout.block_start + layout.row.start;
+            let row_end = layout.block_start + layout.row.position(layout.row.text.len());
+            (row_start..=row_end).contains(&position)
+        })
+    }
+
+    pub fn focus_at_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(model) = &mut self.model {
+            let start = model.document.first_caret();
+            model.select(Selection::caret(start));
+            self.wrap_end = false;
+            self.preferred_x = None;
+        }
+        self.selected_image = None;
+        self.focus.focus(window, cx);
+        Caret::reset_entity(&self.caret, cx);
+        self.reveal_caret();
+        cx.notify();
+    }
+
+    pub fn focus_at_pixel_width(
+        &mut self,
+        pixel_width: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(first) = self
+            .model
+            .as_ref()
+            .map(|model| model.document.first_caret())
+        {
+            let (target, wrap_end) = self
+                .layout_for(first)
+                .map(|layout| {
+                    let b = layout.layout.bounds();
+                    let lh = layout.layout.line_height();
+                    layout.position_with_affinity(gpui::point(
+                        b.left() + pixel_width.max(px(0.)),
+                        b.top() + lh / 2.,
+                    ))
+                })
+                .unwrap_or((first, false));
+            if let Some(model) = &mut self.model {
+                model.select(Selection::caret(target));
+            }
+            self.wrap_end = wrap_end;
+            self.preferred_x = None;
+        }
+        self.selected_image = None;
+        self.focus.focus(window, cx);
+        Caret::reset_entity(&self.caret, cx);
+        self.reveal_caret();
+        cx.notify();
+    }
+
+    pub fn transfer_from_title(
+        &mut self,
+        content: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.accept_title_transfer(content, cx) {
+            return false;
+        }
+        self.focus_at_start(window, cx);
+        true
+    }
+
+    fn accept_title_transfer(&mut self, content: &str, cx: &mut Context<Self>) -> bool {
+        if self.read_only {
+            return false;
+        }
+        let Some(model) = &mut self.model else {
+            return false;
+        };
+        if content.is_empty() {
+            return true;
+        }
+        let before = model.revision;
+        let result = model.insert_text_at_start(content);
+        let ok = result.is_ok();
+        self.edited(before, result, cx);
+        ok
+    }
+
+    fn invalidate_spellcheck(&mut self) {
+        self.spell_generation = self.spell_generation.wrapping_add(1);
+        self.spell_cache.clear();
+        self.spell_pending.clear();
+    }
+
+    fn schedule_spellcheck(&mut self, row: &Arc<surface::Row>, cx: &mut Context<Self>) {
+        if self.read_only || self.spell_checker.is_noop() {
+            return;
+        }
+        let Some(key) = spell_row_key(row) else {
+            return;
+        };
+        if self
+            .spell_cache
+            .get(&row.id)
+            .is_some_and(|(cached, _)| *cached == key)
+        {
+            return;
+        }
+        if self
+            .spell_pending
+            .get(&row.id)
+            .is_some_and(|pending| *pending == key)
+            || (!self.spell_pending.contains_key(&row.id) && self.spell_pending.len() >= 8)
+        {
+            return;
+        }
+        self.spell_pending.insert(row.id, key.clone());
+        let id = row.id;
+        let text = key.text.clone();
+        let excluded = key.excluded.clone();
+        let checker = self.spell_checker.clone();
+        let generation = self.spell_generation;
+        let job = cx.background_executor().spawn(async move {
+            checker
+                .check(&text)
+                .into_iter()
+                .map(|m| m.range)
+                .filter(|range| {
+                    !excluded
+                        .iter()
+                        .any(|ex| range.start < ex.end && ex.start < range.end)
+                })
+                .collect::<Vec<_>>()
+        });
+        cx.spawn(async move |entity, cx| {
+            let misspellings = job.await;
+            let _ = entity.update(cx, |this, cx| {
+                if this.spell_generation != generation {
+                    return;
+                }
+                if this.spell_pending.get(&id) != Some(&key) {
+                    return;
+                }
+                this.spell_pending.remove(&id);
+                if this.spell_cache.len() >= 256 {
+                    this.spell_cache.clear();
+                }
+                this.spell_cache.insert(id, (key, misspellings));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn row_misspellings(&self, row_id: u64) -> Vec<Range<usize>> {
+        if self.read_only {
+            return Vec::new();
+        }
+        let Some((cached_key, ranges)) = self.spell_cache.get(&row_id) else {
+            return Vec::new();
+        };
+        let Some(layout) = self.layouts.get(&row_id) else {
+            return Vec::new();
+        };
+        let Some(current_key) = spell_row_key(&layout.row) else {
+            return Vec::new();
+        };
+        if *cached_key != current_key {
+            return Vec::new();
+        }
+        let marked_bytes = self
+            .model
+            .as_ref()
+            .and_then(EditorModel::marked_range)
+            .and_then(|marked| {
+                let row_start = layout.block_start + layout.row.start;
+                let row_end = layout.block_start + layout.row.position(layout.row.text.len());
+                if marked.end <= row_start || marked.start >= row_end {
+                    return None;
+                }
+                let a = layout
+                    .row
+                    .byte(marked.start.max(row_start) - layout.block_start)?;
+                let b = layout
+                    .row
+                    .byte(marked.end.min(row_end) - layout.block_start)?;
+                (a < b).then_some(a..b)
+            });
+        ranges
+            .iter()
+            .filter(|r| {
+                r.end <= layout.row.text.len()
+                    && !marked_bytes
+                        .as_ref()
+                        .is_some_and(|m| r.start < m.end && m.start < r.end)
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn open_spell_menu(&mut self, click: Point<Pixels>, cx: &mut Context<Self>) -> bool {
+        self.spell_menu = None;
+        if self.read_only {
+            return false;
+        }
+        let Some(layout) = self
+            .layouts
+            .values()
+            .find(|l| l.layout.bounds().contains(&click))
+            .cloned()
+        else {
+            return false;
+        };
+        let Some(byte) = layout.byte_at_point(click) else {
+            return false;
+        };
+        let misspellings = self.row_misspellings(layout.row.id);
+        let Some(word_bytes) = misspellings
+            .into_iter()
+            .find(|range| range.start <= byte && byte <= range.end)
+        else {
+            return false;
+        };
+        let Some(revision) = self.model.as_ref().map(|model| model.revision) else {
+            return false;
+        };
+        let Some(word) = layout.row.text.get(word_bytes.clone()) else {
+            return false;
+        };
+        let word = word.to_owned();
+        let doc_start = layout.block_start + layout.row.position(word_bytes.start);
+        let doc_end = layout.block_start + layout.row.position(word_bytes.end);
+        let suggestions = self.spell_checker.suggestions(&word);
+        let position = if let Some(viewport) = self.viewport {
+            gpui::point(
+                (click.x - viewport.left())
+                    .max(px(8.))
+                    .min((viewport.size.width - px(228.)).max(px(8.))),
+                (click.y - viewport.top() + px(4.))
+                    .max(px(8.))
+                    .min((viewport.size.height - px(200.)).max(px(8.))),
+            )
+        } else {
+            gpui::point(px(12.), px(40.))
+        };
+        self.spell_menu = Some(SpellMenu {
+            doc_range: doc_start..doc_end,
+            revision,
+            word,
+            suggestions,
+            position,
+            selected: 0,
+        });
+        cx.notify();
+        true
+    }
+
+    pub(super) fn activate_spell_menu_selection(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(menu) = self.spell_menu.as_ref() else {
+            return;
+        };
+        let selected = menu.selected;
+        let count = menu.suggestions.len();
+        if selected < count {
+            let replacement = menu.suggestions[selected].clone();
+            self.apply_spell_suggestion(&replacement, window, cx);
+        } else if selected == count {
+            self.ignore_spelling(window, cx);
+        } else {
+            self.learn_spelling(window, cx);
+        }
+    }
+
+    pub(super) fn apply_spell_suggestion(
+        &mut self,
+        replacement: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(menu) = self.spell_menu.take() else {
+            return;
+        };
+        if let Some(model) = &mut self.model
+            && model.revision == menu.revision
+        {
+            let before = model.revision;
+            let result = model.replace(menu.doc_range, replacement);
+            self.edited(before, result, cx);
+        }
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn ignore_spelling(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(menu) = self.spell_menu.take() else {
+            return;
+        };
+        self.spell_checker.ignore(&menu.word);
+        self.invalidate_spellcheck();
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn learn_spelling(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(menu) = self.spell_menu.take() else {
+            return;
+        };
+        self.spell_checker.learn(&menu.word);
+        self.invalidate_spellcheck();
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn drag_over(
+        &mut self,
+        position: Point<Pixels>,
+        bounds: gpui::Bounds<Pixels>,
+        declined: bool,
+        block_mode: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let cursor = (bounds.contains(&position) && !declined && !self.read_only)
+            .then(|| self.drop_hit(position, block_mode))
+            .flatten();
+        if self.drop_cursor != cursor
+            || self.drop_declined != declined
+            || self.drop_block_mode != block_mode
+        {
+            self.drop_cursor = cursor;
+            self.drop_declined = declined;
+            self.drop_block_mode = block_mode;
+            cx.notify();
+        }
+    }
+
+    fn drop_block(
+        &mut self,
+        drag: &super::drop::BlockDrag,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.read_only {
+            return;
+        }
+        let target = self
+            .drop_cursor
+            .take()
+            .or_else(|| self.drop_hit(window.mouse_position(), true));
+        self.drop_block_mode = false;
+        let (Some(target), Some(model)) = (target, &mut self.model) else {
+            return;
+        };
+        let before = model.revision;
+        let result = model.move_block_atom(drag.start, drag.id, target.position());
+        if result.is_ok()
+            && let Some((_, selected_id)) = self.selected_image
+            && let Some(new_pos) = model.document.position_at_id(selected_id)
+        {
+            self.selected_image = Some((new_pos, selected_id));
+        }
+        self.edited(before, result, cx);
+        self.focus.focus(window, cx);
+    }
+
+    /// A timeline note dropped into the note becomes a
+    /// session mention followed by a space, at the drop point.
+    fn drop_session(
+        &mut self,
+        drag: &super::drop::SessionDrag,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.read_only {
+            return;
+        }
+        let position = self
+            .drop_cursor
+            .take()
+            .and_then(|target| match target {
+                DropTarget::Caret(position) => Some(position),
+                DropTarget::BlockBoundary(_) => None,
+            })
+            .or_else(|| self.hit(window.mouse_position()));
+        self.drop_block_mode = false;
+        let Some(model) = &mut self.model else {
+            return;
+        };
+        let attrs = serde_json::Map::from_iter([
+            ("id".into(), serde_json::json!(drag.id.0.as_ref())),
+            ("type".into(), serde_json::json!("session")),
+            ("label".into(), serde_json::json!(drag.title.as_ref())),
+        ]);
+        let before = model.revision;
+        let result = model.transaction(|model| {
+            if let Some(position) =
+                position.filter(|position| model.document.resolve(*position).is_ok())
+            {
+                model.select(Selection::caret(position));
+            }
+            model.insert_inline_atom("mention-@", attrs)?;
+            let head = model.selection.head;
+            model.replace(head..head, " ")
+        });
+        self.edited(before, result, cx);
+        self.focus.focus(window, cx);
+    }
+
+    /// Dropped files: each file is catalogued as an attachment and
+    /// inserted at the drop point, images as images and the rest as file cards.
+    pub(super) fn drop_files(
+        &mut self,
+        paths: &[std::path::PathBuf],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.can_mutate_document() {
+            return;
+        }
+        let target = self
+            .drop_cursor
+            .take()
+            .or_else(|| self.drop_hit(window.mouse_position(), true));
+        self.drop_block_mode = false;
+        // Filter directories once so the first remaining audio
+        // file goes to recording import and every other file goes to attachments.
+        let (audio, files) = super::drop::split_dropped_files(paths);
+        if let Some(audio) = audio {
+            let (runtime, session) = (self.context.runtime.clone(), self.init.session_id.clone());
+            crate::meeting::upload::Uploads::global(cx).update(cx, |uploads, cx| {
+                uploads.drop_audio(&runtime, session, audio, cx)
+            });
+        }
+        if files.is_empty() {
+            return;
+        }
+        let Some(service) = self.attachment_service.clone() else {
+            self.message = "Configure the active vault before importing attachments.".into();
+            cx.notify();
+            return;
+        };
+        if self.is_attachment_importing() {
+            self.message =
+                "Wait for the current attachment import before adding another file.".into();
+            cx.notify();
+            return;
+        }
+        let Some(model) = &self.model else {
+            return;
+        };
+        let drop_ctx = DropImportContext {
+            epoch: self.attachment_epoch,
+            document_id: self.init.document.id.clone(),
+            revision: model.revision,
+            source: model.document.original.clone(),
+            target,
+        };
+        self.begin_attachment_import(drop_ctx.epoch);
+        let session = self.init.session_id.clone();
+        let job = cx.background_executor().spawn(async move {
+            let mut imported = Vec::with_capacity(files.len());
+            for file in files {
+                imported.push(service.import(session.clone(), file).await);
+            }
+            imported
+        });
+        cx.spawn(async move |entity, cx| {
+            let imported = job.await;
+            let _ = entity.update(cx, |this, cx| {
+                if this.attachment_epoch != drop_ctx.epoch
+                    || this.init.document.id != drop_ctx.document_id
+                {
+                    return;
+                }
+                this.finish_attachment_import(drop_ctx.epoch);
+                let mut error = None;
+                let previews: Vec<_> = imported
+                    .into_iter()
+                    .filter_map(|result| result.map_err(|failure| error = Some(failure)).ok())
+                    .collect();
+                if this.is_remotely_deleted() {
+                    this.attachment_import.pending_insert = None;
+                    cx.notify();
+                    return;
+                }
+                if !this.can_mutate_document() {
+                    this.retain_pending_attachments(drop_ctx.epoch, previews);
+                    if let Some(error) = error {
+                        this.message = error;
+                    }
+                    cx.notify();
+                    return;
+                }
+                let unchanged = this.model.as_ref().is_some_and(|model| {
+                    model.revision == drop_ctx.revision
+                        && Arc::ptr_eq(&model.document.original, &drop_ctx.source)
+                        && !model.composing()
+                });
+                if !unchanged {
+                    let had_previews = !previews.is_empty();
+                    this.retain_pending_attachments(drop_ctx.epoch, previews);
+                    if let Some(error) = error {
+                        this.message = error;
+                    } else if had_previews {
+                        this.message = "Document changed while importing attachments; insert them at the cursor instead.".into();
+                    }
+                    cx.notify();
+                    return;
+                }
+                this.insert_attachments(previews, drop_ctx.target, cx);
+                if let Some(error) = error {
+                    this.message = error;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn insert_attachments(
+        &mut self,
+        previews: Vec<super::AttachmentPreview>,
+        target: Option<DropTarget>,
+        cx: &mut Context<Self>,
+    ) {
+        if previews.is_empty() || !self.can_mutate_document() {
+            return;
+        }
+        let Some(model) = &mut self.model else {
+            return;
+        };
+        let before = model.revision;
+        let result = model.transaction(|model| match target {
+            Some(DropTarget::BlockBoundary(mut boundary)) => {
+                for preview in &previews {
+                    let (kind, attrs) = attachment_node(preview);
+                    boundary = model.insert_block_atom_at_boundary(boundary, kind, attrs)?;
+                }
+                Ok(())
+            }
+            Some(DropTarget::Caret(position)) => {
+                if model.document.resolve(position).is_err() {
+                    return Err("Drop target is no longer valid".into());
+                }
+                model.select(Selection::caret(position));
+                previews.iter().try_for_each(|preview| {
+                    let (kind, attrs) = attachment_node(preview);
+                    model.insert_block_atom(kind, attrs)
+                })
+            }
+            None => previews.iter().try_for_each(|preview| {
+                let (kind, attrs) = attachment_node(preview);
+                model.insert_block_atom(kind, attrs)
+            }),
+        });
+        for preview in &previews {
+            self.cache_attachment_preview(preview.id.clone(), Ok(preview.clone()));
+        }
+        if result.is_err() && !self.is_remotely_deleted() {
+            self.retain_pending_attachments(self.attachment_epoch, previews);
+        }
+        self.edited(before, result, cx);
+    }
+
+    fn paint_drop_cursor(&self, window: &mut Window) {
+        let Some(target) = self.drop_cursor else {
+            return;
+        };
+        let position = target.position();
+        let colors = theme(window);
+        if self.drop_block_mode {
+            let resolved_boundary = self.model.as_ref().map(|model| {
+                let idx = model.document.top_level_drop_index(position);
+                model.document.root.children.prefix(idx)
+            });
+            let line = match target {
+                DropTarget::BlockBoundary(boundary) => {
+                    self.image_bounds.values().find_map(|(start, bounds)| {
+                        if boundary == *start {
+                            Some((bounds.left(), bounds.top(), bounds.size.width))
+                        } else if boundary == *start + 1 {
+                            Some((bounds.left(), bounds.bottom(), bounds.size.width))
+                        } else {
+                            None
+                        }
+                    })
+                }
+                DropTarget::Caret(_) => self.layouts.values().find_map(|layout| {
+                    let row_start = layout.block_start + layout.row.start;
+                    let row_end = layout.block_start + layout.row.position(layout.row.text.len());
+                    if (row_start..=row_end).contains(&position) {
+                        let b = layout.layout.bounds();
+                        let before = resolved_boundary
+                            .map_or(position <= row_start, |boundary| boundary <= row_start);
+                        let y = if before { b.top() } else { b.bottom() };
+                        Some((b.left(), y, b.size.width))
+                    } else {
+                        None
+                    }
+                }),
+            };
+            if let Some((left, y, width)) = line {
+                window.paint_quad(gpui::fill(
+                    gpui::Bounds::new(gpui::point(left, y), gpui::size(width.max(px(24.)), px(2.))),
+                    colors.primary,
+                ));
+                return;
+            }
+        }
+        if let Some(bounds) = self
+            .layouts
+            .values()
+            .find_map(|layout| layout.bounds_for(position..position))
+        {
+            window.paint_quad(gpui::fill(
+                gpui::Bounds::new(bounds.origin, gpui::size(px(2.), bounds.size.height)),
+                colors.primary,
+            ));
+        }
+    }
+
+    pub(super) fn resize_move(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        if let Some(resize) = &mut self.resize {
+            if let Some(container) = self.image_container_widths.get(&resize.id).copied()
+                && container > px(0.)
+            {
+                resize.max = resize.max.min(container);
+            }
+            let min = px(120.).min(resize.max);
+            let delta = (x - resize.origin) * if resize.left { -1. } else { 1. };
+            resize.width = (resize.initial + delta).clamp(min, resize.max);
+            cx.notify();
+        }
+    }
+
+    /// On release the drag's width is stored as a percentage of the column.
+    pub(super) fn resize_commit(&mut self, cx: &mut Context<Self>) {
+        let (Some(resize), Some(model)) = (self.resize.take(), &mut self.model) else {
+            return;
+        };
+        let max = self
+            .image_container_widths
+            .get(&resize.id)
+            .copied()
+            .filter(|width| *width > px(0.))
+            .unwrap_or(resize.max);
+        let width = resize.width.min(max);
+        let max = f32::from(max).max(1.0);
+        let percent = (f64::from(f32::from(width) / max) * 100.)
+            .round()
+            .clamp(MIN_IMAGE_WIDTH, MAX_IMAGE_WIDTH);
+        let before = model.revision;
+        let result = model
+            .atom_path(resize.start, resize.id)
+            .ok_or_else(|| "Image moved; resize again".to_owned())
+            .and_then(|path| {
+                model.update_node_attrs(
+                    &path,
+                    serde_json::Map::from_iter([(
+                        "editorWidth".into(),
+                        serde_json::json!(percent),
+                    )]),
+                )
+            });
+        let index = surface::block_index(&model.document, resize.start);
+        self.edited(before, result, cx);
+        if let Some(index) = index.filter(|index| *index < self.list_count) {
+            self.splice_list_block(index, cx);
+        }
+    }
+
+    /// Highlights every match and scrolls to the first.
+    pub fn find(&mut self, query: &str, options: FindOptions, cx: &mut Context<Self>) {
+        self.find = (!query.trim().is_empty()).then(|| Found {
+            query: query.into(),
+            options,
+            active: 0,
+            matches: Vec::new(),
+            root: 0,
+        });
+        self.refresh_find();
+        self.reveal_found();
+        cx.notify();
+    }
+
+    /// The current match and how many there are, after any edit since the last search.
+    pub fn find_status(&mut self) -> (usize, usize) {
+        self.refresh_find();
+        self.find
+            .as_ref()
+            .map_or((0, 0), |find| (find.active, find.matches.len()))
+    }
+
+    pub fn find_step(&mut self, forward: bool, cx: &mut Context<Self>) {
+        self.refresh_find();
+        if let Some(find) = &mut self.find
+            && !find.matches.is_empty()
+        {
+            let len = find.matches.len();
+            find.active = (find.active + if forward { 1 } else { len - 1 }) % len;
+            self.reveal_found();
+            cx.notify();
+        }
+    }
+
+    /// The current match, or every match in one undoable edit.
+    pub fn replace_found(&mut self, replacement: &str, all: bool, cx: &mut Context<Self>) {
+        self.refresh_find();
+        let (Some(find), Some(model)) = (&self.find, &mut self.model) else {
+            return;
+        };
+        let Some(current) = find.matches.get(find.active).cloned() else {
+            return;
+        };
+        let ranges = if all {
+            find.matches.clone()
+        } else {
+            vec![current.clone()]
+        };
+        let blocks: std::collections::BTreeSet<_> = ranges
+            .iter()
+            .filter_map(|range| surface::block_index(&model.document, range.start))
+            .collect();
+        let before = model.revision;
+        let result = model.transaction(|model| {
+            ranges
+                .iter()
+                .rev()
+                .try_for_each(|range| model.replace(range.clone(), replacement))
+        });
+        self.edited(before, result, cx);
+        for index in blocks {
+            if index < self.list_count {
+                self.splice_list_block(index, cx);
+            }
+        }
+        self.refresh_find();
+        let resume = current.start + replacement.encode_utf16().count();
+        if let Some(find) = &mut self.find {
+            find.active = if all {
+                0
+            } else {
+                find.matches
+                    .iter()
+                    .position(|range| range.start >= resume)
+                    .unwrap_or(0)
+            };
+        }
+        if !all {
+            self.reveal_found();
+        }
+        cx.notify();
+    }
+
+    fn refresh_find(&mut self) {
+        let (Some(find), Some(model)) = (&mut self.find, &self.model) else {
+            return;
+        };
+        let root = Arc::as_ptr(&model.document.root) as usize;
+        if find.root != root {
+            find.root = root;
+            find.matches =
+                super::find::document_matches(&model.document, &find.query, find.options);
+            find.active = find.active.min(find.matches.len().saturating_sub(1));
+        }
+    }
+
+    fn reveal_found(&mut self) {
+        let Some(position) = self
+            .find
+            .as_ref()
+            .and_then(|find| find.matches.get(find.active))
+            .map(|range| range.start)
+        else {
+            return;
+        };
+        self.find_center = Some(position);
+        if !self
+            .layouts
+            .values()
+            .any(|layout| layout.bounds_for(position..position).is_some())
+            && let Some(model) = &self.model
+            && let Some(index) = surface::block_index(&model.document, position)
+        {
+            self.list.scroll_to(ListOffset {
+                item_ix: index,
+                offset_in_item: px(0.),
+            });
+        }
+    }
+
+    fn finish_find_reveal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(position), Some(viewport)) = (self.find_center, self.viewport) else {
+            return;
+        };
+        let Some(bounds) = self
+            .layouts
+            .values()
+            .find_map(|layout| layout.bounds_for(position..position))
+        else {
+            return;
+        };
+        self.find_center = None;
+        let distance = bounds.center().y - viewport.center().y;
+        if distance.abs() > px(1.) {
+            let entity = cx.weak_entity();
+            window.on_next_frame(move |_, cx| {
+                let _ = entity.update(cx, |this, cx| {
+                    this.list.scroll_by(distance);
+                    cx.notify();
+                });
+            });
+        }
+    }
+
+    /// The empty-block hint; memos say "Start writing...", summaries show none.
+    pub fn set_placeholder(&mut self, placeholder: Option<SharedString>) {
+        self.placeholder = placeholder;
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        matches!(
+            self.lifecycle,
+            DocumentLifecycle::Loaded(
+                SyncState::Dirty { .. }
+                    | SyncState::SaveError { .. }
+                    | SyncState::SaveConflict { .. }
+                    | SyncState::RemotelyDeleted { dirty: true, .. }
+            )
+        )
+    }
+
+    pub(super) fn is_remotely_deleted(&self) -> bool {
+        matches!(
+            self.lifecycle,
+            DocumentLifecycle::Loading {
+                pending_watch: Some(PendingWatchUpdate::Deleted { .. }),
+                ..
+            } | DocumentLifecycle::Loaded(SyncState::RemotelyDeleted { .. })
+        )
+    }
+
+    pub(super) fn can_mutate_document(&self) -> bool {
+        !self.read_only
+            && !self.is_remotely_deleted()
+            && matches!(self.lifecycle, DocumentLifecycle::Loaded(_))
+            && self.model.as_ref().is_some_and(|model| !model.read_only)
+    }
+
+    pub(super) fn current_external(&self) -> Option<&ExternalRevision> {
+        match &self.lifecycle {
+            DocumentLifecycle::Loaded(SyncState::ExternalUpdateDeferred(ext)) => Some(ext),
+            DocumentLifecycle::Loaded(
+                SyncState::Dirty { external } | SyncState::SaveError { external },
+            ) => external.as_ref(),
+            DocumentLifecycle::Loaded(SyncState::SaveConflict {
+                remote: ConflictRemote::Ready(ext),
+                ..
+            }) => Some(ext),
+            _ => None,
+        }
+    }
+
+    pub(super) fn conflict_external(&self) -> Option<&ExternalRevision> {
+        match &self.lifecycle {
+            DocumentLifecycle::Loaded(SyncState::SaveConflict {
+                remote: ConflictRemote::Ready(ext),
+                ..
+            }) => Some(ext),
+            _ => None,
+        }
+    }
+
+    fn mergeable_external(&self) -> Option<&ExternalRevision> {
+        match &self.lifecycle {
+            DocumentLifecycle::Loaded(SyncState::ExternalUpdateDeferred(ext)) => Some(ext),
+            DocumentLifecycle::Loaded(
+                SyncState::Dirty { external } | SyncState::SaveError { external },
+            ) => external.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub(super) fn shows_retry_save(&self) -> bool {
+        matches!(
+            self.lifecycle,
+            DocumentLifecycle::Loaded(
+                SyncState::SaveError { .. }
+                    | SyncState::SaveConflict {
+                        remote: ConflictRemote::LoadFailed,
+                        ..
+                    }
+            )
+        )
+    }
+
+    pub(super) fn shows_merge_external(&self) -> bool {
+        self.mergeable_external().is_some()
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_external(&self) -> bool {
+        self.current_external().is_some()
+    }
+
+    fn journal_saved_before(&self, observed_seq: Option<u64>) -> bool {
+        let Some((_, saved)) = self.journal.as_ref().and_then(SaveJournal::saved) else {
+            return false;
+        };
+        match (observed_seq, saved.observed_seq) {
+            (Some(abs_seq), Some(saved_seq)) => abs_seq > saved_seq,
+            (None, _) => true,
+            (Some(_), None) => true,
+        }
+    }
+
+    fn is_absent_observation_stale(&self, observed_seq: Option<u64>) -> bool {
+        let Some(abs_seq) = observed_seq else {
+            return false;
+        };
+        if self
+            .init
+            .document
+            .observed_seq
+            .is_some_and(|base_seq| abs_seq <= base_seq)
+        {
+            return true;
+        }
+        if self
+            .journal
+            .as_ref()
+            .and_then(SaveJournal::saved)
+            .and_then(|(_, snapshot)| snapshot.observed_seq)
+            .is_some_and(|saved_seq| abs_seq <= saved_seq)
+        {
+            return true;
+        }
+        if self
+            .current_external()
+            .and_then(|ext| ext.snapshot.observed_seq)
+            .is_some_and(|ext_seq| abs_seq <= ext_seq)
+        {
+            return true;
+        }
+        if self
+            .active_clean_reload()
+            .and_then(|active| active.snapshot.observed_seq)
+            .is_some_and(|active_seq| abs_seq <= active_seq)
+        {
+            return true;
+        }
+        match &self.lifecycle {
+            DocumentLifecycle::Loading {
+                pending_watch: Some(PendingWatchUpdate::Revision(pending)),
+                ..
+            } => pending
+                .observed_seq
+                .is_some_and(|pending_seq| abs_seq <= pending_seq),
+            DocumentLifecycle::Loading {
+                pending_watch:
+                    Some(PendingWatchUpdate::Deleted {
+                        observed_seq: Some(prev_seq),
+                    }),
+                ..
+            } => abs_seq <= *prev_seq,
+            DocumentLifecycle::Loaded(SyncState::RemotelyDeleted {
+                observed_seq: Some(prev_seq),
+                ..
+            }) => abs_seq <= *prev_seq,
+            _ => false,
+        }
+    }
+
+    pub(super) fn handle_watch_result(
+        &mut self,
+        result: Result<DocumentWatchEvent, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match result {
+            Ok(DocumentWatchEvent::Present(snapshot)) => {
+                self.apply_external_revision(snapshot, window, cx)
+            }
+            // An unsaved memo has no row until its first save creates it.
+            Ok(DocumentWatchEvent::Absent { observed_seq })
+                if self.init.document.is_unsaved() && !self.journal_saved_before(observed_seq) => {}
+            Ok(DocumentWatchEvent::Absent { observed_seq }) => {
+                self.mark_remotely_deleted(observed_seq, cx)
+            }
+            Err(error) => match &mut self.lifecycle {
+                DocumentLifecycle::Loading {
+                    pending_watch,
+                    watch_error,
+                } => {
+                    if !matches!(pending_watch, Some(PendingWatchUpdate::Deleted { .. })) {
+                        *watch_error = Some(error.clone());
+                        self.message = format!("{WATCH_STOPPED_PREFIX} {error}");
+                    }
+                }
+                DocumentLifecycle::Loaded(SyncState::RemotelyDeleted { .. }) => {}
+                _ => {
+                    self.message = format!("{WATCH_STOPPED_PREFIX} {error}");
+                }
+            },
+        }
+    }
+
+    fn mark_remotely_deleted(&mut self, observed_seq: Option<u64>, cx: &mut Context<Self>) {
+        if self.is_absent_observation_stale(observed_seq) {
+            return;
+        }
+        let dirty = self.is_dirty();
+        let merge_seq = |existing: Option<u64>| match (existing, observed_seq) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (Some(a), None) => Some(a),
+            (None, b) => b,
+        };
+        match &mut self.lifecycle {
+            DocumentLifecycle::Loading {
+                pending_watch,
+                watch_error,
+            } => {
+                let existing = match pending_watch {
+                    Some(PendingWatchUpdate::Deleted { observed_seq }) => *observed_seq,
+                    _ => None,
+                };
+                *pending_watch = Some(PendingWatchUpdate::Deleted {
+                    observed_seq: merge_seq(existing),
+                });
+                *watch_error = None;
+            }
+            DocumentLifecycle::LoadFailed => {}
+            DocumentLifecycle::Loaded(sync) => {
+                let existing = match sync {
+                    SyncState::RemotelyDeleted { observed_seq, .. } => *observed_seq,
+                    _ => None,
+                };
+                self.lifecycle = DocumentLifecycle::Loaded(SyncState::RemotelyDeleted {
+                    dirty,
+                    observed_seq: merge_seq(existing),
+                });
+            }
+        }
+        self.in_flight_external_reload = None;
+        self.attachment_import.pending_insert = None;
+        self.message = REMOTELY_DELETED_MESSAGE.into();
+        self.apply_read_only(cx);
+    }
+
+    pub(super) fn handle_save_event(&mut self, event: SaveEvent, cx: &mut Context<Self>) {
+        match event {
+            SaveEvent::Saved { revision, snapshot } => {
+                let newer_same_content = self
+                    .current_external()
+                    .filter(|ext| {
+                        ext.snapshot.id == snapshot.id
+                            && ext.snapshot.is_newer_than(&snapshot)
+                            && ext.snapshot.same_revision_content(&snapshot)
+                    })
+                    .map(|ext| ext.snapshot.clone());
+                let effective_snapshot = if let Some(observed) = newer_same_content {
+                    if let Some(journal) = &self.journal {
+                        journal.advance_base_observation(&observed);
+                    }
+                    observed
+                } else {
+                    snapshot
+                };
+                if self.init.document.id != effective_snapshot.id
+                    || effective_snapshot.is_newer_than(&self.init.document)
+                {
+                    self.adopt_document_snapshot(effective_snapshot.clone());
+                }
+                let current_base = self.init.document.clone();
+                if self
+                    .in_flight_external_reload
+                    .as_ref()
+                    .is_some_and(|active| {
+                        active.snapshot.id == current_base.id
+                            && (!active.snapshot.is_newer_than(&current_base)
+                                || active.snapshot.same_revision_content(&current_base))
+                    })
+                {
+                    self.in_flight_external_reload = None;
+                }
+                let is_current_clean = self
+                    .model
+                    .as_ref()
+                    .is_some_and(|model| model.revision == revision && !model.composing());
+                if is_current_clean {
+                    self.pending_composition_publish = false;
+                }
+                let was_dirty = self.is_dirty();
+                let next_deferred = match &self.lifecycle {
+                    DocumentLifecycle::Loaded(
+                        SyncState::Dirty { external } | SyncState::SaveError { external },
+                    ) => external.clone().filter(|ext| {
+                        ext.snapshot.id == current_base.id
+                            && ext.snapshot.is_newer_than(&current_base)
+                            && !ext.snapshot.same_revision_content(&current_base)
+                    }),
+                    DocumentLifecycle::Loaded(SyncState::ExternalUpdateDeferred(ext)) => {
+                        Some(ext.clone()).filter(|ext| {
+                            ext.snapshot.id == current_base.id
+                                && ext.snapshot.is_newer_than(&current_base)
+                                && !ext.snapshot.same_revision_content(&current_base)
+                        })
+                    }
+                    _ => None,
+                };
+                let mut reload_deferred = None;
+                let mut cleared_stale_deletion = false;
+                match &mut self.lifecycle {
+                    DocumentLifecycle::Loaded(SyncState::RemotelyDeleted {
+                        dirty,
+                        observed_seq: del_seq,
+                    }) => {
+                        let save_postdates_deletion = match (current_base.observed_seq, *del_seq) {
+                            (Some(saved_seq), Some(deleted_seq)) => saved_seq > deleted_seq,
+                            _ => false,
+                        };
+                        if save_postdates_deletion {
+                            self.lifecycle = DocumentLifecycle::Loaded(if is_current_clean {
+                                SyncState::Clean
+                            } else {
+                                SyncState::Dirty { external: None }
+                            });
+                            cleared_stale_deletion = true;
+                        } else if is_current_clean {
+                            *dirty = false;
+                        }
+                    }
+                    DocumentLifecycle::Loaded(sync) => {
+                        *sync = if is_current_clean {
+                            match next_deferred {
+                                Some(ext) => {
+                                    reload_deferred = Some(ext.snapshot.clone());
+                                    SyncState::ExternalUpdateDeferred(ext)
+                                }
+                                None => SyncState::Clean,
+                            }
+                        } else {
+                            SyncState::Dirty {
+                                external: next_deferred,
+                            }
+                        };
+                    }
+                    _ => {}
+                }
+                if cleared_stale_deletion {
+                    if self.message == REMOTELY_DELETED_MESSAGE {
+                        self.message.clear();
+                    }
+                    self.apply_read_only(cx);
+                }
+                if was_dirty && !self.is_dirty() {
+                    cx.emit(EditorEvent::Dirty {
+                        session_id: self.init.session_id.clone(),
+                        dirty: false,
+                    });
+                }
+                if !self.is_remotely_deleted() {
+                    if let Some(deferred) = reload_deferred {
+                        if !self.defers_external_revision() {
+                            self.load_clean_revision(deferred, cx);
+                        } else {
+                            self.set_external_available_message();
+                        }
+                    } else if self.current_external().is_none() && !self.is_watch_stopped_message()
+                    {
+                        self.message.clear();
+                    }
+                }
+                cx.emit(EditorEvent::Saved(effective_snapshot));
+            }
+            SaveEvent::Failed(error) => {
+                let existing_external = self.mergeable_external().cloned();
+                if !self.is_remotely_deleted()
+                    && matches!(self.lifecycle, DocumentLifecycle::Loaded(_))
+                {
+                    if matches!(error, ServiceError::Conflict) {
+                        self.external_generation += 1;
+                        let generation = self.external_generation;
+                        self.lifecycle = DocumentLifecycle::Loaded(SyncState::SaveConflict {
+                            generation,
+                            remote: ConflictRemote::Loading,
+                        });
+                        // A conflict is explained by the note's conflict banner once the
+                        // other revision loads.
+                        self.message.clear();
+                        self.fetch_conflict(generation, cx);
+                    } else {
+                        self.lifecycle = DocumentLifecycle::Loaded(SyncState::SaveError {
+                            external: existing_external,
+                        });
+                        self.message = format!(
+                            "Unsaved changes: {error} Draft retained; retry or resolve the external revision."
+                        );
+                    }
+                }
+                cx.emit(EditorEvent::SaveFailed {
+                    session_id: self.init.session_id.clone(),
+                    error,
+                });
+            }
+        }
+    }
+
+    /// Nothing but one empty paragraph.
+    pub fn is_pristine(&self) -> bool {
+        self.model
+            .as_ref()
+            .is_some_and(|model| super::title::is_pristine(&model.document.root.children))
+    }
+
+    pub fn document_body(&self) -> Option<String> {
+        self.model
+            .as_ref()
+            .and_then(|model| model.document.serialize().ok())
+            .map(|body| body.to_string())
+    }
+
+    pub fn saved_snapshot(&self) -> Option<(u64, DocumentSnapshot)> {
+        self.journal.as_ref().and_then(SaveJournal::saved)
+    }
+
+    /// Each titled section as an H2 over an empty paragraph,
+    /// replacing the (pristine) memo in one undoable edit that autosaves.
+    pub fn apply_template(&mut self, sections: &[&str], cx: &mut Context<Self>) {
+        let Some(body) = super::title::template_body(sections) else {
+            return;
+        };
+        let Some(model) = &mut self.model else {
+            return;
+        };
+        let before = model.revision;
+        let result = Document::parse(body.to_string().into())
+            .and_then(|fragment| model.replace_all(fragment));
+        self.edited(before, result, cx);
+    }
+
+    /// Replaces the content for text streamed into the document (the pre-meeting
+    /// brief): the whole document becomes `body` (TipTap JSON) and autosaves, even while the
+    /// editor is read-only for the user.
+    pub fn replace_content(&mut self, body: &str, cx: &mut Context<Self>) {
+        let Some(model) = &mut self.model else {
+            return;
+        };
+        let before = model.revision;
+        let read_only = std::mem::replace(&mut model.read_only, false);
+        // The whole document, not its first to last caret: each streamed revision replaces it.
+        model.select(Selection {
+            anchor: 0,
+            head: model.document.units(),
+        });
+        let result = Document::parse(body.to_owned().into())
+            .and_then(|fragment| model.insert_slice(fragment, false));
+        model.read_only = read_only;
+        self.edited(before, result, cx);
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
+    }
+
+    #[cfg(test)]
+    pub(crate) fn attachment_preview_path(&self, id: &str) -> Option<&std::path::Path> {
+        self.attachment_previews
+            .get(id)
+            .and_then(|cached| cached.as_ref().ok())
+            .map(|preview| preview.path.as_ref().as_path())
+    }
+
+    pub fn document_value(&self) -> Option<serde_json::Value> {
+        self.model.as_ref().map(|model| model.document.root.value())
+    }
+
+    pub fn document(&self) -> Option<&Document> {
+        self.model.as_ref().map(|model| &model.document)
+    }
+
+    pub fn model_revision(&self) -> Option<u64> {
+        self.model.as_ref().map(|model| model.revision)
+    }
+
+    pub fn set_read_only(&mut self, read_only: bool, cx: &mut Context<Self>) {
+        self.locked = read_only;
+        self.apply_read_only(cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_loaded(&self) -> bool {
+        self.model.is_some() && self.journal.is_some()
+    }
+
+    fn publish_pending_composition(&mut self) {
+        if !self.pending_composition_publish || self.read_only || self.is_remotely_deleted() {
+            return;
+        }
+        self.pending_composition_publish = false;
+        if self.is_dirty()
+            && let Some(model) = &self.model
+            && !model.composing()
+        {
+            let revision = model.revision;
+            let document = model.document.clone();
+            if let Some(journal) = &self.journal {
+                journal.publish(revision, document);
+            }
+        }
+    }
+
+    fn apply_read_only(&mut self, cx: &mut Context<Self>) {
+        self.read_only =
+            self.locked || self.is_remotely_deleted() || NoteHolds::held(cx, &self.init.session_id);
+        if let Some(model) = &mut self.model {
+            model.read_only = self.read_only;
+        }
+        if self.read_only {
+            self.spell_menu = None;
+        } else {
+            self.publish_pending_composition();
+        }
+        cx.notify();
+    }
+
+    pub fn flush(&mut self) -> Flush {
+        if let (Some(model), Some(journal)) = (&self.model, &self.journal)
+            && !model.composing()
+        {
+            if self.is_remotely_deleted() {
+                if self.is_dirty() || self.pending_composition_publish {
+                    let (sender, receiver) = oneshot::channel();
+                    let _ = sender.send(Err(ServiceError::Conflict));
+                    return receiver;
+                }
+                return journal.flush(model.revision);
+            }
+            if self.pending_composition_publish {
+                self.pending_composition_publish = false;
+                journal.publish(model.revision, model.document.clone());
+            }
+            return journal.flush(model.revision);
+        }
+        let (sender, receiver) = oneshot::channel();
+        let _ = sender.send(Err(ServiceError::Failed(
+            "Finish composition and loading before flushing the editor".into(),
+        )));
+        receiver
+    }
+
+    pub fn retry_save(&mut self, cx: &mut Context<Self>) {
+        match &mut self.lifecycle {
+            DocumentLifecycle::Loaded(SyncState::SaveError { external }) => {
+                let external = external.take();
+                self.lifecycle = DocumentLifecycle::Loaded(SyncState::Dirty { external });
+                self.message.clear();
+                self.publish_pending_composition();
+                if let Some(journal) = &self.journal {
+                    journal.retry();
+                }
+            }
+            DocumentLifecycle::Loaded(SyncState::SaveConflict {
+                remote: ConflictRemote::LoadFailed,
+                ..
+            }) => {
+                self.external_generation += 1;
+                let generation = self.external_generation;
+                self.lifecycle = DocumentLifecycle::Loaded(SyncState::SaveConflict {
+                    generation,
+                    remote: ConflictRemote::Loading,
+                });
+                self.message.clear();
+                self.fetch_conflict(generation, cx);
+            }
+            DocumentLifecycle::Loaded(SyncState::RemotelyDeleted { .. }) => {}
+            _ => {
+                self.publish_pending_composition();
+                if let Some(journal) = &self.journal {
+                    journal.retry();
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn edited(&mut self, before: u64, result: EditResult<()>, cx: &mut Context<Self>) {
+        Caret::reset_entity(&self.caret, cx);
+        if let Err(error) = result {
+            if !self.is_remotely_deleted() {
+                self.message = error;
+            }
+        } else if !self.is_remotely_deleted() {
+            self.message.clear();
+        }
+        let Some(model) = &mut self.model else {
+            return;
+        };
+        if model.revision != before {
+            self.spell_menu = None;
+            model.ensure_image_trailing_paragraphs();
+            match &mut self.lifecycle {
+                DocumentLifecycle::Loaded(sync) => match sync {
+                    SyncState::Clean => *sync = SyncState::Dirty { external: None },
+                    SyncState::ExternalUpdateDeferred(ext) => {
+                        *sync = SyncState::Dirty {
+                            external: Some(ext.clone()),
+                        };
+                    }
+                    SyncState::Dirty { .. }
+                    | SyncState::SaveError { .. }
+                    | SyncState::SaveConflict { .. } => {}
+                    SyncState::RemotelyDeleted { dirty, .. } => *dirty = true,
+                },
+                DocumentLifecycle::Loading { .. } | DocumentLifecycle::LoadFailed => {}
+            }
+            if !model.composing() {
+                self.pending_composition_publish = false;
+                if let Some(journal) = &self.journal {
+                    journal.publish(model.revision, model.document.clone());
+                }
+            }
+            cx.emit(EditorEvent::Dirty {
+                session_id: self.init.session_id.clone(),
+                dirty: true,
+            });
+            let count = model.document.root.children.render_blocks();
+            let caret_block = surface::block_index(&model.document, model.selection.head);
+            if count != self.list_count {
+                self.list_count = count;
+                self.reset_list(cx);
+            } else if let Some(index) = caret_block {
+                self.splice_list_block(index, cx);
+            }
+            self.reveal_caret();
+        }
+        cx.notify();
+    }
+
+    pub fn command(&mut self, command: BlockCommand, cx: &mut Context<Self>) {
+        let Some(model) = &mut self.model else {
+            return;
+        };
+        let before = model.revision;
+        let result = Self::apply_command(model, command);
+        self.edited(before, result, cx);
+    }
+
+    fn apply_command(model: &mut EditorModel, command: BlockCommand) -> EditResult<()> {
+        match command {
+            BlockCommand::Paragraph => model.set_block("paragraph", None),
+            BlockCommand::Heading(level) => model.set_block("heading", Some(level)),
+            BlockCommand::BulletList => model.wrap_block("bulletList"),
+            BlockCommand::OrderedList => model.wrap_block("orderedList"),
+            BlockCommand::TaskList => model.wrap_block("taskList"),
+            BlockCommand::Table => model.insert_table(),
+            BlockCommand::Quote => model.wrap_block("blockquote"),
+            BlockCommand::Code => model.set_block("codeBlock", None),
+            BlockCommand::Divider => {
+                model.insert_block_atom("horizontalRule", serde_json::Map::new())
+            }
+        }
+    }
+
+    pub(super) fn slash_commit(&mut self, cx: &mut Context<Self>) {
+        let Some(menu) = self.slash.take() else {
+            return;
+        };
+        let Some((command, _)) = menu.items().get(menu.selected).copied() else {
+            return;
+        };
+        let Some(model) = &mut self.model else {
+            return;
+        };
+        let before = model.revision;
+        let result = model.transaction(|model| {
+            model.replace(menu.start..model.selection.head, "")?;
+            Self::apply_command(model, command)
+        });
+        self.edited(before, result, cx);
+    }
+
+    /// Escape dismisses the open "/" until it is gone.
+    pub(super) fn update_slash(&mut self) {
+        self.slash = self.find_slash();
+        if self.slash.is_none() {
+            self.slash_dismissed = None;
+        } else if self.slash.as_ref().map(|menu| menu.start) == self.slash_dismissed {
+            self.slash = None;
+        }
+    }
+
+    fn find_slash(&self) -> Option<SlashMenu> {
+        let model = self.model.as_ref()?;
+        if model.composing() || !model.selection.is_empty() {
+            return None;
+        }
+        let resolved = model.document.resolve(model.selection.head).ok()?;
+        if resolved.node.kind() == "codeBlock" {
+            return None;
+        }
+        let text = clipboard::text_for_range(&model.document, resolved.start..model.selection.head)
+            .ok()?;
+        let (slash, query) = super::menu::slash_query(&text)?;
+        let start = resolved.start + text[..slash].encode_utf16().count();
+        let selected = self
+            .slash
+            .as_ref()
+            .filter(|menu| menu.query == query && menu.start == start)
+            .map_or(0, |menu| menu.selected);
+        Some(SlashMenu {
+            start,
+            query: query.into(),
+            selected,
+        })
+    }
+
+    pub fn enable_mentions(&mut self, enabled: bool) {
+        self.mention_enabled = enabled;
+    }
+
+    pub fn use_external_mention_provider(&mut self, enabled: bool) {
+        self.external_mention_provider = enabled;
+    }
+
+    pub(super) fn update_mention(&mut self, cx: &mut Context<Self>) {
+        if !self.mention_enabled {
+            return;
+        }
+        let Some(model) = &self.model else {
+            return;
+        };
+        let query = (|| {
+            if !model.selection.is_empty() || model.composing() {
+                return None;
+            }
+            let resolved = model.document.resolve(model.selection.head).ok()?;
+            if resolved.node.kind() == "codeBlock" {
+                return None;
+            }
+            let start = resolved.start.max(model.selection.head.saturating_sub(256));
+            let text =
+                clipboard::text_for_range(&model.document, start..model.selection.head).ok()?;
+            let (prefix, query) = text.rsplit_once('@')?;
+            if prefix.chars().last().is_some_and(|c| !c.is_whitespace())
+                || query.chars().any(char::is_whitespace)
+            {
+                return None;
+            }
+            Some((start + prefix.encode_utf16().count(), query.to_owned()))
+        })();
+        let Some((start, query)) = query else {
+            self.dismiss_mention();
+            return;
+        };
+        if self
+            .mention
+            .as_ref()
+            .is_some_and(|menu| menu.query == query && menu.start == start)
+        {
+            return;
+        }
+        self.dismiss_mention();
+        let generation = self.mention_results.begin();
+        let results = std::mem::take(&mut self.mention_results);
+        self.mention = Some(MentionMenu {
+            start,
+            query: query.clone(),
+            selected: 0,
+            results,
+        });
+        if self.external_mention_provider {
+            cx.emit(EditorRequest::MentionSearch { query, generation });
+        } else {
+            let cancel = CancellationToken::new();
+            self.mention_cancel = Some(cancel.clone());
+            let job = cx.background_executor().spawn(super::services::mentions(
+                self.context.runtime.clone(),
+                query,
+                cancel,
+            ));
+            cx.spawn(async move |entity, cx| {
+                let result = job.await;
+                let _ = entity.update(cx, |this, cx| this.resolve_mentions(generation, result, cx));
+            })
+            .detach();
+        }
+    }
+
+    pub(super) fn dismiss_mention(&mut self) {
+        if let Some(cancel) = self.mention_cancel.take() {
+            cancel.cancel();
+        }
+        if let Some(mut menu) = self.mention.take() {
+            menu.results.dismiss();
+            self.mention_results = menu.results;
+        }
+    }
+
+    pub fn resolve_mentions(
+        &mut self,
+        generation: u64,
+        result: Result<Vec<MentionCandidate>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(menu) = &mut self.mention
+            && menu.results.resolve(generation, result)
+        {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn commit_mention(&mut self, cx: &mut Context<Self>) {
+        let Some(menu) = &self.mention else {
+            return;
+        };
+        let Some(candidate) = menu.results.candidates.get(menu.selected).cloned() else {
+            return;
+        };
+        let start = menu.start;
+        self.dismiss_mention();
+        let Some(model) = &mut self.model else {
+            return;
+        };
+        let before = model.revision;
+        let (kind, id) = match candidate.target {
+            MentionTarget::Human(id) => ("human", id),
+            MentionTarget::Session(id) => ("session", id),
+            MentionTarget::Organization(id) => ("organization", id),
+        };
+        model.select(Selection {
+            anchor: start,
+            head: model.selection.head,
+        });
+        let result = model.insert_inline_atom(
+            "mention-@",
+            serde_json::Map::from_iter([
+                ("id".into(), serde_json::json!(id)),
+                ("type".into(), serde_json::json!(kind)),
+                ("label".into(), serde_json::json!(candidate.label)),
+            ]),
+        );
+        self.edited(before, result, cx);
+    }
+
+    pub fn insert_attachment(
+        &mut self,
+        id: AttachmentId,
+        name: String,
+        image: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(model) = &mut self.model else {
+            return;
+        };
+        let before = model.revision;
+        let attrs = serde_json::Map::from_iter([
+            ("attachmentId".into(), serde_json::json!(id.0.as_ref())),
+            (
+                if image { "alt" } else { "name" }.into(),
+                serde_json::json!(name),
+            ),
+        ]);
+        let result = model.insert_block_atom(if image { "image" } else { "fileAttachment" }, attrs);
+        self.edited(before, result, cx);
+    }
+
+    pub fn set_footer(&mut self, footer: Option<gpui::AnyView>, cx: &mut Context<Self>) {
+        self.footer = footer;
+        self.reset_list(cx);
+        cx.notify();
+    }
+
+    fn list_rows(&self) -> usize {
+        self.list_count + usize::from(self.footer.is_some())
+    }
+
+    pub(super) fn reset_list(&mut self, _: &mut Context<Self>) {
+        // Clearing the list drops its scroll anchor; drop stale row layouts too so `reveal_caret`
+        // scrolls the new viewport back to the caret instead of trusting pre-reset geometry.
+        self.layouts.clear();
+        self.list.reset(self.list_rows());
+    }
+
+    fn splice_list_block(&mut self, index: usize, _: &mut Context<Self>) {
+        self.list.splice(index..index + 1, 1);
+    }
+
+    pub fn configure_attachments(&mut self, vault: std::path::PathBuf, cx: &mut Context<Self>) {
+        let service = super::AttachmentService::new(self.context.runtime.clone(), vault);
+        self.set_attachment_service(service, cx);
+    }
+
+    /// The note's attachments, which its summary editors share with the memo.
+    pub fn attachment_service(&self) -> Option<super::AttachmentService> {
+        self.attachment_service.clone()
+    }
+
+    pub fn set_attachment_service(
+        &mut self,
+        service: super::AttachmentService,
+        cx: &mut Context<Self>,
+    ) {
+        let same_vault = self
+            .attachment_service
+            .as_ref()
+            .is_some_and(|current| current.vault() == service.vault());
+        self.attachment_service = Some(service);
+        if !same_vault {
+            self.attachment_epoch = self.attachment_epoch.wrapping_add(1);
+            self.attachment_cancel.cancel();
+            self.attachment_cancel = CancellationToken::new();
+            self.attachment_import.clear();
+            self.attachment_previews.clear();
+            self.attachment_loading.clear();
+        }
+        cx.notify();
+    }
+
+    pub(super) fn adopt_document_snapshot(&mut self, snapshot: DocumentSnapshot) {
+        let id_changed = self.init.document.id != snapshot.id;
+        self.init.document = snapshot;
+        if id_changed {
+            self.reset_document_attachment_state();
+        }
+    }
+
+    fn reset_document_attachment_state(&mut self) {
+        self.attachment_epoch = self.attachment_epoch.wrapping_add(1);
+        self.attachment_cancel.cancel();
+        self.attachment_cancel = CancellationToken::new();
+        self.attachment_import.clear();
+        self.attachment_loading.clear();
+    }
+
+    pub(super) fn begin_attachment_import(&mut self, epoch: u64) {
+        self.attachment_import.importing_epoch = Some(epoch);
+    }
+
+    fn finish_attachment_import(&mut self, epoch: u64) {
+        if self.attachment_import.importing_epoch == Some(epoch) {
+            self.attachment_import.importing_epoch = None;
+        }
+    }
+
+    pub(super) fn is_attachment_importing(&self) -> bool {
+        self.attachment_import.importing_epoch == Some(self.attachment_epoch)
+    }
+
+    pub(super) fn pending_attachment_previews(&self) -> &[super::AttachmentPreview] {
+        match &self.attachment_import.pending_insert {
+            Some((epoch, previews)) if *epoch == self.attachment_epoch => previews.as_slice(),
+            _ => &[],
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn pending_attachment_preview(&self) -> Option<&super::AttachmentPreview> {
+        self.pending_attachment_previews().first()
+    }
+
+    fn retain_pending_attachments(&mut self, epoch: u64, previews: Vec<super::AttachmentPreview>) {
+        if self.is_remotely_deleted() {
+            self.attachment_import.pending_insert = None;
+            return;
+        }
+        if previews.is_empty() {
+            return;
+        }
+        for preview in &previews {
+            self.cache_attachment_preview(preview.id.clone(), Ok(preview.clone()));
+        }
+        match &mut self.attachment_import.pending_insert {
+            Some((existing_epoch, existing)) if *existing_epoch == epoch => {
+                existing.extend(previews);
+            }
+            slot => {
+                *slot = Some((epoch, previews));
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_pending_attachment_tasks(&self) -> bool {
+        self.attachment_tasks_pending > 0
+    }
+
+    pub(super) fn request_attachment_preview(
+        &mut self,
+        id: String,
+        priority: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if (!priority && self.attachment_loading.len() >= 4)
+            || self.attachment_loading.contains(&id)
+        {
+            return;
+        }
+        let Some(service) = self.attachment_service.clone() else {
+            return;
+        };
+        self.attachment_loading.insert(id.clone());
+        let session = self.init.session_id.clone();
+        let document_id = self.init.document.id.clone();
+        let epoch = self.attachment_epoch;
+        let request_id = id.clone();
+        let cancel = self.attachment_cancel.clone();
+        let job = cx
+            .background_executor()
+            .spawn(async move { service.resolve(session, request_id, cancel).await });
+        #[cfg(test)]
+        {
+            self.attachment_tasks_pending += 1;
+        }
+        cx.spawn(async move |entity, cx| {
+            let preview = job.await;
+            let _ = entity.update(cx, |this, cx| {
+                if this.attachment_epoch == epoch && this.init.document.id == document_id {
+                    this.attachment_loading.remove(&id);
+                    this.cache_attachment_preview(id, preview);
+                    cx.notify();
+                }
+                #[cfg(test)]
+                {
+                    this.attachment_tasks_pending = this.attachment_tasks_pending.saturating_sub(1);
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn open_attachment(&mut self, id: AttachmentId, cx: &mut Context<Self>) {
+        let Some(service) = self.attachment_service.clone() else {
+            cx.emit(EditorEvent::OpenAttachment(id));
+            return;
+        };
+        let session = self.init.session_id.clone();
+        let document_id = self.init.document.id.clone();
+        let epoch = self.attachment_epoch;
+        let cancel = self.attachment_cancel.clone();
+        let job = cx.background_executor().spawn(async move {
+            let preview = service.resolve(session, id.0.to_string(), cancel).await?;
+            crate::platform::os::open(preview.path.as_ref()).map_err(|error| error.to_string())
+        });
+        cx.spawn(async move |entity, cx| {
+            if let Err(error) = job.await {
+                let _ = entity.update(cx, |this, cx| {
+                    if this.attachment_epoch != epoch || this.init.document.id != document_id {
+                        return;
+                    }
+                    this.message = error;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(crate) fn choose_attachment(&mut self, cx: &mut Context<Self>) {
+        if self.is_attachment_importing() || !self.can_mutate_document() {
+            return;
+        }
+        let Some(service) = self.attachment_service.clone() else {
+            return;
+        };
+        let epoch = self.attachment_epoch;
+        let document_id = self.init.document.id.clone();
+        self.begin_attachment_import(epoch);
+        let session = self.init.session_id.clone();
+        let job = cx.background_executor().spawn(async move {
+            let Some(file) =
+                crate::platform::os::dialog(|| rfd::AsyncFileDialog::new().pick_file()).await
+            else {
+                return Ok(None);
+            };
+            service
+                .import(session, file.path().to_owned())
+                .await
+                .map(Some)
+        });
+        cx.spawn(async move |entity, cx| {
+            let result = job.await;
+            let _ = entity.update(cx, |this, cx| {
+                this.finish_picker_attachment_import(epoch, &document_id, result, cx);
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn finish_picker_attachment_import(
+        &mut self,
+        epoch: u64,
+        document_id: &DocumentId,
+        result: Result<Option<super::AttachmentPreview>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.attachment_epoch != epoch || self.init.document.id != *document_id {
+            return;
+        }
+        self.finish_attachment_import(epoch);
+        if self.is_remotely_deleted() {
+            self.attachment_import.pending_insert = None;
+            cx.notify();
+            return;
+        }
+        match result {
+            Ok(Some(preview)) => {
+                if self.can_mutate_document() {
+                    self.insert_attachments(vec![preview], None, cx);
+                } else {
+                    self.retain_pending_attachments(epoch, vec![preview]);
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                self.message = error;
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn paste_image(&mut self, image: gpui::Image, cx: &mut Context<Self>) {
+        if !self.can_mutate_document() {
+            return;
+        }
+        if self.is_attachment_importing() {
+            self.message =
+                "Wait for the current attachment import before pasting another image.".into();
+            return;
+        }
+        let Some(service) = self.attachment_service.clone() else {
+            self.message = "Configure the active vault before importing attachments.".into();
+            return;
+        };
+        let epoch = self.attachment_epoch;
+        let document_id = self.init.document.id.clone();
+        self.begin_attachment_import(epoch);
+        let session = self.init.session_id.clone();
+        let job = cx.background_executor().spawn(async move {
+            let extension = image
+                .format
+                .mime_type()
+                .split('/')
+                .nth(1)
+                .unwrap_or("png")
+                .replace("+xml", "");
+            service
+                .import_bytes(session, format!("pasted-image.{extension}"), image.bytes)
+                .await
+        });
+        cx.spawn(async move |entity, cx| {
+            let result = job.await;
+            let _ = entity.update(cx, |this, cx| {
+                if this.attachment_epoch != epoch || this.init.document.id != document_id {
+                    return;
+                }
+                this.finish_attachment_import(epoch);
+                if this.is_remotely_deleted() {
+                    this.attachment_import.pending_insert = None;
+                    cx.notify();
+                    return;
+                }
+                match result {
+                    Ok(preview) => {
+                        if this.can_mutate_document() {
+                            this.insert_attachments(vec![preview], None, cx);
+                        } else {
+                            this.retain_pending_attachments(epoch, vec![preview]);
+                        }
+                    }
+                    Err(error) => {
+                        this.message = error;
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn cache_attachment_preview(
+        &mut self,
+        id: String,
+        result: Result<super::AttachmentPreview, String>,
+    ) {
+        if self.attachment_previews.len() >= 128 {
+            self.attachment_previews.clear();
+        }
+        self.attachment_previews.insert(id, result);
+    }
+
+    pub(super) fn insert_pending_attachment(&mut self, cx: &mut Context<Self>) {
+        if !self.can_mutate_document() {
+            return;
+        }
+        let previews = self.pending_attachment_previews().to_vec();
+        if previews.is_empty() {
+            return;
+        }
+        let Some(model) = &mut self.model else {
+            return;
+        };
+        let before = model.revision;
+        let result = model.transaction(|model| {
+            previews.iter().try_for_each(|preview| {
+                let (kind, attrs) = attachment_node(preview);
+                model.insert_block_atom(kind, attrs)
+            })
+        });
+        if result.is_ok() {
+            self.attachment_import.pending_insert = None;
+        }
+        self.edited(before, result, cx);
+    }
+
+    fn open_attachment_file(&mut self, path: Arc<std::path::PathBuf>, cx: &mut Context<Self>) {
+        let job = cx.background_executor().spawn(async move {
+            crate::platform::os::open(path.as_ref()).map_err(|error| error.to_string())
+        });
+        cx.spawn(async move |entity, cx| {
+            if let Err(error) = job.await {
+                let _ = entity.update(cx, |this, cx| {
+                    this.message = error;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn attachment_remove_control(
+        &self,
+        start: usize,
+        id: u64,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        div()
+            .id(("remove-attachment", id))
+            .text_sm()
+            .cursor_pointer()
+            .when(!self.read_only, |view| {
+                view.child("Remove")
+                    .a11y_button("Remove attachment")
+                    .a11y_press(cx, move |this, _, cx| {
+                        if let Some(model) = &mut this.model {
+                            let before = model.revision;
+                            let result = model.remove_block_atom(start, id);
+                            this.edited(before, result, cx);
+                        }
+                    })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            if let Some(model) = &mut this.model {
+                                let before = model.revision;
+                                let result = model.remove_block_atom(start, id);
+                                this.edited(before, result, cx);
+                            }
+                            this.dragging = false;
+                            cx.stop_propagation();
+                        }),
+                    )
+            })
+            .into_any_element()
+    }
+
+    fn is_top_level_atom(&self, start: usize, id: u64) -> bool {
+        self.model
+            .as_ref()
+            .and_then(|model| model.atom_path(start, id))
+            .is_some_and(|path| path.len() == 1)
+    }
+
+    /// A resizable image: `editorWidth` percent of the column (80 by default),
+    /// a ring on hover or selection, side handles clamped to the container's width, AccessKit
+    /// `Role::Image` semantics, and internal drag reordering.
+    #[allow(clippy::too_many_arguments)]
+    fn render_image(
+        &mut self,
+        node: &super::document::NodeRef,
+        start: usize,
+        style: &BlockStyle,
+        place: RowPlace,
+        source: gpui::ImageSource,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let colors = theme(window);
+        let id = node.id;
+        let reorderable =
+            !self.read_only && self.resize.is_none() && self.is_top_level_atom(start, id);
+        let hovered = self.hovered_image == Some(id);
+        let selected = self
+            .selected_image
+            .is_some_and(|(_, selected)| selected == id);
+        let container_max = self.image_container_widths.get(&id).copied();
+        let draft =
+            self.resize.as_ref().filter(|resize| resize.id == id).map(
+                |resize| match container_max {
+                    Some(max) if max > px(0.) => resize.width.min(max),
+                    _ => resize.width,
+                },
+            );
+        let controls = !self.read_only && (hovered || selected || draft.is_some());
+        let percent = image_width(node);
+        let a11y_label = image_accessible_label(node);
+        let drag_label: SharedString = a11y_label.clone().into();
+        let inset = if place == RowPlace::Cell { 0. } else { 12. };
+        let indent = style.indent() as f32;
+        let entity = cx.entity();
+        let container_entity = entity.clone();
+        let handle = |left: bool, cx: &mut Context<Self>| {
+            div()
+                .id(("image-resize", id * 2 + u64::from(left)))
+                .a11y_button(if left {
+                    "Resize image from left"
+                } else {
+                    "Resize image from right"
+                })
+                .absolute()
+                .top(gpui::relative(0.5))
+                .mt(px(-28.))
+                .when(left, |view| view.left(px(4.)))
+                .when(!left, |view| view.right(px(4.)))
+                .h(px(56.))
+                .w(px(16.))
+                .rounded(crate::ui::theme::radius::CONTROL)
+                .flex()
+                .items_center()
+                .justify_center()
+                .border_1()
+                .border_color(colors.border)
+                .bg(colors.card.opacity(0.95))
+                .cursor(gpui::CursorStyle::ResizeLeftRight)
+                .child(
+                    div()
+                        .h(px(32.))
+                        .w(px(4.))
+                        .rounded(crate::ui::theme::radius::CONTROL)
+                        .bg(colors.muted_foreground),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                        let max = this
+                            .image_container_widths
+                            .get(&id)
+                            .copied()
+                            .filter(|w| *w > px(0.))
+                            .or_else(|| {
+                                this.viewport.map(|viewport| {
+                                    (viewport.size.width - px(inset * 2. + indent)).max(px(1.))
+                                })
+                            })
+                            .unwrap_or(px(400.));
+                        let initial = this
+                            .image_widths
+                            .get(&id)
+                            .copied()
+                            .unwrap_or(px(120.))
+                            .min(max);
+                        this.resize = Some(ImageResize {
+                            id,
+                            start,
+                            left,
+                            origin: event.position.x,
+                            initial,
+                            max,
+                            width: initial,
+                        });
+                        this.dragging = false;
+                        cx.stop_propagation();
+                        cx.notify();
+                    }),
+                )
+        };
+        div()
+            .relative()
+            .w_full()
+            .min_w_0()
+            .pl(px(inset + indent))
+            .pr(px(inset))
+            .py_1()
+            .child(
+                canvas(
+                    move |bounds, _, cx| {
+                        container_entity.update(cx, |this, _| {
+                            let inner_width =
+                                (bounds.size.width - px(inset * 2. + indent)).max(px(1.));
+                            this.image_container_widths.insert(id, inner_width);
+                            this.image_bounds.insert(id, (start, bounds));
+                        })
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full()
+                .top_0()
+                .left_0(),
+            )
+            .child(
+                div()
+                    .id(("image", id))
+                    .role(gpui::Role::Image)
+                    .aria_label(a11y_label)
+                    .aria_selected(selected)
+                    .relative()
+                    .max_w_full()
+                    .map(|view| match draft {
+                        Some(width) => view.w(width),
+                        None => view.w(gpui::relative((percent / 100.) as f32)),
+                    })
+                    .when(reorderable, |view| {
+                        view.on_drag(
+                            super::drop::BlockDrag {
+                                start,
+                                id,
+                                label: drag_label,
+                            },
+                            |drag, _, _, cx| cx.new(|_| drag.clone()),
+                        )
+                    })
+                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                        let next = if *hovered {
+                            Some(id)
+                        } else {
+                            this.hovered_image.filter(|current| *current != id)
+                        };
+                        if this.hovered_image != next {
+                            this.hovered_image = next;
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, window, cx| {
+                            this.selected_image = Some((start, id));
+                            this.spell_menu = None;
+                            this.close_link_editor(window, cx);
+                            this.focus.focus(window, cx);
+                            this.dragging = false;
+                            cx.stop_propagation();
+                            cx.notify();
+                        }),
+                    )
+                    .child(
+                        gpui::img(source)
+                            .w_full()
+                            .rounded(crate::ui::theme::radius::MD)
+                            .bg(colors.card)
+                            .object_fit(gpui::ObjectFit::Contain),
+                    )
+                    // A 1px ring 2px outside the image.
+                    .when(hovered || selected, |view| {
+                        view.child(
+                            div()
+                                .absolute()
+                                .top(px(-3.))
+                                .left(px(-3.))
+                                .right(px(-3.))
+                                .bottom(px(-3.))
+                                .rounded(crate::ui::theme::radius::LG)
+                                .border_1()
+                                .border_color(if selected {
+                                    colors.foreground.opacity(0.55)
+                                } else {
+                                    colors.border
+                                }),
+                        )
+                    })
+                    .when(controls, |view| {
+                        view.child(handle(true, cx)).child(handle(false, cx))
+                    })
+                    .child(
+                        canvas(
+                            move |bounds, _, cx| {
+                                entity.update(cx, |this, _| {
+                                    this.image_widths.insert(id, bounds.size.width);
+                                })
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_attachment(
+        &mut self,
+        node: &super::document::NodeRef,
+        start: usize,
+        style: &BlockStyle,
+        place: RowPlace,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        if !matches!(node.kind(), "image" | "fileAttachment") {
+            return None;
+        }
+        let attachment_id = node
+            .attr("attachmentId")
+            .and_then(serde_json::Value::as_str)
+            .filter(|id| !id.is_empty());
+        if node.kind() == "image"
+            && attachment_id.is_none()
+            && let Some(src) = node
+                .attr("src")
+                .and_then(serde_json::Value::as_str)
+                .filter(|src| clipboard::openable_link(src))
+        {
+            let source = gpui::ImageSource::from(src.to_owned());
+            return Some(self.render_image(node, start, style, place, source, window, cx));
+        }
+        let id = attachment_id?.to_owned();
+        if !self.attachment_previews.contains_key(&id) {
+            self.request_attachment_preview(id.clone(), false, cx);
+        }
+        match self.attachment_previews.get(&id) {
+            Some(Ok(preview)) if node.kind() == "image" && preview.mime.starts_with("image/") => {
+                let source = gpui::ImageSource::from(preview.path.as_ref().clone());
+                Some(self.render_image(node, start, style, place, source, window, cx))
+            }
+            Some(Ok(preview)) => {
+                let path = preview.path.clone();
+                let image = preview.mime.starts_with("image/");
+                let name = preview.name.clone();
+                let size = preview.size;
+                let drag_label: SharedString = name.clone().into();
+                let reorderable = !self.read_only && self.is_top_level_atom(start, node.id);
+                let image_path = path.as_ref().clone();
+                Some(
+                    div()
+                        .id(("attachment", node.id))
+                        .my_1()
+                        .rounded(crate::ui::theme::radius::LG)
+                        .border_1()
+                        .px_3()
+                        .py(px(10.))
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .cursor_pointer()
+                        .when(reorderable, |view| {
+                            view.on_drag(
+                                super::drop::BlockDrag {
+                                    start,
+                                    id: node.id,
+                                    label: drag_label,
+                                },
+                                |drag, _, _, cx| cx.new(|_| drag.clone()),
+                            )
+                        })
+                        .a11y_button(format!("{}, {:.1} KB", name, size as f64 / 1024.))
+                        .a11y_press(cx, {
+                            let path = path.clone();
+                            move |this, _, cx| this.open_attachment_file(path.clone(), cx)
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.open_attachment_file(path.clone(), cx);
+                        }))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.dragging = false;
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .when(image, |view| {
+                            view.child(
+                                gpui::img(image_path)
+                                    .w(px(40.))
+                                    .h(px(40.))
+                                    .rounded(crate::ui::theme::radius::SM)
+                                    .object_fit(gpui::ObjectFit::Contain),
+                            )
+                        })
+                        .child(
+                            div().min_w_0().flex_1().text_sm().child(name).child(
+                                div()
+                                    .text_xs()
+                                    .child(format!("{:.1} KB", size as f64 / 1024.)),
+                            ),
+                        )
+                        .child(self.attachment_remove_control(start, node.id, cx))
+                        .into_any_element(),
+                )
+            }
+            Some(Err(error)) => {
+                let message = error.clone();
+                Some(
+                    div()
+                        .my_1()
+                        .rounded(crate::ui::theme::radius::LG)
+                        .border_1()
+                        .px_3()
+                        .py(px(10.))
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(div().min_w_0().flex_1().text_sm().child(message))
+                        .child(self.attachment_remove_control(start, node.id, cx))
+                        .into_any_element(),
+                )
+            }
+            None => None,
+        }
+    }
+
+    pub(super) fn copy(&mut self, cut: bool, cx: &mut Context<Self>) {
+        let Some(model) = &self.model else {
+            return;
+        };
+        let document = model.document.clone();
+        let selection = model.selection;
+        let revision = model.revision;
+        let source = self.init.document.id.0.clone();
+        self.clipboard_generation += 1;
+        let generation = self.clipboard_generation;
+        let job = cx
+            .background_executor()
+            .spawn(async move { clipboard::copy(&document, selection, &source) });
+        cx.spawn(async move |entity, cx| {
+            let result = job.await;
+            let _ = entity.update(cx, |this, cx| {
+                if generation != this.clipboard_generation {
+                    return;
+                }
+                match result {
+                    Ok(payload) => {
+                        if cut {
+                            if let Some(model) = &mut this.model {
+                                if model.revision != revision || model.selection != selection {
+                                    this.message =
+                                        "Selection changed while copying; content was not cut."
+                                            .into();
+                                } else {
+                                    let result = model.replace(selection.range(), "");
+                                    let deleted = result.is_ok();
+                                    this.edited(revision, result, cx);
+                                    if deleted {
+                                        cx.write_to_clipboard(
+                                            ClipboardItem::new_string_with_metadata(
+                                                payload.text,
+                                                payload.metadata,
+                                            ),
+                                        );
+                                    }
+                                }
+                            }
+                        } else {
+                            cx.write_to_clipboard(ClipboardItem::new_string_with_metadata(
+                                payload.text,
+                                payload.metadata,
+                            ));
+                        }
+                    }
+                    Err(error) => this.message = error,
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn paste(
+        &mut self,
+        text: String,
+        metadata: Option<String>,
+        rich: bool,
+        cx: &mut Context<Self>,
+    ) {
+        enum Prepared {
+            Code(String),
+            Slice(Document, bool),
+        }
+        let Some(model) = &self.model else {
+            return;
+        };
+        let revision = model.revision;
+        let selection = model.selection;
+        // The parsed source outlives edits, so it tells a loaded remote revision (a new model
+        // back at revision 0) from this document.
+        let source = model.document.original.clone();
+        self.clipboard_generation += 1;
+        let generation = self.clipboard_generation;
+        let code = model
+            .document
+            .resolve(selection.head)
+            .is_ok_and(|resolved| resolved.node.kind() == "codeBlock");
+        let destination = self.init.document.id.0.clone();
+        let job = cx.background_executor().spawn(async move {
+            // Like ProseMirror, code takes the clipboard's plain text, whatever rich content came
+            // with it.
+            if code {
+                let text = text.replace("\r\n", "\n").replace('\r', "\n");
+                if text.len() > 1024 * 1024 { return Err("Paste exceeds the 1 MiB transaction limit".into()); }
+                return Ok(Prepared::Code(text));
+            }
+            let slice = || {
+                if let Some(metadata) = metadata { return clipboard::parse_slice(&metadata, &destination); }
+                if rich
+                    && let Ok(mut clipboard) = arboard::Clipboard::new()
+                    && clipboard.get_text().is_ok_and(|current| current == text)
+                    && let Ok(html) = clipboard.get().html()
+                {
+                    return super::html::parse(&html);
+                }
+                if text.len() > 1024 * 1024 { return Err("Paste exceeds the 1 MiB transaction limit".into()); }
+                let content: Vec<_> = text.split('\n').map(|line| serde_json::json!({
+                    "type": "paragraph", "content": if line.is_empty() { Vec::new() }
+                    else { vec![serde_json::json!({"type": "text", "text": line.trim_end_matches('\r')})] }
+                })).collect();
+                Document::parse(serde_json::json!({"type":"doc","content":content}).to_string().into()).map(|document| (document, true))
+            };
+            slice().map(|(fragment, open)| Prepared::Slice(fragment, open))
+        });
+        cx.spawn(async move |entity, cx| {
+            let prepared = job.await;
+            let _ = entity.update(cx, |this, cx| {
+                if this.clipboard_generation != generation { return; }
+                let Some(model) = &mut this.model else { return; };
+                if model.revision != revision || model.selection != selection || !Arc::ptr_eq(&model.document.original, &source) {
+                    this.message = "Selection changed while preparing paste. Paste again at the desired position.".into();
+                    cx.notify(); return;
+                }
+                let result = prepared.and_then(|prepared| match prepared {
+                    Prepared::Code(text) => model.replace(selection.range(), &text),
+                    Prepared::Slice(fragment, open) => model.insert_slice(fragment, open),
+                });
+                this.edited(revision, result, cx);
+            });
+        }).detach();
+    }
+
+    fn fetch_conflict(&mut self, generation: u64, cx: &mut Context<Self>) {
+        // This editor's own document: a summary's conflict is never the session's memo.
+        let load =
+            super::services::stored(self.context.runtime.clone(), self.init.document.clone());
+        cx.spawn(async move |entity, cx| {
+            let result = load.await;
+            let _ = entity.update(cx, |this, cx| {
+                if this.external_generation != generation {
+                    return;
+                }
+                if !matches!(
+                    this.lifecycle,
+                    DocumentLifecycle::Loaded(SyncState::SaveConflict {
+                        generation: current,
+                        ..
+                    }) if current == generation
+                ) {
+                    return;
+                }
+                match result {
+                    Ok(DocumentWatchEvent::Present(snapshot)) => {
+                        this.lifecycle = DocumentLifecycle::Loaded(SyncState::SaveConflict {
+                            generation,
+                            remote: ConflictRemote::Ready(ExternalRevision {
+                                generation,
+                                snapshot,
+                            }),
+                        });
+                        this.message.clear();
+                    }
+                    Ok(DocumentWatchEvent::Absent { observed_seq }) => {
+                        if this.init.document.is_unsaved()
+                            && !this.journal_saved_before(observed_seq)
+                            && this
+                                .journal
+                                .as_ref()
+                                .is_some_and(SaveJournal::reopen_unsaved_conflict_for_retry)
+                        {
+                            this.lifecycle = DocumentLifecycle::Loaded(SyncState::SaveError {
+                                external: None,
+                            });
+                            this.message =
+                                "Unsaved changes: Competing note was removed. Draft retained; retry save to create this note."
+                                    .into();
+                        } else {
+                            this.mark_remotely_deleted(observed_seq, cx);
+                        }
+                    }
+                    Err(error) => {
+                        this.lifecycle = DocumentLifecycle::Loaded(SyncState::SaveConflict {
+                            generation,
+                            remote: ConflictRemote::LoadFailed,
+                        });
+                        this.message = format!(
+                            "Draft retained. Cannot load the conflicting revision: {error}"
+                        );
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn merge_external(&mut self, cx: &mut Context<Self>) {
+        let (Some(model), Some(journal), Some(external)) = (
+            &self.model,
+            &self.journal,
+            self.mergeable_external().cloned(),
+        ) else {
+            return;
+        };
+        if model.composing() || model.read_only || self.read_only {
+            self.message = "Finish composition and enable editing before merging".into();
+            cx.notify();
+            return;
+        }
+        let revision = model.revision;
+        let selection = model.selection;
+        let generation = external.generation;
+        let remote = external.snapshot;
+        let local = model.document.clone();
+        let ancestor = journal.base();
+        let base = if ancestor.body_format.as_ref() == "prosemirror_json" {
+            normalize_stored_prosemirror(ancestor.body.clone())
+        } else {
+            ancestor.body.clone()
+        };
+        let remote_body = if remote.body_format.as_ref() == "prosemirror_json" {
+            normalize_stored_prosemirror(remote.body.clone())
+        } else {
+            remote.body.clone()
+        };
+        let job = cx.background_executor().spawn(async move {
+            let base: serde_json::Value = serde_json::from_str(&base).map_err(|error| error.to_string())?;
+            let remote: serde_json::Value = serde_json::from_str(&remote_body).map_err(|error| error.to_string())?;
+            let local = local.root.value();
+            for value in [&base, &remote, &local] {
+                if value["content"].as_array().is_none_or(|blocks| blocks.len() > 2000) {
+                    return Err("Automatic merge is limited to 2000 blocks. Draft and remote revision retained.".into());
+                }
+            }
+            let outcome = takeaway_tiptap::merge::merge_documents(&base, &local, &remote, takeaway_tiptap::merge::MergeSide::Local).ok_or("Cannot merge this document shape")?;
+            if !outcome.conflicts.is_empty() {
+                return Err(format!("{} overlapping block conflicts require manual resolution. Both revisions retained.", outcome.conflicts.len()));
+            }
+            let mut document = Document::parse(outcome.doc.to_string().into())?;
+            document.ensure_image_trailing_paragraphs();
+            Ok(document)
+        });
+        cx.spawn(async move |entity, cx| {
+            let result = job.await;
+            let _ = entity.update(cx, |this, cx| {
+                if this.external_generation != generation
+                    || this
+                        .mergeable_external()
+                        .is_none_or(|current| current.generation != generation)
+                {
+                    return;
+                }
+                if this.read_only
+                    || this.is_remotely_deleted()
+                    || this
+                        .model
+                        .as_ref()
+                        .is_none_or(|model| model.revision != revision || model.composing() || model.read_only)
+                {
+                    this.message = "Draft changed during merge. Retry merge when typing has stopped.".into();
+                    cx.notify();
+                    return;
+                }
+                match result {
+                    Ok(document) => {
+                        let next = revision + 1;
+                        match this.journal.as_ref().map(|journal| {
+                            journal.apply_merge(
+                                &ancestor,
+                                remote.clone(),
+                                revision,
+                                next,
+                                document.clone(),
+                            )
+                        }) {
+                            Some(ApplyMergeOutcome::Applied) => {
+                                let was_dirty = this.is_dirty();
+                                let mut model = EditorModel::new(document);
+                                model.revision = next;
+                                model.read_only = this.read_only;
+                                if model.document.resolve(selection.head).is_ok()
+                                    && model.document.resolve(selection.anchor).is_ok()
+                                {
+                                    model.select(selection);
+                                }
+                                this.list_count = model.document.root.children.render_blocks();
+                                this.model = Some(model);
+                                this.reset_list(cx);
+                                this.adopt_document_snapshot(remote);
+                                this.pending_composition_publish = false;
+                                this.lifecycle =
+                                    DocumentLifecycle::Loaded(SyncState::Dirty { external: None });
+                                this.projection.clear();
+                                this.invalidate_spellcheck();
+                                this.message = "Nonoverlapping changes merged; saving. Undo history reset after merge.".into();
+                                if !was_dirty {
+                                    cx.emit(EditorEvent::Dirty {
+                                        session_id: this.init.session_id.clone(),
+                                        dirty: true,
+                                    });
+                                }
+                            }
+                            Some(ApplyMergeOutcome::Busy) => {
+                                this.message = ServiceError::Busy.to_string();
+                            }
+                            Some(ApplyMergeOutcome::StaleBase) => {
+                                this.message =
+                                    "The saved base changed during merge. Both drafts retained; retry merge."
+                                        .into();
+                            }
+                            None => {
+                                this.message = ServiceError::Closed.to_string();
+                            }
+                        }
+                    }
+                    Err(error) => this.message = error,
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+
+    fn is_watch_stopped_message(&self) -> bool {
+        self.message.starts_with(WATCH_STOPPED_PREFIX)
+    }
+
+    fn set_external_available_message(&mut self) {
+        if !self.is_watch_stopped_message() {
+            self.message = EXTERNAL_AVAILABLE_MESSAGE.into();
+        }
+    }
+
+    fn active_clean_reload(&self) -> Option<&ExternalRevision> {
+        self.in_flight_external_reload
+            .as_ref()
+            .filter(|active| active.generation == self.external_generation)
+    }
+
+    fn defers_external_revision(&self) -> bool {
+        self.focused
+            || self.is_dirty()
+            || self.link_input.is_some()
+            || self.model.as_ref().is_some_and(EditorModel::composing)
+    }
+
+    fn set_deferred_external(&mut self, external: ExternalRevision) {
+        if let DocumentLifecycle::Loaded(sync) = &mut self.lifecycle {
+            match sync {
+                SyncState::Clean | SyncState::ExternalUpdateDeferred(_) => {
+                    *sync = SyncState::ExternalUpdateDeferred(external);
+                }
+                SyncState::Dirty { external: slot } | SyncState::SaveError { external: slot } => {
+                    *slot = Some(external);
+                }
+                SyncState::SaveConflict { .. } | SyncState::RemotelyDeleted { .. } => {}
+            }
+        }
+    }
+
+    fn maybe_load_deferred_external(&mut self, cx: &mut Context<Self>) {
+        if self.defers_external_revision() {
+            return;
+        }
+        let snapshot = match &self.lifecycle {
+            DocumentLifecycle::Loaded(SyncState::ExternalUpdateDeferred(ext)) => {
+                ext.snapshot.clone()
+            }
+            _ => return,
+        };
+        self.load_clean_revision(snapshot, cx);
+    }
+
+    pub fn apply_external_revision(
+        &mut self,
+        snapshot: DocumentSnapshot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.focused = self.focus.is_focused(window);
+        self.remote_revision(snapshot, cx);
+    }
+
+    fn supersede_same_content_observation(
+        &mut self,
+        snapshot: DocumentSnapshot,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let updated = match &self.journal {
+            Some(journal) => match journal.advance_base_observation(&snapshot) {
+                Some(updated) => updated,
+                None => return false,
+            },
+            None => snapshot.clone(),
+        };
+        self.external_generation += 1;
+        self.in_flight_external_reload = None;
+        self.init.document = updated;
+        if let DocumentLifecycle::Loaded(sync) = &mut self.lifecycle {
+            match sync {
+                SyncState::ExternalUpdateDeferred(ext)
+                    if ext.snapshot.id == snapshot.id && !ext.snapshot.is_newer_than(&snapshot) =>
+                {
+                    *sync = SyncState::Clean;
+                    if self.message == EXTERNAL_AVAILABLE_MESSAGE {
+                        self.message.clear();
+                    }
+                }
+                SyncState::Dirty { external }
+                    if external.as_ref().is_some_and(|ext| {
+                        ext.snapshot.id == snapshot.id && !ext.snapshot.is_newer_than(&snapshot)
+                    }) =>
+                {
+                    *external = None;
+                    if self.message == EXTERNAL_AVAILABLE_MESSAGE {
+                        self.message.clear();
+                    }
+                }
+                SyncState::SaveError { external }
+                    if external.as_ref().is_some_and(|ext| {
+                        ext.snapshot.id == snapshot.id && !ext.snapshot.is_newer_than(&snapshot)
+                    }) =>
+                {
+                    *external = None;
+                }
+                _ => {}
+            }
+        }
+        cx.notify();
+        true
+    }
+
+    pub fn remote_revision(&mut self, snapshot: DocumentSnapshot, cx: &mut Context<Self>) {
+        if snapshot.id != self.init.document.id || snapshot.session_id != self.init.session_id {
+            return;
+        }
+        match &mut self.lifecycle {
+            DocumentLifecycle::Loading { pending_watch, .. } => {
+                match pending_watch {
+                    Some(PendingWatchUpdate::Deleted {
+                        observed_seq: del_seq,
+                    }) => {
+                        if !is_snapshot_newer_than_deletion(
+                            &snapshot,
+                            *del_seq,
+                            &self.init.document,
+                        ) || (self.init.document.observed_seq.is_some()
+                            && !snapshot.is_newer_than(&self.init.document))
+                        {
+                            return;
+                        }
+                        *pending_watch = Some(PendingWatchUpdate::Revision(snapshot));
+                        if self.message == REMOTELY_DELETED_MESSAGE {
+                            self.message.clear();
+                        }
+                        self.apply_read_only(cx);
+                    }
+                    Some(PendingWatchUpdate::Revision(existing)) => {
+                        if !snapshot.is_newer_than(&self.init.document)
+                            || !snapshot.is_newer_than(existing)
+                        {
+                            return;
+                        }
+                        *pending_watch = Some(PendingWatchUpdate::Revision(snapshot));
+                    }
+                    None => {
+                        if !snapshot.is_newer_than(&self.init.document) {
+                            return;
+                        }
+                        *pending_watch = Some(PendingWatchUpdate::Revision(snapshot));
+                    }
+                }
+                return;
+            }
+            DocumentLifecycle::LoadFailed => return,
+            DocumentLifecycle::Loaded(SyncState::RemotelyDeleted {
+                dirty,
+                observed_seq: del_seq,
+            }) => {
+                let dirty = *dirty;
+                let del_seq = *del_seq;
+                if !is_snapshot_newer_than_deletion(&snapshot, del_seq, &self.init.document)
+                    || (self.init.document.observed_seq.is_some()
+                        && !snapshot.is_newer_than(&self.init.document))
+                {
+                    return;
+                }
+                if self.message == REMOTELY_DELETED_MESSAGE {
+                    self.message.clear();
+                }
+                if !dirty {
+                    self.lifecycle = DocumentLifecycle::Loaded(SyncState::Clean);
+                    self.apply_read_only(cx);
+                } else {
+                    match self.journal.as_ref().map(SaveJournal::status) {
+                        Some(JournalStatus::Conflicted) => {
+                            self.external_generation += 1;
+                            let generation = self.external_generation;
+                            self.in_flight_external_reload = None;
+                            self.lifecycle = DocumentLifecycle::Loaded(SyncState::SaveConflict {
+                                generation,
+                                remote: ConflictRemote::Ready(ExternalRevision {
+                                    generation,
+                                    snapshot,
+                                }),
+                            });
+                            self.message.clear();
+                            self.apply_read_only(cx);
+                            return;
+                        }
+                        Some(JournalStatus::Failed) => {
+                            self.lifecycle =
+                                DocumentLifecycle::Loaded(SyncState::SaveError { external: None });
+                            self.message =
+                                "Unsaved changes: Draft retained; retry or resolve the external revision."
+                                    .into();
+                            self.apply_read_only(cx);
+                        }
+                        Some(JournalStatus::Clean { acknowledged }) => {
+                            self.lifecycle =
+                                DocumentLifecycle::Loaded(SyncState::Dirty { external: None });
+                            let handled_same = snapshot.same_revision_content(&self.init.document)
+                                && self.supersede_same_content_observation(snapshot.clone(), cx);
+                            if !handled_same {
+                                self.external_generation += 1;
+                                let generation = self.external_generation;
+                                self.in_flight_external_reload = None;
+                                self.lifecycle = DocumentLifecycle::Loaded(SyncState::Dirty {
+                                    external: Some(ExternalRevision {
+                                        generation,
+                                        snapshot,
+                                    }),
+                                });
+                                self.set_external_available_message();
+                            }
+                            if let Some(model) = &self.model
+                                && model.revision > acknowledged
+                                && !model.composing()
+                            {
+                                self.pending_composition_publish = true;
+                            }
+                            self.apply_read_only(cx);
+                            return;
+                        }
+                        Some(JournalStatus::PendingOrSaving) | None => {
+                            self.lifecycle =
+                                DocumentLifecycle::Loaded(SyncState::Dirty { external: None });
+                            self.apply_read_only(cx);
+                        }
+                    }
+                }
+            }
+            DocumentLifecycle::Loaded(_) => {
+                if !snapshot.is_newer_than(&self.init.document) {
+                    return;
+                }
+            }
+        }
+        if self.current_external().is_some_and(|existing| {
+            existing.snapshot.id == snapshot.id && !snapshot.is_newer_than(&existing.snapshot)
+        }) || self.active_clean_reload().is_some_and(|active| {
+            active.snapshot.id == snapshot.id && !snapshot.is_newer_than(&active.snapshot)
+        }) {
+            return;
+        }
+        if !matches!(
+            self.lifecycle,
+            DocumentLifecycle::Loaded(SyncState::SaveConflict { .. })
+        ) && snapshot.same_revision_content(&self.init.document)
+        {
+            if self.supersede_same_content_observation(snapshot.clone(), cx) {
+                return;
+            }
+            if matches!(
+                self.lifecycle,
+                DocumentLifecycle::Loaded(SyncState::Clean | SyncState::ExternalUpdateDeferred(_))
+            ) {
+                self.external_generation += 1;
+                let generation = self.external_generation;
+                self.in_flight_external_reload = None;
+                self.lifecycle = DocumentLifecycle::Loaded(SyncState::ExternalUpdateDeferred(
+                    ExternalRevision {
+                        generation,
+                        snapshot,
+                    },
+                ));
+                self.set_external_available_message();
+                cx.notify();
+                return;
+            }
+        }
+        match &mut self.lifecycle {
+            DocumentLifecycle::Loaded(SyncState::SaveConflict { .. }) => {
+                self.external_generation += 1;
+                let generation = self.external_generation;
+                self.in_flight_external_reload = None;
+                self.lifecycle = DocumentLifecycle::Loaded(SyncState::SaveConflict {
+                    generation,
+                    remote: ConflictRemote::Ready(ExternalRevision {
+                        generation,
+                        snapshot,
+                    }),
+                });
+                self.message.clear();
+                cx.notify();
+                return;
+            }
+            DocumentLifecycle::Loaded(SyncState::SaveError { external }) => {
+                self.external_generation += 1;
+                let generation = self.external_generation;
+                self.in_flight_external_reload = None;
+                *external = Some(ExternalRevision {
+                    generation,
+                    snapshot,
+                });
+                cx.notify();
+                return;
+            }
+            DocumentLifecycle::Loaded(SyncState::Dirty { external }) => {
+                self.external_generation += 1;
+                let generation = self.external_generation;
+                self.in_flight_external_reload = None;
+                *external = Some(ExternalRevision {
+                    generation,
+                    snapshot,
+                });
+                self.set_external_available_message();
+                cx.notify();
+                return;
+            }
+            DocumentLifecycle::Loaded(SyncState::Clean | SyncState::ExternalUpdateDeferred(_)) => {
+                if self.defers_external_revision() {
+                    self.external_generation += 1;
+                    let generation = self.external_generation;
+                    self.in_flight_external_reload = None;
+                    self.lifecycle = DocumentLifecycle::Loaded(SyncState::ExternalUpdateDeferred(
+                        ExternalRevision {
+                            generation,
+                            snapshot,
+                        },
+                    ));
+                    self.set_external_available_message();
+                    cx.notify();
+                    return;
+                }
+            }
+            _ => return,
+        }
+        self.load_clean_revision(snapshot, cx);
+    }
+
+    fn load_clean_revision(&mut self, snapshot: DocumentSnapshot, cx: &mut Context<Self>) {
+        if snapshot.id != self.init.document.id || !snapshot.is_newer_than(&self.init.document) {
+            if matches!(
+                &self.lifecycle,
+                DocumentLifecycle::Loaded(SyncState::ExternalUpdateDeferred(ext))
+                    if ext.snapshot.id == self.init.document.id
+                        && !ext.snapshot.is_newer_than(&self.init.document)
+            ) {
+                self.lifecycle = DocumentLifecycle::Loaded(SyncState::Clean);
+                if self.message == EXTERNAL_AVAILABLE_MESSAGE {
+                    self.message.clear();
+                }
+                cx.notify();
+            }
+            return;
+        }
+        if self.active_clean_reload().is_some_and(|active| {
+            active.snapshot.id == snapshot.id && !snapshot.is_newer_than(&active.snapshot)
+        }) {
+            return;
+        }
+        if snapshot.same_revision_content(&self.init.document) {
+            if !self.supersede_same_content_observation(snapshot.clone(), cx) {
+                self.external_generation += 1;
+                let generation = self.external_generation;
+                self.in_flight_external_reload = None;
+                self.set_deferred_external(ExternalRevision {
+                    generation,
+                    snapshot,
+                });
+                cx.notify();
+            }
+            return;
+        }
+        self.external_generation += 1;
+        let generation = self.external_generation;
+        if snapshot.body_format.as_ref() != "prosemirror_json" {
+            self.in_flight_external_reload = None;
+            self.message = "Unsupported remote format retained; local document unchanged".into();
+            self.set_deferred_external(ExternalRevision {
+                generation,
+                snapshot,
+            });
+            cx.notify();
+            return;
+        }
+        let in_flight = ExternalRevision {
+            generation,
+            snapshot: snapshot.clone(),
+        };
+        self.in_flight_external_reload = Some(in_flight.clone());
+        if let DocumentLifecycle::Loaded(SyncState::ExternalUpdateDeferred(ext)) =
+            &mut self.lifecycle
+            && (snapshot.is_newer_than(&ext.snapshot)
+                || (ext.snapshot.same_revision_content(&snapshot)
+                    && !ext.snapshot.is_newer_than(&snapshot)))
+        {
+            *ext = in_flight;
+        }
+        let body = with_title(
+            normalize_stored_prosemirror(snapshot.body.clone()),
+            self.title.as_deref(),
+        );
+        let job = cx.background_executor().spawn(async move {
+            let mut document = Document::parse(body)?;
+            document.ensure_image_trailing_paragraphs();
+            Ok(document)
+        });
+        cx.spawn(async move |entity, cx| {
+            let parsed = job.await;
+            let _ = entity.update(cx, |this, cx| {
+                if this.external_generation != generation {
+                    return;
+                }
+                this.in_flight_external_reload = None;
+                if matches!(
+                    this.lifecycle,
+                    DocumentLifecycle::Loading { .. }
+                        | DocumentLifecycle::LoadFailed
+                        | DocumentLifecycle::Loaded(
+                            SyncState::RemotelyDeleted { .. } | SyncState::SaveConflict { .. }
+                        )
+                ) {
+                    return;
+                }
+                if snapshot.id != this.init.document.id
+                    || !snapshot.is_newer_than(&this.init.document)
+                {
+                    if matches!(
+                        &this.lifecycle,
+                        DocumentLifecycle::Loaded(SyncState::ExternalUpdateDeferred(ext))
+                            if ext.snapshot.id == this.init.document.id
+                                && (!ext.snapshot.is_newer_than(&this.init.document)
+                                    || ext.snapshot.same_revision_content(&this.init.document))
+                    ) {
+                        this.lifecycle = DocumentLifecycle::Loaded(SyncState::Clean);
+                        if this.message == EXTERNAL_AVAILABLE_MESSAGE {
+                            this.message.clear();
+                        }
+                        cx.notify();
+                    }
+                    return;
+                }
+                if snapshot.same_revision_content(&this.init.document) {
+                    if !this.supersede_same_content_observation(snapshot.clone(), cx) {
+                        this.set_deferred_external(ExternalRevision {
+                            generation,
+                            snapshot,
+                        });
+                        cx.notify();
+                    }
+                    return;
+                }
+                if this.defers_external_revision() {
+                    this.set_deferred_external(ExternalRevision {
+                        generation,
+                        snapshot,
+                    });
+                    if matches!(
+                        this.lifecycle,
+                        DocumentLifecycle::Loaded(
+                            SyncState::ExternalUpdateDeferred(_) | SyncState::Dirty { .. }
+                        )
+                    ) {
+                        this.set_external_available_message();
+                    }
+                    cx.notify();
+                    return;
+                }
+                match parsed {
+                    Ok(document) => match this
+                        .journal
+                        .as_ref()
+                        .map(|journal| journal.rebase_if_clean(snapshot.clone()))
+                    {
+                        Some(RebaseOutcome::Rebased) => {
+                            this.spell_menu = None;
+                            this.invalidate_spellcheck();
+                            this.list_count = document.root.children.render_blocks();
+                            let mut model = EditorModel::new(document);
+                            model.read_only = this.read_only;
+                            this.model = Some(model);
+                            this.reset_list(cx);
+                            this.init.document = snapshot;
+                            this.pending_composition_publish = false;
+                            this.projection.clear();
+                            this.lifecycle = DocumentLifecycle::Loaded(SyncState::Clean);
+                            if !this.is_watch_stopped_message() {
+                                this.message.clear();
+                            }
+                        }
+                        Some(RebaseOutcome::Stale) => {
+                            if matches!(
+                                &this.lifecycle,
+                                DocumentLifecycle::Loaded(SyncState::ExternalUpdateDeferred(ext))
+                                    if ext.snapshot.id == snapshot.id
+                                        && !ext.snapshot.is_newer_than(&snapshot)
+                            ) {
+                                this.lifecycle = DocumentLifecycle::Loaded(SyncState::Clean);
+                                if this.message == EXTERNAL_AVAILABLE_MESSAGE {
+                                    this.message.clear();
+                                }
+                            }
+                        }
+                        Some(RebaseOutcome::Dirty) | None => {
+                            this.set_deferred_external(ExternalRevision {
+                                generation,
+                                snapshot,
+                            });
+                        }
+                    },
+                    Err(error) => {
+                        this.message = error;
+                        this.set_deferred_external(ExternalRevision {
+                            generation,
+                            snapshot,
+                        });
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn prune_projection(&mut self) {
+        if self.projection.len() >= 128 && !self.layouts.is_empty() {
+            let visible: HashSet<_> = self.layouts.keys().copied().collect();
+            self.projection.retain(|_, block| {
+                block.grid.is_some() || block.rows.iter().any(|row| visible.contains(&row.id))
+            });
+        }
+    }
+
+    fn cache_projection(&mut self, id: u64, projected: Arc<ProjectedBlock>) {
+        if self.projection.len() >= 128 && !self.projection.contains_key(&id) {
+            self.prune_projection();
+            if self.projection.len() >= 256 {
+                if !self.layouts.is_empty() {
+                    let visible: HashSet<_> = self.layouts.keys().copied().collect();
+                    self.projection
+                        .retain(|_, block| block.rows.iter().any(|row| visible.contains(&row.id)));
+                }
+                if self.projection.len() >= 256 {
+                    self.projection.retain(|_, block| block.grid.is_some());
+                    if self.projection.len() >= 256 {
+                        self.projection.clear();
+                    }
+                }
+            }
+        }
+        self.projection.insert(id, projected);
+    }
+
+    fn render_block(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        if index >= self.list_count
+            && let Some(footer) = &self.footer
+        {
+            return footer.clone().into_any_element();
+        }
+        let Some((node, start, style, selection)) = self.model.as_ref().and_then(|model| {
+            let (node, start, style) = surface::block_layout(&model.document, index)?;
+            Some((node, start, style, model.selection))
+        }) else {
+            return div().into_any_element();
+        };
+        if let Some(preview) =
+            self.render_attachment(&node, start, &style, RowPlace::Body, window, cx)
+        {
+            return preview;
+        }
+        let cached = self.projection.get(&node.id).cloned();
+        let mut current = cached
+            .as_ref()
+            .is_some_and(|cached| Arc::ptr_eq(&cached.source, &node) && cached.style == style);
+        let selection_in_block = {
+            let block_end = start + node.units();
+            (start..block_end).contains(&selection.head)
+                || (start..block_end).contains(&selection.anchor)
+        };
+        let sync_project = if selection_in_block {
+            node.units() <= ACTIVE_SYNC_PROJECTION_MAX_UNITS
+        } else {
+            node.kind() != "table" && node.units() <= SYNC_PROJECTION_MAX_UNITS
+        };
+        let cached = if !current && sync_project {
+            // Project normal and edited blocks inline so keystrokes paint updated text,
+            // caret, and layouts on the same frame instead of blinking through a stale frame.
+            let projected = Arc::new(ProjectedBlock::with_layout(node.clone(), style.clone()));
+            self.cache_projection(node.id, projected.clone());
+            self.projecting.remove(&node.id);
+            current = true;
+            Some(projected)
+        } else {
+            if !current && self.projecting.len() < 8 && self.projecting.insert(node.id) {
+                let id = node.id;
+                let expected_source = node.clone();
+                let expected_style = style.clone();
+                let job = cx
+                    .background_executor()
+                    .spawn(async move { Arc::new(ProjectedBlock::with_layout(node, style)) });
+                cx.spawn(async move |entity, cx| {
+                    let projected = job.await;
+                    let _ = entity.update(cx, |this, cx| {
+                        this.projecting.remove(&id);
+                        let still_matches = this
+                            .model
+                            .as_ref()
+                            .and_then(|model| surface::block_layout(&model.document, index))
+                            .is_some_and(|(current_node, _, current_style)| {
+                                current_node.id == id
+                                    && Arc::ptr_eq(&current_node, &expected_source)
+                                    && current_style == expected_style
+                            });
+                        if still_matches {
+                            this.cache_projection(id, projected);
+                            if index < this.list_count {
+                                // Remeasure in place so completing an off-thread projection
+                                // preserves any scroll offset inside the anchored block.
+                                this.list.remeasure_items(index..index + 1);
+                            }
+                            if this.pending_reveal.is_some() {
+                                this.reveal_caret();
+                            }
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            cached
+        };
+        // The placeholder labels the empty text block holding the selection anchor.
+        let anchor = self.model.as_ref().map(|model| model.selection.anchor);
+        let marked = self.model.as_ref().and_then(EditorModel::marked_range);
+        let placeholder_text = self.placeholder.clone();
+        let first_row = cached
+            .as_ref()
+            .and_then(|block| block.rows.first())
+            .map(|row| row.id);
+        let titled = self.title.is_some() && index == 0;
+        let is_title = |row: &surface::Row| {
+            titled && Some(row.id) == first_row && row.kind == "heading" && row.level == 1
+        };
+        let placeholder = |row: &surface::Row| {
+            (row.text.is_empty() && anchor == Some(start + row.start))
+                .then(|| placeholder_text.clone())
+                .flatten()
+        };
+        if let Some(block) = &cached {
+            super::app_link::load_states(&block.rows, &self.context.runtime, cx);
+            if current {
+                for row in &block.rows {
+                    self.schedule_spellcheck(row, cx);
+                }
+            }
+        }
+        match cached {
+            Some(block) if block.grid.is_some() => {
+                let grid = block.grid.as_ref().expect("grid");
+                let colors = theme(window);
+                let table_id = block.source.id;
+                let max_row = grid
+                    .cells
+                    .iter()
+                    .map(|cell| cell.row + cell.rowspan as i16 - 1)
+                    .max()
+                    .unwrap_or(0);
+                div()
+                    .id(("editor-table", table_id))
+                    .role(gpui::Role::Table)
+                    .aria_column_count(usize::from(grid.columns))
+                    .grid()
+                    .grid_cols(grid.columns)
+                    .w_full()
+                    .my_4()
+                    .overflow_hidden()
+                    .rounded(crate::ui::theme::radius::LG)
+                    .border_1()
+                    .border_color(colors.border)
+                    .children(grid.cells.iter().enumerate().map(|(cell_ix, cell)| {
+                        let last_col = cell.column + cell.colspan as i16 > grid.columns as i16;
+                        let last_row = cell.row + cell.rowspan as i16 > max_row;
+                        div()
+                            .id(("editor-cell", table_id.wrapping_mul(10007) + cell_ix as u64))
+                            .role(if cell.header {
+                                gpui::Role::ColumnHeader
+                            } else {
+                                gpui::Role::Cell
+                            })
+                            .aria_row_index(cell.row.max(1) as usize)
+                            .aria_column_index(cell.column.max(1) as usize)
+                            .col_span(cell.colspan)
+                            .col_start(cell.column)
+                            .row_span(cell.rowspan)
+                            .row_start(cell.row)
+                            .min_w_0()
+                            .when(!last_col, |view| view.border_r_1())
+                            .when(!last_row, |view| view.border_b_1())
+                            .border_color(colors.border)
+                            .py_2()
+                            .px_3()
+                            .when(cell.header, |view| {
+                                view.bg(colors.muted)
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                            })
+                            .children(block.rows[cell.rows.clone()].iter().map(|row| {
+                                if let Some(preview) = row.spans.first().and_then(|span| {
+                                    self.render_attachment(
+                                        &span.node,
+                                        start + row.start + span.position,
+                                        &row.style,
+                                        RowPlace::Cell,
+                                        window,
+                                        cx,
+                                    )
+                                }) {
+                                    preview
+                                } else {
+                                    surface::render_row(
+                                        row.clone(),
+                                        start,
+                                        current,
+                                        RowPlace::Cell,
+                                        placeholder(row),
+                                        marked.clone(),
+                                        window,
+                                        cx,
+                                    )
+                                }
+                            }))
+                    }))
+                    .into_any_element()
+            }
+            Some(block) => div()
+                .w_full()
+                .min_w_0()
+                .children(block.rows.iter().map(|row| {
+                    if let Some(preview) = row.spans.first().and_then(|span| {
+                        self.render_attachment(
+                            &span.node,
+                            start + row.start + span.position,
+                            &row.style,
+                            RowPlace::Body,
+                            window,
+                            cx,
+                        )
+                    }) {
+                        preview
+                    } else {
+                        surface::render_row(
+                            row.clone(),
+                            start,
+                            current,
+                            if is_title(row) {
+                                RowPlace::Title
+                            } else {
+                                RowPlace::Body
+                            },
+                            placeholder(row).or_else(|| {
+                                (is_title(row) && row.text.is_empty()).then(|| "Untitled".into())
+                            }),
+                            marked.clone(),
+                            window,
+                            cx,
+                        )
+                    }
+                }))
+                .into_any_element(),
+            // Layout runs off the UI thread for a frame; no placeholder text shows.
+            None => div().h(px(28.)).into_any_element(),
+        }
+    }
+
+    pub(super) fn hit_with_affinity(&self, position: Point<Pixels>) -> Option<(usize, bool)> {
+        if let Some(layout) = self
+            .layouts
+            .values()
+            .find(|layout| layout.layout.bounds().contains(&position))
+        {
+            return Some(layout.position_with_affinity(position));
+        }
+        self.layouts
+            .values()
+            .min_by(|a, b| {
+                let ab = a.layout.bounds();
+                let bb = b.layout.bounds();
+                let dy_a = interval_distance(position.y, ab.top(), ab.bottom());
+                let dy_b = interval_distance(position.y, bb.top(), bb.bottom());
+                dy_a.total_cmp(&dy_b).then_with(|| {
+                    let dx_a = interval_distance(position.x, ab.left(), ab.right());
+                    let dx_b = interval_distance(position.x, bb.left(), bb.right());
+                    dx_a.total_cmp(&dx_b)
+                })
+            })
+            .map(|layout| layout.position_with_affinity(position))
+    }
+
+    pub(super) fn hit(&self, position: Point<Pixels>) -> Option<usize> {
+        self.hit_with_affinity(position).map(|(pos, _)| pos)
+    }
+
+    fn glyph_hit(&self, position: Point<Pixels>) -> Option<usize> {
+        self.layouts
+            .values()
+            .find(|layout| layout.layout.bounds().contains(&position))
+            .and_then(|layout| layout.glyph_position_at(position))
+    }
+
+    pub(super) fn drop_hit(&self, position: Point<Pixels>, block_mode: bool) -> Option<DropTarget> {
+        if block_mode
+            && let Some((start, bounds)) = self
+                .image_bounds
+                .values()
+                .find(|(_, bounds)| bounds.contains(&position))
+        {
+            return Some(DropTarget::BlockBoundary(
+                if position.y < bounds.center().y {
+                    *start
+                } else {
+                    start + 1
+                },
+            ));
+        }
+        if let Some(pos) = self.hit(position) {
+            return Some(DropTarget::Caret(pos));
+        }
+        self.model.as_ref().map(|model| {
+            let caret = model.document.edge_caret(true);
+            if model.document.resolve(caret).is_ok() {
+                DropTarget::Caret(caret)
+            } else {
+                DropTarget::BlockBoundary(model.document.units())
+            }
+        })
+    }
+
+    fn apply_drag_selection(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some((hit_pos, wrap_end)) = self.hit_with_affinity(position) else {
+            return;
+        };
+        let Some(model) = &mut self.model else {
+            return;
+        };
+        match &self.drag_mode {
+            EditorDragMode::Character => {
+                model.select(Selection {
+                    anchor: model.selection.anchor,
+                    head: hit_pos,
+                });
+                self.wrap_end = wrap_end;
+            }
+            EditorDragMode::Word(origin) => {
+                if let Ok(target) = model.word_range_at(hit_pos) {
+                    let (anchor, head) = if target.start < origin.start {
+                        (origin.end, target.start)
+                    } else {
+                        (origin.start, target.end)
+                    };
+                    model.select(Selection { anchor, head });
+                    self.wrap_end = false;
+                }
+            }
+            EditorDragMode::Block(origin) => {
+                if let Ok(target) = model.block_range_at(hit_pos) {
+                    let (anchor, head) = if target.start < origin.start {
+                        (origin.end, target.start)
+                    } else {
+                        (origin.start, target.end)
+                    };
+                    model.select(Selection { anchor, head });
+                    self.wrap_end = false;
+                }
+            }
+        }
+        self.preferred_x = None;
+        cx.notify();
+    }
+
+    fn handle_drag_move(&mut self, event: &gpui::MouseMoveEvent, cx: &mut Context<Self>) {
+        if !event
+            .pressed_button
+            .is_some_and(|button| button == MouseButton::Left)
+        {
+            self.dragging = false;
+            self.drag_scroll = None;
+            return;
+        }
+        if !self.dragging {
+            return;
+        }
+        self.apply_drag_selection(event.position, cx);
+        self.drag_position = Some(event.position);
+        self.start_drag_scroll(cx);
+    }
+
+    pub(super) fn apply_a11y_selection(
+        &mut self,
+        selection: accesskit::TextSelection,
+        cx: &mut Context<Self>,
+    ) {
+        let map = self.a11y_map.borrow();
+        let Some((anchor, _)) = map.resolve_with_affinity(selection.anchor) else {
+            return;
+        };
+        let Some((raw_head, focus_wrap_end)) = map.resolve_with_affinity(selection.focus) else {
+            return;
+        };
+        drop(map);
+        if let Some(model) = &mut self.model {
+            let anchor = model.normalize_endpoint(anchor, false);
+            let head = model.normalize_endpoint(raw_head, false);
+            model.select(Selection { anchor, head });
+            self.wrap_end = focus_wrap_end && head == raw_head;
+            self.preferred_x = None;
+            self.reveal_caret();
+            Caret::reset_entity(&self.caret, cx);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn reveal_caret(&mut self) {
+        if let Some(model) = &self.model
+            && let Some(index) = surface::block_index(&model.document, model.selection.head)
+        {
+            let head = model.selection.head;
+            self.pending_reveal = Some(head);
+            // Typing at the end of a visible paragraph advances `head` past the previous frame's
+            // layout range; keep the viewport steady and let `finish_reveal` adjust if needed.
+            let block_rendered =
+                surface::block_layout(&model.document, index).is_some_and(|(node, _, _)| {
+                    self.layouts.contains_key(&node.id)
+                        || self.projection.get(&node.id).is_some_and(|block| {
+                            block
+                                .rows
+                                .iter()
+                                .any(|row| self.layouts.contains_key(&row.id))
+                        })
+                });
+            if !block_rendered
+                && !self
+                    .layouts
+                    .values()
+                    .any(|layout| layout.bounds_for(head..head).is_some())
+            {
+                self.list.scroll_to(ListOffset {
+                    item_ix: index,
+                    offset_in_item: px(0.),
+                });
+            }
+        }
+    }
+
+    fn finish_reveal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(head) = self.pending_reveal else {
+            return;
+        };
+        let Some(viewport) = self.viewport else {
+            return;
+        };
+        let Some(caret) = self
+            .layouts
+            .values()
+            .find_map(|layout| layout.caret_bounds(head, self.wrap_end))
+        else {
+            return;
+        };
+        let distance = if caret.top() < viewport.top() {
+            caret.top() - viewport.top()
+        } else if caret.bottom() > viewport.bottom() {
+            caret.bottom() - viewport.bottom()
+        } else {
+            px(0.)
+        };
+        if distance == px(0.) {
+            if self.projecting.is_empty() {
+                self.pending_reveal = None;
+            }
+        } else {
+            let entity = cx.weak_entity();
+            window.on_next_frame(move |_, cx| {
+                let _ = entity.update(cx, |this, cx| {
+                    if this
+                        .model
+                        .as_ref()
+                        .is_some_and(|model| model.selection.head == head)
+                    {
+                        this.list.scroll_by(distance);
+                        cx.notify();
+                    }
+                });
+            });
+        }
+    }
+
+    pub(super) fn open_link_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let existing = self
+            .model
+            .as_ref()
+            .and_then(EditorModel::active_link_href)
+            .unwrap_or_default();
+        let input = cx.new(|cx| {
+            let mut field = TextInput::new("https://…", cx)
+                .label("Link URL")
+                .text_size(px(13.));
+            if !existing.is_empty() {
+                field.set_text(existing, cx);
+                field.select_all(cx);
+            }
+            field
+        });
+        let focus_handle = input.focus_handle(cx);
+        let sub_input = cx.subscribe_in(&input, window, |this, _, event, window, cx| {
+            if matches!(event, InputEvent::Submitted) {
+                this.commit_link(window, cx);
+            }
+        });
+        let sub_blur = cx.on_blur(&focus_handle, window, |this, window, cx| {
+            if this.link_input.take().is_some() {
+                this.focused = this.focus.is_focused(window);
+                this.maybe_load_deferred_external(cx);
+                cx.notify();
+            }
+        });
+        self.link_input = Some(LinkEditor {
+            input,
+            _subscriptions: vec![sub_input, sub_blur],
+        });
+        focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn close_link_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.link_input.take().is_some() {
+            self.focus.focus(window, cx);
+            self.focused = self.focus.is_focused(window);
+            self.maybe_load_deferred_external(cx);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn commit_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(href) = self
+            .link_input
+            .as_ref()
+            .map(|editor| editor.input.read(cx).buffer.text.trim().to_owned())
+        else {
+            return;
+        };
+        if let Some(model) = &mut self.model {
+            let before = model.revision;
+            let result = model.set_link(&href);
+            if result.is_ok() {
+                self.link_input = None;
+                self.focus.focus(window, cx);
+                self.focused = self.focus.is_focused(window);
+            }
+            self.edited(before, result, cx);
+            if self.link_input.is_none() {
+                self.maybe_load_deferred_external(cx);
+            }
+        }
+    }
+
+    pub(super) fn remove_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(model) = &mut self.model {
+            let before = model.revision;
+            let result = model.set_link("");
+            if result.is_ok() {
+                self.link_input = None;
+                self.focus.focus(window, cx);
+                self.focused = self.focus.is_focused(window);
+            }
+            self.edited(before, result, cx);
+            if self.link_input.is_none() {
+                self.maybe_load_deferred_external(cx);
+            }
+        }
+    }
+
+    fn start_drag_scroll(&mut self, cx: &mut Context<Self>) {
+        if self.drag_scroll.is_some() {
+            return;
+        }
+        self.drag_scroll = Some(cx.spawn(async move |entity, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(30))
+                    .await;
+                let keep_running = entity
+                    .update(cx, |this, cx| {
+                        if !this.dragging {
+                            return false;
+                        }
+                        if let (Some(point), Some(bounds)) = (this.drag_position, this.viewport) {
+                            let delta = drag_scroll_delta(point.y, bounds);
+                            if delta != px(0.) {
+                                this.list.scroll_by(delta);
+                                this.apply_drag_selection(point, cx);
+                            }
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_running {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn activate_at(&mut self, position: usize, cx: &mut Context<Self>) {
+        for layout in self.layouts.values() {
+            for span in &layout.row.spans {
+                let start = layout.block_start + layout.row.start + span.position;
+                if !(start..start + span.units).contains(&position) {
+                    continue;
+                }
+                if let Some(id) = span
+                    .node
+                    .attr("attachmentId")
+                    .and_then(serde_json::Value::as_str)
+                {
+                    self.open_attachment(AttachmentId(id.into()), cx);
+                    return;
+                }
+                if span.node.kind() == "appLink" {
+                    let resources = self.model.as_ref().map(|model| {
+                        crate::workspace::task::sibling_resources(
+                            &model.document,
+                            start,
+                            &span.node.value(),
+                        )
+                    });
+                    match resources.filter(|resources| !resources.is_empty()) {
+                        Some(resources) => cx.emit(EditorRequest::OpenTask(
+                            crate::workspace::task::route(&resources),
+                        )),
+                        None => {
+                            if let Some(url) =
+                                span.node.attr("url").and_then(serde_json::Value::as_str)
+                                && clipboard::openable_link(url)
+                            {
+                                cx.emit(EditorEvent::OpenLink(url.into()));
+                            }
+                        }
+                    }
+                    return;
+                }
+                if span.node.kind() == "mention-@"
+                    && span.node.attr("type").and_then(serde_json::Value::as_str) == Some("human")
+                {
+                    if let Some(id) = span.node.attr("id").and_then(serde_json::Value::as_str) {
+                        cx.emit(EditorEvent::MentionHuman(HumanId(id.into())));
+                    }
+                    return;
+                }
+                if span.node.kind() == "mention-@"
+                    && let Some(id) = span.node.attr("id").and_then(serde_json::Value::as_str)
+                {
+                    match span.node.attr("type").and_then(serde_json::Value::as_str) {
+                        Some("session") => cx.emit(EditorRequest::OpenSession(id.into())),
+                        Some("organization") => cx.emit(EditorRequest::OpenOrganization(id.into())),
+                        _ => {}
+                    }
+                    return;
+                }
+                for mark in &span.marks {
+                    if mark["type"] == "link"
+                        && let Some(href) = mark["attrs"]["href"].as_str()
+                        && clipboard::openable_link(href)
+                    {
+                        cx.emit(EditorEvent::OpenLink(href.into()));
+                        return;
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl EventEmitter<EditorEvent> for EditorPane {}
+impl EventEmitter<EditorRequest> for EditorPane {}
+impl Focusable for EditorPane {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for EditorPane {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let bridge_entity = cx.weak_entity();
+        crate::ui::input::register_editor_bridge(
+            window,
+            cx.entity_id(),
+            Rc::new(move |action, window, cx| {
+                bridge_entity
+                    .update(cx, |this, cx| match action {
+                        TitleToEditorAction::FocusStart => {
+                            this.focus_at_start(window, cx);
+                            true
+                        }
+                        TitleToEditorAction::FocusPixelWidth(width) => {
+                            this.focus_at_pixel_width(width, window, cx);
+                            true
+                        }
+                        TitleToEditorAction::TransferContent(content) => {
+                            this.accept_title_transfer(&content, cx)
+                        }
+                    })
+                    .unwrap_or(false)
+            }),
+            cx,
+        );
+        self.refresh_find();
+        if !cx.has_active_drag() {
+            self.drop_cursor = None;
+            self.drop_block_mode = false;
+            self.drop_declined = false;
+        }
+        self.caret.update(cx, |caret, cx| {
+            caret.set_enabled(
+                !self.read_only
+                    && self
+                        .model
+                        .as_ref()
+                        .is_some_and(|model| model.selection.is_empty())
+                    && self.link_input.is_none(),
+                window,
+                cx,
+            );
+        });
+        let caret = self.model.as_ref().and_then(|model| {
+            self.layouts
+                .values()
+                .find_map(|layout| layout.caret_bounds(model.selection.head, self.wrap_end))
+        });
+        let anchor_at = |position: usize| {
+            self.layouts
+                .values()
+                .find_map(|layout| layout.bounds_for(position..position))
+        };
+        let popup_position = |anchor: Option<gpui::Bounds<Pixels>>,
+                              width: f32,
+                              height: f32,
+                              below: bool,
+                              gap: f32| {
+            if let (Some(anchor), Some(viewport)) = (anchor, self.viewport) {
+                let left = (anchor.left() - viewport.left())
+                    .max(px(8.))
+                    .min((viewport.size.width - px(width + 8.)).max(px(8.)));
+                let under = anchor.bottom() - viewport.top() + px(gap);
+                let above = anchor.top() - viewport.top() - px(height + gap);
+                let top = if below && under + px(height) < viewport.size.height {
+                    under
+                } else if above >= px(8.) {
+                    above
+                } else {
+                    under
+                };
+                gpui::point(left, top)
+            } else {
+                gpui::point(px(12.), px(40.))
+            }
+        };
+        let trigger = self
+            .slash
+            .as_ref()
+            .map(|menu| menu.start)
+            .or(self.mention.as_ref().map(|menu| menu.start));
+        let menu_position =
+            popup_position(trigger.and_then(anchor_at).or(caret), 280., 256., true, 4.);
+        let toolbar_position = popup_position(caret, 186., 36., false, 8.);
+        self.prune_projection();
+        self.layouts.clear();
+        self.a11y_layouts.borrow_mut().clear();
+        self.image_bounds.clear();
+        let colors = theme(window);
+        let entity = cx.entity();
+        let handler = entity.clone();
+        let viewport_entity = entity.clone();
+        let menu =
+            self.slash.as_ref().and_then(|menu| {
+                let items = menu.items();
+                if items.is_empty() {
+                    return None;
+                }
+                Some(
+                    div()
+                        .id("slash-menu")
+                        .a11y_group(gpui::Role::ListBox, "Commands")
+                        .absolute()
+                        .left(menu_position.x)
+                        .top(menu_position.y)
+                        .w(px(224.))
+                        .max_h(px(256.))
+                        .overflow_y_scroll()
+                        .p_1()
+                        .rounded(crate::ui::theme::radius::LG)
+                        .border_1()
+                        .border_color(colors.border)
+                        .bg(colors.popover)
+                        .text_color(colors.popover_foreground)
+                        .when(!items.is_empty(), |view| {
+                            view.child(
+                                div()
+                                    .px_2()
+                                    .pb(px(2.))
+                                    .text_size(px(10.))
+                                    .line_height(px(15.))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(colors.muted_foreground)
+                                    .child("COMMANDS"),
+                            )
+                        })
+                        .children(items.into_iter().enumerate().map(
+                            |(index, (command, label))| {
+                                div()
+                                    .id(("slash-option", index))
+                                    .a11y_option(label, index == menu.selected)
+                                    .a11y_press(cx, move |this, _, cx| {
+                                        if let Some(menu) = &mut this.slash {
+                                            menu.selected = index;
+                                        }
+                                        this.slash_commit(cx);
+                                    })
+                                    .h(px(32.))
+                                    .px_3()
+                                    .rounded(crate::ui::theme::radius::CONTROL)
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .cursor_pointer()
+                                    .when(index == menu.selected, |view| view.bg(colors.muted))
+                                    .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                                        if let Some(menu) = &mut this.slash
+                                            && menu.selected != index
+                                        {
+                                            menu.selected = index;
+                                            cx.notify();
+                                        }
+                                    }))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, _, _, cx| {
+                                            if let Some(menu) = &mut this.slash {
+                                                menu.selected = index;
+                                            }
+                                            this.slash_commit(cx);
+                                            cx.stop_propagation();
+                                        }),
+                                    )
+                                    .child(
+                                        gpui::svg()
+                                            .path(command.icon())
+                                            .size(px(16.))
+                                            .flex_shrink_0()
+                                            .text_color(colors.muted_foreground),
+                                    )
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .flex_1()
+                                            .truncate()
+                                            .text_sm()
+                                            .line_height(px(16.))
+                                            .child(label),
+                                    )
+                            },
+                        )),
+                )
+            });
+        let mentions = self
+            .mention
+            .as_ref()
+            .filter(|menu| !menu.results.candidates.is_empty() || menu.results.error.is_some())
+            .map(|menu| {
+                div()
+                    .id("mention-menu")
+                    .a11y_group(gpui::Role::ListBox, "Mentions")
+                    .absolute()
+                    .left(menu_position.x)
+                    .top(menu_position.y)
+                    .max_w(px(280.))
+                    .min_w(px(160.))
+                    .p_1()
+                    .rounded(crate::ui::theme::radius::LG)
+                    .border_1()
+                    .border_color(colors.border)
+                    .bg(colors.popover)
+                    .text_color(colors.popover_foreground)
+                    .children(menu.results.candidates.iter().enumerate().map(
+                        |(index, candidate)| {
+                            let icon = match candidate.target {
+                                MentionTarget::Human(_) => "editor/UserIcon.svg",
+                                MentionTarget::Session(_) => "editor/NoteIcon.svg",
+                                MentionTarget::Organization(_) => "editor/Building03Icon.svg",
+                            };
+                            div()
+                                .id(("mention-option", index))
+                                .a11y_option(candidate.label.clone(), index == menu.selected)
+                                .a11y_press(cx, move |this, _, cx| {
+                                    if let Some(menu) = &mut this.mention {
+                                        menu.selected = index;
+                                    }
+                                    this.commit_mention(cx);
+                                })
+                                .h(px(32.))
+                                .px_3()
+                                .rounded(crate::ui::theme::radius::CONTROL)
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .cursor_pointer()
+                                .when(index == menu.selected, |view| view.bg(colors.muted))
+                                .hover(|view| view.bg(colors.muted))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _, _, cx| {
+                                        if let Some(menu) = &mut this.mention {
+                                            menu.selected = index;
+                                        }
+                                        this.commit_mention(cx);
+                                        cx.stop_propagation();
+                                    }),
+                                )
+                                .child(
+                                    gpui::svg()
+                                        .path(icon)
+                                        .size(px(16.))
+                                        .flex_shrink_0()
+                                        .text_color(colors.muted_foreground),
+                                )
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_sm()
+                                        .line_height(px(16.))
+                                        .child(candidate.label.clone()),
+                                )
+                        },
+                    ))
+                    .children(menu.results.error.clone().map(|error| {
+                        div()
+                            .id("mention-error")
+                            .a11y_status(error.clone(), false)
+                            .px_2()
+                            .py_1()
+                            .text_sm()
+                            .text_color(colors.muted_foreground)
+                            .child(error)
+                    }))
+            });
+        let spell_popup = self.spell_menu.as_ref().map(|menu| {
+            let suggestion_count = menu.suggestions.len();
+            let ignore_ix = suggestion_count;
+            let learn_ix = suggestion_count + 1;
+            div()
+                .id("spell-menu")
+                .a11y_group(gpui::Role::Menu, "Spelling")
+                .absolute()
+                .left(menu.position.x)
+                .top(menu.position.y)
+                .min_w(px(180.))
+                .max_w(px(240.))
+                .p_1()
+                .rounded(crate::ui::theme::radius::LG)
+                .border_1()
+                .border_color(colors.border)
+                .bg(colors.popover)
+                .text_color(colors.popover_foreground)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .when(menu.suggestions.is_empty(), |view| {
+                    view.child(
+                        div()
+                            .px_2()
+                            .py_1()
+                            .text_sm()
+                            .text_color(colors.muted_foreground)
+                            .child("No suggestions"),
+                    )
+                })
+                .children(
+                    menu.suggestions
+                        .iter()
+                        .enumerate()
+                        .map(|(index, suggestion)| {
+                            let choice = suggestion.clone();
+                            let press_choice = suggestion.clone();
+                            div()
+                                .id(("spell-suggestion", index))
+                                .a11y_menu_item(suggestion.clone())
+                                .a11y_press(cx, move |this, window, cx| {
+                                    this.apply_spell_suggestion(&press_choice, window, cx);
+                                })
+                                .h(px(28.))
+                                .px_3()
+                                .rounded(crate::ui::theme::radius::CONTROL)
+                                .flex()
+                                .items_center()
+                                .text_sm()
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .cursor_pointer()
+                                .when(index == menu.selected, |view| view.bg(colors.muted))
+                                .hover(|view| view.bg(colors.muted))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _, window, cx| {
+                                        this.apply_spell_suggestion(&choice, window, cx);
+                                        cx.stop_propagation();
+                                    }),
+                                )
+                                .child(suggestion.clone())
+                        }),
+                )
+                .child(div().my_1().h(px(1.)).bg(colors.border))
+                .child(
+                    div()
+                        .id("spell-ignore")
+                        .a11y_menu_item("Ignore Spelling")
+                        .a11y_press(cx, |this, window, cx| this.ignore_spelling(window, cx))
+                        .h(px(28.))
+                        .px_3()
+                        .rounded(crate::ui::theme::radius::CONTROL)
+                        .flex()
+                        .items_center()
+                        .text_sm()
+                        .cursor_pointer()
+                        .when(menu.selected == ignore_ix, |view| view.bg(colors.muted))
+                        .hover(|view| view.bg(colors.muted))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, window, cx| {
+                                this.ignore_spelling(window, cx);
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .child("Ignore Spelling"),
+                )
+                .child(
+                    div()
+                        .id("spell-learn")
+                        .a11y_menu_item("Add to Dictionary")
+                        .a11y_press(cx, |this, window, cx| this.learn_spelling(window, cx))
+                        .h(px(28.))
+                        .px_3()
+                        .rounded(crate::ui::theme::radius::CONTROL)
+                        .flex()
+                        .items_center()
+                        .text_sm()
+                        .cursor_pointer()
+                        .when(menu.selected == learn_ix, |view| view.bg(colors.muted))
+                        .hover(|view| view.bg(colors.muted))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, window, cx| {
+                                this.learn_spelling(window, cx);
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .child("Add to Dictionary"),
+                )
+        });
+        let weak_focus = cx.weak_entity();
+        let weak_select = cx.weak_entity();
+        let weak_replace = cx.weak_entity();
+        let weak_set_value = cx.weak_entity();
+        let read_only = self.read_only || crate::ui::a11y::is_window_input_blocked(window, cx);
+        div()
+            .id("native-note-editor")
+            .size_full()
+            .flex()
+            .flex_col()
+            .pt_2()
+            .relative()
+            .bg(colors.card)
+            .font_family(crate::ui::theme::system_font(cx))
+            .text_color(colors.foreground)
+            .track_focus(&self.focus)
+            .role(gpui::Role::MultilineTextInput)
+            .when_some(self.placeholder.clone(), |view, placeholder| {
+                view.aria_placeholder(placeholder)
+            })
+            .on_a11y_action(accesskit::Action::Focus, move |_, window, cx| {
+                if crate::ui::a11y::is_window_input_blocked(window, cx) {
+                    return;
+                }
+                let _ = weak_focus.update(cx, |this, cx| {
+                    this.focus.focus(window, cx);
+                    Caret::reset_entity(&this.caret, cx);
+                    cx.notify();
+                });
+            })
+            .on_a11y_action(
+                accesskit::Action::SetTextSelection,
+                move |data, window, cx| {
+                    if crate::ui::a11y::is_window_input_blocked(window, cx) {
+                        return;
+                    }
+                    if let Some(accesskit::ActionData::SetTextSelection(selection)) = data {
+                        let selection = *selection;
+                        let _ = weak_select.update(cx, |this, cx| {
+                            this.apply_a11y_selection(selection, cx);
+                        });
+                    }
+                },
+            )
+            .when(!read_only, |view| {
+                view.on_a11y_action(
+                    accesskit::Action::ReplaceSelectedText,
+                    move |data, window, cx| {
+                        if crate::ui::a11y::is_window_input_blocked(window, cx) {
+                            return;
+                        }
+                        if let Some(accesskit::ActionData::Value(text)) = data {
+                            let text = text.to_string();
+                            let _ = weak_replace.update(cx, |this, cx| {
+                                if !this.read_only
+                                    && let Some(model) = &mut this.model
+                                {
+                                    let before = model.revision;
+                                    let result = model.replace(model.selection.range(), &text);
+                                    this.edited(before, result, cx);
+                                }
+                            });
+                        }
+                    },
+                )
+                .on_a11y_action(
+                    accesskit::Action::SetValue,
+                    move |data, window, cx| {
+                        if crate::ui::a11y::is_window_input_blocked(window, cx) {
+                            return;
+                        }
+                        if let Some(accesskit::ActionData::Value(text)) = data {
+                            let text = text.to_string();
+                            let _ = weak_set_value.update(cx, |this, cx| {
+                                if !this.read_only
+                                    && let Some(model) = &mut this.model
+                                {
+                                    let before = model.revision;
+                                    let result = model.replace_all_plain_text(&text);
+                                    this.edited(before, result, cx);
+                                }
+                            });
+                        }
+                    },
+                )
+            })
+            .when(window.is_a11y_active(), |view| {
+                let (text, doc_and_sel) = self
+                    .model
+                    .as_ref()
+                    .map(|model| {
+                        let (text, _) =
+                            super::accessibility::plain_text(&model.document, model.selection);
+                        (text, Some((model.document.clone(), model.selection)))
+                    })
+                    .unwrap_or_else(|| (String::new(), None));
+                let a11y_layouts = self.a11y_layouts.clone();
+                let a11y_scale = self.a11y_scale.clone();
+                let a11y_map = self.a11y_map.clone();
+                let focus_wrap_end = self.wrap_end;
+                view.aria_value(text)
+                    .a11y_synthetic_children(move |builder| {
+                        if let Some((document, selection)) = doc_and_sel {
+                            let map = super::accessibility::emit_editor_a11y_with_affinity(
+                                builder,
+                                &document,
+                                selection,
+                                focus_wrap_end,
+                                &a11y_layouts.borrow(),
+                                a11y_scale.get(),
+                                read_only,
+                            );
+                            *a11y_map.borrow_mut() = map;
+                        } else if read_only {
+                            builder.parent_node().set_read_only();
+                        }
+                    })
+            })
+            .on_key_down(cx.listener(Self::key))
+            .on_drag_move(cx.listener(
+                |this, event: &gpui::DragMoveEvent<super::drop::SessionDrag>, _, cx| {
+                    this.drag_over(event.event.position, event.bounds, false, false, cx)
+                },
+            ))
+            .on_drag_move(cx.listener(
+                |this, event: &gpui::DragMoveEvent<super::drop::BlockDrag>, _, cx| {
+                    this.drag_over(event.event.position, event.bounds, false, true, cx)
+                },
+            ))
+            .on_drag_move(cx.listener(
+                |this, event: &gpui::DragMoveEvent<gpui::ExternalPaths>, _, cx| {
+                    let declined = super::drop::note_audio_drop(event.drag(cx).paths());
+                    this.drag_over(event.event.position, event.bounds, declined, true, cx)
+                },
+            ))
+            .when(!self.read_only, |view| {
+                view.on_drop(
+                    cx.listener(|this, drag: &super::drop::SessionDrag, window, cx| {
+                        this.drop_session(drag, window, cx)
+                    }),
+                )
+                .on_drop(cx.listener(
+                    |this, drag: &super::drop::BlockDrag, window, cx| {
+                        this.drop_block(drag, window, cx)
+                    },
+                ))
+            })
+            // A single audio file is left to the note, which takes it as the recording.
+            .when(!self.read_only && !self.drop_declined, |view| {
+                view.on_drop(
+                    cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
+                        this.drop_files(paths.paths(), window, cx)
+                    }),
+                )
+            })
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                    if this.open_spell_menu(event.position, cx) {
+                        cx.stop_propagation();
+                    }
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
+                    this.spell_menu = None;
+                    if this.link_input.is_some() {
+                        this.close_link_editor(window, cx);
+                    }
+                    // A click opens the link and leaves the caret.
+                    if let Some(position) =
+                        super::app_link::chip_at(this.layouts.values(), event.position)
+                    {
+                        this.activate_at(position, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
+                    this.selected_image = None;
+                    this.preferred_x = None;
+                    this.focus.focus(window, cx);
+                    Caret::reset_entity(&this.caret, cx);
+                    if event.modifiers.secondary(cx) {
+                        if let Some(position) = this.glyph_hit(event.position) {
+                            this.activate_at(position, cx);
+                        }
+                        return;
+                    }
+                    if let Some((position, wrap_end)) = this.hit_with_affinity(event.position)
+                        && let Some(model) = &mut this.model
+                    {
+                        match event.click_count {
+                            2 => {
+                                if let Ok(word) = model.word_range_at(position) {
+                                    model.select(Selection {
+                                        anchor: word.start,
+                                        head: word.end,
+                                    });
+                                    this.wrap_end = false;
+                                    this.drag_mode = EditorDragMode::Word(word);
+                                    this.dragging = true;
+                                    this.drag_position = Some(event.position);
+                                }
+                            }
+                            3.. => {
+                                if let Ok(block) = model.block_range_at(position) {
+                                    model.select(Selection {
+                                        anchor: block.start,
+                                        head: block.end,
+                                    });
+                                    this.wrap_end = false;
+                                    this.drag_mode = EditorDragMode::Block(block);
+                                    this.dragging = true;
+                                    this.drag_position = Some(event.position);
+                                }
+                            }
+                            _ => {
+                                let anchor = if event.modifiers.shift {
+                                    model.selection.anchor
+                                } else {
+                                    position
+                                };
+                                model.select(Selection {
+                                    anchor,
+                                    head: position,
+                                });
+                                this.wrap_end = wrap_end;
+                                this.drag_mode = EditorDragMode::Character;
+                                this.dragging = true;
+                                this.drag_position = Some(event.position);
+                            }
+                        }
+                    }
+                    cx.notify();
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
+                this.handle_drag_move(event, cx);
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| {
+                    this.dragging = false;
+                    this.drag_scroll = None;
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| {
+                    this.dragging = false;
+                    this.drag_scroll = None;
+                }),
+            )
+            .when(!self.message.is_empty(), |container| {
+                container.child(div().p_2().text_sm().child(self.message.clone()))
+            })
+            .when(
+                !self.pending_attachment_previews().is_empty() && self.can_mutate_document(),
+                |view| {
+                    let label = if self.pending_attachment_previews().len() == 1 {
+                        "Insert uploaded attachment at cursor"
+                    } else {
+                        "Insert uploaded attachments at cursor"
+                    };
+                    view.child(
+                        div()
+                            .id("insert-upload")
+                            .px_3()
+                            .py_1()
+                            .text_sm()
+                            .cursor_pointer()
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.insert_pending_attachment(cx)),
+                            )
+                            .child(label),
+                    )
+                },
+            )
+            .when(
+                {
+                    let has_selection = self
+                        .model
+                        .as_ref()
+                        .is_some_and(|model| !model.selection.is_empty() && !model.composing());
+                    has_selection && !self.read_only
+                },
+                |view| {
+                    let active = |kind: &str| {
+                        self.model
+                            .as_ref()
+                            .is_some_and(|model| model.mark_active(kind))
+                    };
+                    let read_only =
+                        self.read_only || crate::ui::a11y::is_window_input_blocked(window, cx);
+                    view.child(gpui::deferred(
+                        div()
+                            .id("format-toolbar")
+                            .a11y_group(gpui::Role::Toolbar, "Format selection")
+                            .absolute()
+                            .left(toolbar_position.x)
+                            .top(toolbar_position.y)
+                            .flex()
+                            .items_center()
+                            .gap(px(2.))
+                            .p_1()
+                            .rounded(crate::ui::theme::radius::CONTROL)
+                            .border_1()
+                            .border_color(colors.border)
+                            .bg(colors.popover)
+                            .when(!read_only, |bar| {
+                                bar.children(
+                                    [
+                                        ("bold", "editor/TextBoldIcon.svg", "Bold"),
+                                        ("italic", "editor/TextItalicIcon.svg", "Italic"),
+                                        ("underline", "editor/TextUnderlineIcon.svg", "Underline"),
+                                        (
+                                            "strike",
+                                            "editor/TextStrikethroughIcon.svg",
+                                            "Strikethrough",
+                                        ),
+                                        ("code", "editor/CodeIcon.svg", "Code"),
+                                        ("highlight", "editor/HighlighterIcon.svg", "Highlight"),
+                                    ]
+                                    .into_iter()
+                                    .map(
+                                        |(kind, icon, label)| {
+                                            let on = active(kind);
+                                            div()
+                                                .id(kind)
+                                                // Toggle buttons (`aria-pressed`).
+                                                .a11y_button(label)
+                                                .aria_toggled(crate::ui::a11y::toggled(on))
+                                                .a11y_press(cx, move |this, _, cx| {
+                                                    if let Some(model) = &mut this.model {
+                                                        let before = model.revision;
+                                                        let result = model.toggle_mark(kind);
+                                                        this.edited(before, result, cx);
+                                                    }
+                                                })
+                                                .group(kind)
+                                                .size(px(28.))
+                                                .rounded(crate::ui::theme::radius::CONTROL)
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .cursor_pointer()
+                                                .when_else(
+                                                    on,
+                                                    |view| view.bg(colors.primary),
+                                                    |view| {
+                                                        view.hover(|style| style.bg(colors.accent))
+                                                    },
+                                                )
+                                                .on_mouse_down(
+                                                    MouseButton::Left,
+                                                    cx.listener(move |this, _, _, cx| {
+                                                        if let Some(model) = &mut this.model {
+                                                            let before = model.revision;
+                                                            let result = model.toggle_mark(kind);
+                                                            this.edited(before, result, cx);
+                                                        }
+                                                        cx.stop_propagation();
+                                                    }),
+                                                )
+                                                .child(
+                                                    gpui::svg()
+                                                        .path(icon)
+                                                        .size(px(16.))
+                                                        .text_color(if on {
+                                                            colors.primary_foreground
+                                                        } else {
+                                                            colors.muted_foreground
+                                                        })
+                                                        .when(!on, |svg| {
+                                                            svg.group_hover(kind, |style| {
+                                                                style.text_color(
+                                                                    colors.accent_foreground,
+                                                                )
+                                                            })
+                                                        }),
+                                                )
+                                        },
+                                    ),
+                                )
+                            }),
+                    ))
+                },
+            )
+            .when_some(
+                self.link_input.as_ref().map(|editor| editor.input.clone()),
+                |view, input| {
+                    view.child(
+                        div()
+                            .id("link-editor")
+                            .a11y_group(gpui::Role::Group, "Link")
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .p_2()
+                            .rounded(crate::ui::theme::radius::LG)
+                            .border_1()
+                            .border_color(colors.border)
+                            .bg(colors.popover)
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_key_down(cx.listener(
+                                |this, event: &gpui::KeyDownEvent, window, cx| {
+                                    if event.keystroke.key == "escape" {
+                                        this.close_link_editor(window, cx);
+                                        cx.stop_propagation();
+                                    }
+                                },
+                            ))
+                            .child(div().flex_1().min_w_0().child(input))
+                            .child(
+                                div()
+                                    .id("save-link")
+                                    .a11y_button("Apply")
+                                    .a11y_press(cx, |this, window, cx| this.commit_link(window, cx))
+                                    .px_3()
+                                    .py_1()
+                                    .rounded(crate::ui::theme::radius::CONTROL)
+                                    .text_sm()
+                                    .cursor_pointer()
+                                    .child("Apply")
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, window, cx| {
+                                            this.commit_link(window, cx);
+                                            cx.stop_propagation();
+                                        }),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id("remove-link")
+                                    .a11y_button("Remove")
+                                    .a11y_press(cx, |this, window, cx| this.remove_link(window, cx))
+                                    .px_3()
+                                    .py_1()
+                                    .rounded(crate::ui::theme::radius::CONTROL)
+                                    .text_sm()
+                                    .cursor_pointer()
+                                    .child("Remove")
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, window, cx| {
+                                            this.remove_link(window, cx);
+                                            cx.stop_propagation();
+                                        }),
+                                    ),
+                            ),
+                    )
+                },
+            )
+            // The note's conflict banner owns a save conflict; these rows cover everything else.
+            .when(self.shows_retry_save(), |container| {
+                container.child(
+                    div()
+                        .id("retry-editor-save")
+                        .a11y_button("Unsaved · Retry save")
+                        .text_sm()
+                        .px_2()
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| this.retry_save(cx)))
+                        .child("Unsaved · Retry save"),
+                )
+            })
+            .when(self.shows_merge_external(), |container| {
+                container.child(
+                    div()
+                        .id("merge-editor-remote")
+                        .a11y_button("Merge nonoverlapping remote changes")
+                        .text_sm()
+                        .px_2()
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| this.merge_external(cx)))
+                        .child("Merge nonoverlapping remote changes"),
+                )
+            })
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(
+                        list(self.list.clone(), move |index, window, cx| {
+                            entity.update(cx, |this, cx| this.render_block(index, window, cx))
+                        })
+                        .size_full(),
+                    )
+                    .child(
+                        canvas(
+                            move |_, _, _| (),
+                            move |bounds, (), window, cx| {
+                                let resize_entity = viewport_entity.clone();
+                                viewport_entity.update(cx, |this, cx| {
+                                    this.viewport = Some(bounds);
+                                    this.finish_reveal(window, cx);
+                                    this.finish_find_reveal(window, cx);
+                                    this.paint_drop_cursor(window);
+                                    // The pointer is followed anywhere in the window
+                                    // until release, both during image resize and selection drag.
+                                    if this.resize.is_some() {
+                                        let moved = resize_entity.clone();
+                                        let finished = resize_entity.clone();
+                                        window.on_mouse_event(
+                                            move |event: &gpui::MouseMoveEvent, phase, _, cx| {
+                                                if phase == DispatchPhase::Bubble {
+                                                    moved.update(cx, |this, cx| {
+                                                        this.resize_move(event.position.x, cx)
+                                                    });
+                                                }
+                                            },
+                                        );
+                                        window.on_mouse_event(
+                                            move |_: &gpui::MouseUpEvent, phase, _, cx| {
+                                                if phase == DispatchPhase::Bubble {
+                                                    finished.update(cx, |this, cx| {
+                                                        this.resize_commit(cx)
+                                                    });
+                                                }
+                                            },
+                                        );
+                                    }
+                                    if this.dragging {
+                                        let drag_moved = resize_entity.clone();
+                                        let drag_up = resize_entity.clone();
+                                        window.on_mouse_event(
+                                            move |event: &gpui::MouseMoveEvent, phase, _, cx| {
+                                                if phase == DispatchPhase::Bubble {
+                                                    drag_moved.update(cx, |this, cx| {
+                                                        this.handle_drag_move(event, cx)
+                                                    });
+                                                }
+                                            },
+                                        );
+                                        window.on_mouse_event(
+                                            move |_: &gpui::MouseUpEvent, phase, _, cx| {
+                                                if phase == DispatchPhase::Bubble {
+                                                    drag_up.update(cx, |this, _| {
+                                                        this.dragging = false;
+                                                        this.drag_scroll = None;
+                                                    });
+                                                }
+                                            },
+                                        );
+                                    }
+                                });
+                            },
+                        )
+                        .absolute()
+                        .inset_0(),
+                    ),
+            )
+            .children(menu.map(gpui::deferred))
+            .children(mentions.map(gpui::deferred))
+            .children(spell_popup.map(gpui::deferred))
+            .child(
+                canvas(
+                    move |_, _, _| (),
+                    move |bounds, (), window, cx| {
+                        let focus = handler.read(cx).focus.clone();
+                        window.handle_input(
+                            &focus,
+                            crate::zoom::ZoomedInput(ElementInputHandler::new(bounds, handler)),
+                            cx,
+                        );
+                    },
+                )
+                .absolute()
+                .size_full()
+                .top_0()
+                .left_0(),
+            )
+    }
+}
+
+impl Drop for EditorPane {
+    fn drop(&mut self) {
+        self.watch_cancel.cancel();
+        self.attachment_cancel.cancel();
+        if let Some(cancel) = &self.mention_cancel {
+            cancel.cancel();
+        }
+    }
+}
+
+/// The node an imported attachment becomes: an image for images, otherwise a file card.
+fn attachment_node(
+    preview: &super::AttachmentPreview,
+) -> (&'static str, serde_json::Map<String, serde_json::Value>) {
+    let attrs = serde_json::json!({
+        "attachmentId": preview.id, "name": preview.name, "alt": preview.name,
+        "mimeType": preview.mime, "size": preview.size
+    })
+    .as_object()
+    .expect("attrs")
+    .clone();
+    let kind = if preview.mime.starts_with("image/") {
+        "image"
+    } else {
+        "fileAttachment"
+    };
+    (kind, attrs)
+}
+
+fn is_snapshot_newer_than_deletion(
+    snapshot: &DocumentSnapshot,
+    deleted_seq: Option<u64>,
+    base: &DocumentSnapshot,
+) -> bool {
+    match (snapshot.observed_seq, deleted_seq) {
+        (Some(snap_seq), Some(del_seq)) => snap_seq > del_seq,
+        (Some(_), None) | (None, None) => snapshot.is_newer_than(base),
+        (None, Some(_)) => false,
+    }
+}
+
+const EMPTY_PROSEMIRROR_DOC: &str = r#"{"type":"doc","content":[{"type":"paragraph"}]}"#;
+
+/// Empty memos are written as `body = ''` alongside `body_format = 'prosemirror_json'` for empty memos;
+/// keep the original empty snapshot in `SaveJournal` for CAS while opening an empty document.
+pub(super) fn normalize_stored_prosemirror(body: Arc<str>) -> Arc<str> {
+    if body.trim().is_empty() {
+        EMPTY_PROSEMIRROR_DOC.into()
+    } else {
+        body
+    }
+}
+
+fn with_title(body: Arc<str>, title: Option<&str>) -> Arc<str> {
+    title
+        .and_then(|title| super::title::ensure_first_line_title(&body, title))
+        .map_or(body, Into::into)
+}
+
+fn interval_distance(value: Pixels, low: Pixels, high: Pixels) -> f32 {
+    if value < low {
+        f32::from(low - value)
+    } else if value > high {
+        f32::from(value - high)
+    } else {
+        0.0
+    }
+}
+
+/// Vertical scroll step for pointer drag-selection near/outside the editor viewport.
+/// `ListState::scroll_by` scrolls DOWN for positive deltas and UP for negative deltas.
+pub(crate) fn drag_scroll_delta(pointer_y: Pixels, viewport: gpui::Bounds<Pixels>) -> Pixels {
+    if pointer_y < viewport.top() + px(32.) {
+        px(-16.)
+    } else if pointer_y > viewport.bottom() - px(32.) {
+        px(16.)
+    } else {
+        px(0.)
+    }
+}

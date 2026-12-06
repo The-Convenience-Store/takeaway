@@ -1,0 +1,949 @@
+//! The onboarding chrome and each step's section.
+
+use std::time::Duration;
+
+use gpui::{
+    Animation, AnimationExt, AnyElement, App, ClickEvent, Context, Div, ElementId, FontWeight,
+    Hsla, InteractiveElement, IntoElement, ParentElement, Render, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, Transformation, Window, div, img, percentage,
+    prelude::FluentBuilder, px,
+};
+
+use super::OnboardingView;
+use crate::i18n;
+use crate::ui::a11y::Accessible;
+use crate::{
+    product::{
+        controls::icon,
+        onboarding::{
+            Access, Permission, PermissionAction, Section, Step, TrialPhase, permission_action,
+            section,
+        },
+    },
+    ui::theme::{Theme, radius, system_font, theme},
+    workspace::{
+        calendar,
+        calendar_sidebar::{self, Provider},
+    },
+};
+
+fn text(size: f32, line: f32) -> Div {
+    div().text_size(px(size)).line_height(px(line))
+}
+
+fn spinner(id: impl Into<ElementId>, size: f32, color: Hsla) -> impl IntoElement {
+    icon("product/LoaderCircleIcon.svg", size, color).with_animation(
+        id,
+        Animation::new(Duration::from_secs(1)).repeat(),
+        |icon, delta| icon.with_transformation(Transformation::rotate(percentage(delta))),
+    )
+}
+
+/// The compact button: 40px tall, a medium 14px label.
+fn button(id: impl Into<ElementId>) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .h(px(40.))
+        .px_5()
+        .rounded(radius::CONTROL)
+        .text_size(px(14.))
+        .line_height(px(20.))
+        .font_weight(crate::ui::theme::MEDIUM)
+        .cursor_pointer()
+}
+
+fn primary_button(id: impl Into<ElementId>, colors: &Theme) -> Stateful<Div> {
+    let hover = colors.primary_hover;
+    button(id)
+        .bg(colors.primary)
+        .text_color(colors.primary_foreground)
+        .hover(move |style| style.bg(hover))
+}
+
+/// One step's row: its status mark and label.
+fn step_row(
+    _id: &'static str,
+    status: StepStatus,
+    label: impl Into<SharedString>,
+    colors: &Theme,
+) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(match status {
+            StepStatus::Done => {
+                icon("product/CheckmarkCircle02Icon.svg", 16., colors.success).into_any_element()
+            }
+            StepStatus::Failed => {
+                icon("product/CancelCircleIcon.svg", 16., colors.destructive).into_any_element()
+            }
+        })
+        .child(
+            text(14., 20.)
+                .text_color(if status == StepStatus::Failed {
+                    colors.destructive
+                } else {
+                    colors.muted_foreground
+                })
+                .child(label.into()),
+        )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StepStatus {
+    Done,
+    Failed,
+}
+
+/// The trial offer card: the days in the serif counter style, then
+/// the plan in plain text.
+fn offer_card(
+    days: u32,
+    icon_path: Option<&'static str>,
+    title: impl Into<SharedString>,
+    subtitle: Option<SharedString>,
+    colors: &Theme,
+    cx: &App,
+) -> Div {
+    div()
+        .w_full()
+        .max_w(px(400.))
+        .flex()
+        .items_center()
+        .gap_5()
+        .py_4()
+        .px_5()
+        .border_1()
+        .border_color(colors.border)
+        .bg(colors.card)
+        .child(
+            div()
+                .w(px(56.))
+                .flex_none()
+                .flex()
+                .flex_col()
+                .items_center()
+                .child(
+                    text(34., 38.)
+                        .font_family(crate::ui::theme::serif_font(cx))
+                        .font_weight(crate::ui::theme::SERIF_WEIGHT)
+                        .font_features(crate::ui::theme::tabular_figures())
+                        .text_color(colors.foreground)
+                        .child(days.to_string()),
+                )
+                .child(
+                    text(11., 16.)
+                        .font_weight(crate::ui::theme::MEDIUM)
+                        .text_color(colors.muted_foreground)
+                        .child(i18n::t("days", cx)),
+                ),
+        )
+        .child(div().h(px(44.)).w(px(1.)).flex_none().bg(colors.border))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .min_w_0()
+                .child(
+                    text(15., 22.)
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .font_weight(crate::ui::theme::MEDIUM)
+                        .text_color(colors.foreground)
+                        .when_some(icon_path, |row, path| {
+                            row.child(icon(path, 16., colors.success))
+                        })
+                        .child(title.into()),
+                )
+                .when_some(subtitle, |column, subtitle| {
+                    column.child(
+                        text(13., 18.)
+                            .truncate()
+                            .text_color(colors.muted_foreground)
+                            .child(subtitle),
+                    )
+                }),
+        )
+}
+
+/// What the open step says above its controls.
+struct Heading {
+    title: &'static str,
+    why: &'static str,
+    skippable: bool,
+}
+
+/// The short name each step has in the step list.
+fn step_label(step: Step) -> &'static str {
+    match step {
+        Step::Permissions => "Permissions",
+        Step::Login => "Account",
+        Step::Calendar => "Calendar",
+        Step::Final => "Start",
+    }
+}
+
+impl OnboardingView {
+    /// The open step's heading, its reason in plain words, its controls and, when it can
+    /// wait, a way past it.
+    fn open_step(
+        &self,
+        heading: Heading,
+        content: AnyElement,
+        colors: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Heading {
+            title,
+            why,
+            skippable,
+        } = heading;
+        let position = self
+            .steps
+            .iter()
+            .position(|step| *step == self.current)
+            .unwrap_or_default();
+        let title = i18n::t_resolved(title, cx);
+        let skip = i18n::t_resolved("Skip for now", cx);
+        div()
+            .max_w(px(520.))
+            .flex()
+            .flex_col()
+            .child(
+                text(13., 18.)
+                    .font_weight(crate::ui::theme::MEDIUM)
+                    .text_color(colors.muted_foreground)
+                    .child(i18n::tf(
+                        "Step {step} of {total}",
+                        &[
+                            ("step", &(position + 1).to_string()),
+                            ("total", &self.steps.len().to_string()),
+                        ],
+                        cx,
+                    )),
+            )
+            .child(
+                text(30., 34.)
+                    .id("onboarding-step-title")
+                    .a11y_heading(title.text, 2)
+                    .a11y_language(title.locale)
+                    .mt_2()
+                    .font_family(crate::ui::theme::serif_font(cx))
+                    .font_weight(crate::ui::theme::SERIF_WEIGHT)
+                    .child(title.text),
+            )
+            .child(
+                text(15., 22.)
+                    .mt_3()
+                    .text_color(colors.muted_foreground)
+                    .child(why),
+            )
+            .child(div().mt_6().child(content))
+            .when(skippable, |column| {
+                column.child(
+                    div()
+                        .id(SharedString::from(format!(
+                            "onboarding-skip-{:?}",
+                            self.current
+                        )))
+                        .a11y_button(skip.text)
+                        .a11y_language(skip.locale)
+                        .mt_5()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .text_size(px(14.))
+                        .line_height(px(20.))
+                        .text_color(colors.muted_foreground)
+                        .cursor_pointer()
+                        .hover({
+                            let foreground = colors.foreground;
+                            move |style| style.text_color(foreground)
+                        })
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.skip(cx)))
+                        .child(skip.text)
+                        .child(icon(
+                            "product/ArrowRight01Icon.svg",
+                            12.,
+                            colors.muted_foreground,
+                        )),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// Every step with its number, in a hairline list, so the whole path is visible at once.
+    /// The four steps as a strip of segments. The open step's rule is in the accent.
+    fn step_list(&self, colors: &Theme, cx: &App) -> Div {
+        div()
+            .flex()
+            .gap_4()
+            .children(self.steps.iter().enumerate().map(|(index, step)| {
+                let status = section(self.steps, *step, self.current);
+                let done = status == Some(Section::Completed);
+                let active = status == Some(Section::Active);
+                // A skipped account step keeps its name and says so, without a tick.
+                let skipped = *step == Step::Login
+                    && done
+                    && self.state.skipped_login
+                    && !self.state.signed_in;
+                let label = step_label(*step);
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .pt_2()
+                    .border_t_2()
+                    .border_color(if active {
+                        colors.primary
+                    } else {
+                        colors.border
+                    })
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            // A finished step's tick takes the number's place, so names fit.
+                            .child(if done && !skipped {
+                                div().w(px(16.)).flex_none().child(icon(
+                                    "product/CheckIcon.svg",
+                                    13.,
+                                    colors.success,
+                                ))
+                            } else {
+                                text(13., 18.)
+                                    .w(px(16.))
+                                    .flex_none()
+                                    .font_features(crate::ui::theme::tabular_figures())
+                                    .text_color(if active {
+                                        colors.primary
+                                    } else {
+                                        colors.muted_foreground
+                                    })
+                                    .child(format!("{:02}", index + 1))
+                            })
+                            .child(
+                                text(13., 18.)
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .when(active, |label| {
+                                        label.font_weight(crate::ui::theme::MEDIUM)
+                                    })
+                                    .text_color(if active || done {
+                                        colors.foreground
+                                    } else {
+                                        colors.muted_foreground
+                                    })
+                                    .child(i18n::t(label, cx)),
+                            ),
+                    )
+                    .when(skipped, |cell| {
+                        cell.child(
+                            text(12., 16.)
+                                .text_color(colors.muted_foreground)
+                                .child(i18n::t("Skipped", cx)),
+                        )
+                    })
+            }))
+    }
+
+    fn permissions(&self, colors: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let macos = cfg!(target_os = "macos");
+        let row = |permission: Permission,
+                   name: &'static str,
+                   detail: &'static str,
+                   path: &'static str,
+                   cx: &mut Context<Self>| {
+            let access = match permission {
+                Permission::Microphone => self.state.microphone,
+                Permission::SystemAudio => self.state.system_audio,
+                _ => self.state.accessibility,
+            };
+            let authorized = access == Access::Authorized;
+            let pending = self.state.pending == Some(permission);
+            let action = i18n::t_resolved(
+                match permission_action(permission, access, macos) {
+                    PermissionAction::Request => "Allow",
+                    PermissionAction::OpenSettings => "Open System Settings",
+                },
+                cx,
+            );
+            let name = i18n::t_resolved(name, cx);
+            div()
+                .flex()
+                .items_center()
+                .gap_4()
+                .py_3()
+                .border_b_1()
+                .border_color(colors.border)
+                .child(icon(path, 18., colors.foreground))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            text(14., 20.)
+                                .font_weight(crate::ui::theme::MEDIUM)
+                                .child(name.text),
+                        )
+                        .child(
+                            text(13., 18.)
+                                .text_color(colors.muted_foreground)
+                                .child(i18n::t(detail, cx)),
+                        ),
+                )
+                .child(if authorized {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(icon("product/CheckIcon.svg", 14., colors.success))
+                        .child(
+                            text(13., 18.)
+                                .text_color(colors.success)
+                                .child(i18n::t("Allowed", cx)),
+                        )
+                        .into_any_element()
+                } else {
+                    primary_button(
+                        SharedString::from(format!("onboarding-permission-{}", permission.id())),
+                        colors,
+                    )
+                    .h(px(32.))
+                    .px_4()
+                    .text_size(px(13.))
+                    .a11y_button(format!("{} {}", action.text, name.text))
+                    .a11y_disabled_language(pending, action.locale)
+                    .when(pending, |button| {
+                        button.opacity(0.7).child(spinner(
+                            SharedString::from(format!(
+                                "onboarding-permission-{}-spinner",
+                                permission.id()
+                            )),
+                            14.,
+                            colors.primary_foreground,
+                        ))
+                    })
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.act_on_permission(permission, cx)
+                    }))
+                    .child(action.text)
+                    .into_any_element()
+                })
+        };
+        div()
+            .flex()
+            .flex_col()
+            .border_t_1()
+            .border_color(colors.border)
+            .child(row(
+                Permission::Microphone,
+                "Microphone",
+                "Your voice",
+                "product/Mic01Icon.svg",
+                cx,
+            ))
+            .child(row(
+                Permission::SystemAudio,
+                "System audio",
+                "Everyone else on the call",
+                "product/VolumeHighIcon.svg",
+                cx,
+            ))
+            .child(row(
+                Permission::Accessibility,
+                "Accessibility",
+                "Meeting controls and the visible chat",
+                "product/Cursor01Icon.svg",
+                cx,
+            ))
+            .into_any_element()
+    }
+
+    fn login(&self, colors: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        if !self.state.signed_in {
+            let get_started = i18n::t_resolved("Get started", cx);
+            return div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap_4()
+                .child(
+                    primary_button("onboarding-sign-in", colors)
+                        .a11y_button(get_started.text)
+                        .a11y_language(get_started.locale)
+                        .py_2()
+                        .when(self.state.signing_in, |button| {
+                            button.opacity(0.7).child(spinner(
+                                "onboarding-sign-in-spinner",
+                                14.,
+                                colors.primary_foreground,
+                            ))
+                        })
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.sign_in(cx)))
+                        .child(get_started.text),
+                )
+                // The platform asks for one Allow click in the browser on every sign-in.
+                .when(crate::product::platform::configured(), |column| {
+                    column.child(
+                        text(13., 18.)
+                            .text_color(colors.muted_foreground)
+                            .child(i18n::t(
+                                if self.state.signing_in {
+                                    "Waiting for your browser. Press Allow there to finish."
+                                } else {
+                                    "Your browser opens. Sign in, then press Allow to come back to Takeaway."
+                                },
+                                cx,
+                            )),
+                    )
+                })
+                .into_any_element();
+        }
+        let Some(phase) = self.state.trial.as_ref() else {
+            return div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(icon(
+                    "product/CheckmarkCircle02Icon.svg",
+                    16.,
+                    colors.success,
+                ))
+                .child(
+                    text(14., 20.)
+                        .text_color(colors.success)
+                        .child(i18n::t("Signed in", cx)),
+                )
+                .into_any_element();
+        };
+        if let TrialPhase::Started { days: Some(days) } = *phase {
+            let ends = chrono::Local::now() + chrono::Duration::days(days.into());
+            let ends_on = ends.format("%b %-d").to_string();
+            return offer_card(
+                days,
+                Some("product/CheckmarkCircle02Icon.svg"),
+                i18n::t("Trial started", cx),
+                Some(i18n::tf("Until {endsOn}", &[("endsOn", &ends_on)], cx).into()),
+                colors,
+                cx,
+            )
+            .into_any_element();
+        }
+        let label = match phase {
+            TrialPhase::AlreadyPaid => "You have an active plan",
+            TrialPhase::Started { .. } => "Trial started",
+            TrialPhase::NotEligible => "Continuing without trial",
+        };
+        let started = matches!(phase, TrialPhase::Started { .. });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .when(!started, |rows| {
+                rows.child(step_row(
+                    "trial-signed-in",
+                    StepStatus::Done,
+                    i18n::t("Signed in", cx),
+                    colors,
+                ))
+            })
+            .child(step_row(
+                "trial-phase",
+                StepStatus::Done,
+                i18n::t(label, cx),
+                colors,
+            ))
+            .into_any_element()
+    }
+
+    fn calendar(&self, colors: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let outline = |id: &'static str| {
+            let accent = colors.accent;
+            button(id)
+                .w_full()
+                .justify_center()
+                .gap_3()
+                .border_1()
+                .border_color(colors.border)
+                .bg(colors.card)
+                .text_color(colors.foreground)
+                .hover(move |style| style.bg(accent))
+        };
+        let apple_authorized = self.state.calendar == Access::Authorized;
+        let apple_pending = self.state.pending == Some(Permission::Calendar);
+        let apple_a11y = i18n::t_resolved(
+            if apple_authorized {
+                "Apple Calendar connected"
+            } else {
+                "Connect Apple Calendar"
+            },
+            cx,
+        );
+        let continue_label = i18n::t_resolved("Continue", cx);
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(div().flex().flex_wrap().items_stretch().gap_3().when(
+                cfg!(target_os = "macos"),
+                |row| {
+                    row.child(
+                        div().flex().flex_1().min_w(px(224.)).child(
+                            outline("onboarding-calendar-apple")
+                                .a11y_button(apple_a11y.text)
+                                .a11y_disabled_language(apple_pending, apple_a11y.locale)
+                                .when(apple_pending, |button| button.opacity(0.6))
+                                .on_click(
+                                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.connect_apple(cx)
+                                    }),
+                                )
+                                .child(img("workspace/AppleCalendar.png").size(px(24.)))
+                                .child(i18n::t(
+                                    if apple_authorized {
+                                        "Apple Calendar connected"
+                                    } else {
+                                        "Connect Apple Calendar"
+                                    },
+                                    cx,
+                                )),
+                        ),
+                    )
+                },
+            ))
+            .when(!self.state.calendars.is_empty(), |column| {
+                column.child(self.calendar_selection(colors, cx))
+            })
+            .when(
+                self.state.enabled_calendars > 0 || apple_authorized,
+                |column| {
+                    // The button keeps its own width in the column.
+                    column.child(
+                        div().flex().child(
+                            primary_button("onboarding-calendar-continue", colors)
+                                .a11y_button(continue_label.text)
+                                .a11y_language(continue_label.locale)
+                                .on_click(
+                                    cx.listener(|this, _: &ClickEvent, _, cx| this.advance(cx)),
+                                )
+                                .child(continue_label.text),
+                        ),
+                    )
+                },
+            )
+            .when(self.state.troubleshooting && !apple_authorized, |column| {
+                column.child(self.troubleshooting(colors, cx))
+            })
+            .into_any_element()
+    }
+
+    /// The calendar selection under the providers: discovered calendars start disabled,
+    /// so each account's calendars are listed to turn on.
+    fn calendar_selection(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
+        let untitled = i18n::t_resolved("Untitled", cx);
+        let mut list = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_4()
+            .rounded(radius::LG)
+            .border_1()
+            .border_color(colors.border);
+        for provider in Provider::visible() {
+            for group in calendar_sidebar::groups(*provider, &self.state.calendars) {
+                list = list.child(
+                    text(13., 18.)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(colors.muted_foreground)
+                        .child(group.source.to_string()),
+                );
+                for row in group.calendars {
+                    let (name, name_locale) = if row.name.is_empty() {
+                        (SharedString::from(untitled.text), untitled.locale)
+                    } else {
+                        (
+                            SharedString::from(row.name.to_string()),
+                            i18n::SOURCE_LOCALE,
+                        )
+                    };
+                    let color =
+                        calendar::parse_color(&row.color).unwrap_or(colors.muted_foreground);
+                    let id = row.id.clone();
+                    list = list.child(
+                        div()
+                            .id(SharedString::from(format!(
+                                "onboarding-calendar:{}",
+                                row.id
+                            )))
+                            .a11y_checkbox(name.clone(), row.enabled)
+                            .a11y_language(name_locale)
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.toggle_calendar(id.clone(), cx)
+                            }))
+                            .child(
+                                div()
+                                    .size(px(16.))
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(radius::SM)
+                                    .border_1()
+                                    .border_color(color)
+                                    .when(row.enabled, |check| {
+                                        check.bg(color).child(
+                                            gpui::svg()
+                                                .path("workspace/CheckIcon.svg")
+                                                .size(px(12.))
+                                                .text_color(colors.primary_foreground),
+                                        )
+                                    }),
+                            )
+                            .child(
+                                text(14., 20.)
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(colors.foreground)
+                                    .child(name),
+                            ),
+                    );
+                }
+            }
+        }
+        list
+    }
+
+    /// The troubleshooting links; the native permission service has no reset.
+    fn troubleshooting(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
+        let foreground = colors.foreground;
+        let link = |id: &'static str, label: &'static str, cx: &App| {
+            let resolved = i18n::t_resolved(label, cx);
+            div()
+                .id(id)
+                .a11y_button(resolved.text)
+                .a11y_language(resolved.locale)
+                .underline()
+                .cursor_pointer()
+                .hover(move |style| style.text_color(foreground))
+                .child(resolved.text)
+        };
+        let row = text(14., 20.).text_color(colors.muted_foreground);
+        if !self.troubleshooting_actions {
+            return row.child(
+                link("onboarding-calendar-trouble", "Having trouble?", cx).on_click(cx.listener(
+                    |this, _: &ClickEvent, _, cx| {
+                        this.troubleshooting_actions = true;
+                        cx.notify();
+                    },
+                )),
+            );
+        }
+        row.flex()
+            .flex_wrap()
+            .gap_1()
+            .child(i18n::t("You can", cx))
+            .child(
+                link("onboarding-calendar-request", "Request", cx).on_click(cx.listener(
+                    |this, _: &ClickEvent, _, cx| {
+                        if this.live && this.state.pending.is_none() {
+                            this.request_calendar(cx)
+                        }
+                    },
+                )),
+            )
+            .child(i18n::t("or", cx))
+            .child(link("onboarding-calendar-open", "Open", cx).on_click(
+                cx.listener(|this, _: &ClickEvent, _, cx| this.open_calendar_settings(cx)),
+            ))
+            .child(i18n::t("permission panel.", cx))
+            .child(
+                link("onboarding-calendar-back", "Back", cx).on_click(cx.listener(
+                    |this, _: &ClickEvent, _, cx| {
+                        this.troubleshooting_actions = false;
+                        cx.notify();
+                    },
+                )),
+            )
+    }
+
+    fn finish_section(&self, colors: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let open_takeaway = i18n::t_resolved("Open Takeaway", cx);
+        div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap_3()
+            .child(
+                primary_button("onboarding-finish", colors)
+                    .a11y_button(open_takeaway.text)
+                    .a11y_language(open_takeaway.locale)
+                    .when(self.state.finishing, |button| {
+                        button.opacity(0.7).child(spinner(
+                            "onboarding-finish-spinner",
+                            16.,
+                            colors.primary_foreground,
+                        ))
+                    })
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.finish(cx)))
+                    .child(open_takeaway.text),
+            )
+            .when(self.state.finish_failed, |column| {
+                column.child(
+                    text(14., 20.)
+                        .text_color(colors.destructive)
+                        .child(i18n::t("Couldn't open Takeaway. Please try again.", cx)),
+                )
+            })
+            .into_any_element()
+    }
+}
+
+impl Render for OnboardingView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = theme(window);
+        let (heading, content) = match self.current {
+            Step::Permissions => (
+                Heading {
+                    title: "Let Takeaway listen",
+                    why: i18n::t(
+                        "Takeaway records your voice and everyone else on the call. Accessibility lets it read the meeting controls and the visible chat.",
+                        cx,
+                    ),
+                    skippable: false,
+                },
+                self.permissions(&colors, cx),
+            ),
+            Step::Login => (
+                Heading {
+                    title: "Make your account",
+                    why: i18n::t(
+                        "We run the transcripts and summaries for you. Your audio and transcripts go to our servers and to the speech and AI providers we use. To use your own Deepgram key or keep audio on this Mac, skip this step and pick a provider in Settings.",
+                        cx,
+                    ),
+                    skippable: true,
+                },
+                self.login(&colors, cx),
+            ),
+            Step::Calendar => (
+                Heading {
+                    title: "Connect your calendar",
+                    why: i18n::t(
+                        "Takeaway reminds you when a meeting starts and names the note after it.",
+                        cx,
+                    ),
+                    skippable: true,
+                },
+                self.calendar(&colors, cx),
+            ),
+            Step::Final => (
+                Heading {
+                    title: "You're ready",
+                    why: i18n::t(
+                        "Press Record when a meeting starts. Takeaway writes the full transcript, a clean copy and a summary.",
+                        cx,
+                    ),
+                    skippable: false,
+                },
+                self.finish_section(&colors, cx),
+            ),
+        };
+        let open_step = self.open_step(heading, content, &colors, cx);
+        div()
+            .id("onboarding")
+            .size_full()
+            .flex()
+            .overflow_hidden()
+            .bg(colors.background)
+            .text_color(colors.foreground)
+            .font_family(system_font(cx))
+            // The painting, full height, beside flat paper. Sign-in is a step, so it has the same
+            // layout: the image on the left and the options on the right.
+            .when_some(crate::product::art::ONBOARDING.as_ref(), |row, art| {
+                row.child(
+                    div()
+                        .w(gpui::relative(0.4))
+                        .h_full()
+                        .flex_none()
+                        .overflow_hidden()
+                        .child(crate::product::art::panel(art)),
+                )
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .id("onboarding-sections")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .px_10()
+                            .pt(px(40.))
+                            .pb_8()
+                            .child(
+                                div()
+                                    .max_w(px(640.))
+                                    .mx_auto()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        gpui::svg()
+                                            .path("product/TakeawayMark.svg")
+                                            .size(px(20.))
+                                            .text_color(colors.primary),
+                                    )
+                                    .child(
+                                        text(17., 22.)
+                                            .font_weight(crate::ui::theme::MEDIUM)
+                                            .child("Takeaway"),
+                                    ),
+                            )
+                            .child(
+                                text(15., 22.)
+                                    .max_w(px(640.))
+                                    .mx_auto()
+                                    .mt_2()
+                                    .text_color(colors.muted_foreground)
+                                    .child(i18n::t(
+                                        "A few short steps, then your first meeting.",
+                                        cx,
+                                    )),
+                            )
+                            .child(div().mt_10().max_w(px(640.)).mx_auto().child(open_step)),
+                    )
+                    .child(
+                        div().px_10().pb_6().child(
+                            div()
+                                .max_w(px(640.))
+                                .mx_auto()
+                                .child(self.step_list(&colors, cx)),
+                        ),
+                    ),
+            )
+    }
+}

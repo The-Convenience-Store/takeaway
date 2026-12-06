@@ -1,0 +1,10 @@
+{
+  "sample_count": 170720,
+  "rms_energy": 0.026004108,
+  "peak_amplitude": 0.26706806,
+  "zero_crossing_rate": 0.13829158,
+  "spectral_centroid": 354.25073,
+  "band_energy_low": 19.804062,
+  "band_energy_mid": 2.9989069,
+  "band_energy_high": 0.4012877
+}

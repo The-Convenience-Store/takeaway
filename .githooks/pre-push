@@ -1,0 +1,25 @@
+#!/bin/sh
+# Before anything leaves this machine: gitleaks over all history,
+# merge commits and commit messages included, commit identities, and check:clean. Never bypass with --no-verify.
+set -eu
+CONFIG="${GITLEAKS_CONFIG:-$HOME/.config/convenience-store/gitleaks.toml}"
+command -v gitleaks >/dev/null 2>&1 || { echo "pre-push: gitleaks isn't installed." >&2; exit 1; }
+[ -f "$CONFIG" ] || { echo "pre-push: the local gitleaks rules are missing. Run tools/repo-guard/local-rules.ts." >&2; exit 1; }
+grep -q '^\[\[rules\]\]' "$CONFIG" || { echo "pre-push: the local gitleaks rules file has no rules. Run tools/repo-guard/local-rules.ts." >&2; exit 1; }
+# Git passes "<local ref> <local sha> <remote ref> <remote sha>" per pushed ref. Those commits are
+# scanned along with every branch and tag, in case one isn't reachable from a local ref.
+# Each SHA gets a leading space, never a trailing one: an empty extra argument makes git log, and so
+# gitleaks, scan nothing at all.
+PUSHED=$(awk '$2 !~ /^0+$/ { printf " %s", $2 }')
+SCAN=$(gitleaks git -v --redact --no-banner --no-color --log-opts="--all -m$PUSHED" --config "$CONFIG" . 2>&1) || { printf '%s\n' "$SCAN" >&2; exit 1; }
+printf '%s\n' "$SCAN"
+case "$SCAN" in *" 0 commits scanned"*) echo "pre-push: gitleaks scanned no commits, so nothing was checked." >&2; exit 1 ;; esac
+# shellcheck disable=SC2086
+git log --all --format=%B $PUSHED | gitleaks stdin -v --redact --no-banner --config "$CONFIG"
+# Only noreply or @localhost authors and committers. The address itself is never printed.
+# shellcheck disable=SC2086
+if git log --all --format='%ae%n%ce' $PUSHED | sort -u | grep -qvE '(@users\.noreply\.github\.com|@localhost)$'; then
+  echo "pre-push: a commit carries an email that isn't noreply or @localhost. Fix history first." >&2
+  exit 1
+fi
+pnpm -s check:clean

@@ -1,0 +1,32 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // The shape of a deployment. Copy it to a gitignored wrangler.<name>.local.jsonc, fill in the
+  // account service's values, and deploy with `wrangler deploy -c wrangler.<name>.local.jsonc`.
+  // wrangler.staging.example.jsonc shows a staging copy. The tests run against this file as it is.
+  "name": "takeaway-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  // Reached on its custom domain and over service bindings only.
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": {
+    "PLATFORM_ISSUER": "https://account.example.com",
+    "AUDIENCE": "https://takeaway.example.com",
+    "LLM_MODEL": "claude-opus-5-5",
+  },
+  // PLATFORM_JWKS is a fourth variable, the account service's public signing keys. Set it in your copy's vars.
+  // Secrets, from .dev.vars locally and `wrangler secret put` when deployed: DEEPGRAM_API_KEY, ANTHROPIC_API_KEY.
+  "kv_namespaces": [
+    // The account service's read-only copy of recent sign-outs. Put its namespace id here.
+    { "binding": "PLATFORM_REVOCATIONS", "id": "00000000000000000000000000000000" },
+  ],
+  "durable_objects": { "bindings": [{ "name": "USERS", "class_name": "UserState" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["UserState"] }],
+  "services": [
+    { "binding": "PLATFORM", "service": "platform-metering", "entrypoint": "AppApi", "props": { "app": "takeaway" } },
+  ],
+  "queues": { "producers": [{ "binding": "PLATFORM_LEDGER", "queue": "platform-ledger-takeaway" }] },
+  // Failures are logged in the operator's account, never meeting content. A live call's query can
+  // carry custom words such as names, so request URLs are logged without it.
+  "observability": { "enabled": true, "redact_query_string": true },
+}

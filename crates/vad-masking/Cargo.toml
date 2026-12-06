@@ -1,0 +1,15 @@
+[package]
+name = "vad-masking"
+version = "0.1.0"
+edition = "2024"
+
+[dev-dependencies]
+clap = { workspace = true, features = ["derive"] }
+hound = { workspace = true }
+rodio = { workspace = true }
+takeaway-audacity = { workspace = true }
+takeaway-data = { workspace = true }
+
+[dependencies]
+takeaway-audio-utils = { workspace = true }
+takeaway-vad = { workspace = true, features = ["earshot"] }

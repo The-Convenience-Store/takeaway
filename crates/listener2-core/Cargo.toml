@@ -1,0 +1,51 @@
+[package]
+name = "listener2-core"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+default = []
+directml = ["takeaway-pyannote-local/directml", "takeaway-embedding/directml"]
+specta = ["dep:specta"]
+
+[dependencies]
+takeaway-audio-chunking = { workspace = true }
+takeaway-audio-utils = { workspace = true }
+takeaway-embedding = { workspace = true }
+takeaway-host = { workspace = true }
+takeaway-language = { workspace = true }
+takeaway-mp3 = { workspace = true }
+takeaway-pyannote-local = { workspace = true }
+takeaway-transcribe-core = { workspace = true }
+takeaway-transcribe-soniqo = { workspace = true }
+takeaway-transcribe-speechanalyzer = { workspace = true }
+takeaway-user-error = { workspace = true }
+takeaway-voiceprint = { workspace = true }
+
+hound = { workspace = true }
+
+speech-client = { workspace = true, features = ["local"] }
+speech-interface = { workspace = true }
+
+serde = { workspace = true }
+serde_json = { workspace = true }
+specta = { workspace = true, optional = true }
+strum = { workspace = true, features = ["derive"] }
+tempfile = { workspace = true }
+thiserror = { workspace = true }
+
+ractor = { workspace = true, features = ["async-trait"] }
+
+async-stream = { workspace = true }
+futures-util = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+tracing = { workspace = true }
+
+aspasia = "0.2.1"
+
+[dev-dependencies]
+axum = { workspace = true }
+reqwest-middleware = { workspace = true }
+rodio = { workspace = true }
+takeaway-data = { workspace = true }
+tokio = { workspace = true, features = ["net", "test-util", "time"] }

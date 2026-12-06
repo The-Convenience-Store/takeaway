@@ -1,0 +1,21 @@
+[package]
+name = "template-app"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+askama = { workspace = true }
+minijinja = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+specta = { workspace = true, features = ["derive"] }
+takeaway-askama-utils = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+insta = { workspace = true }
+takeaway-template-eval = { workspace = true }
+
+[[test]]
+name = "llm_eval"
+path = "tests/llm_eval/main.rs"
+harness = false

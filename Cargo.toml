@@ -1,0 +1,203 @@
+[profile.dev]
+incremental = true
+opt-level = 0
+debug = true
+
+[profile.dev.package."*"]
+opt-level = 1
+debug = false
+
+[workspace]
+resolver = "2"
+exclude = ["apps/desktop-gpui", "crates/tiptap/vendor/mdast_util_to_markdown"]
+members = [
+  "apps/cli",
+  "crates/*",
+]
+
+[workspace.dependencies]
+keyring = "4.1.4"
+posthog-rs = "0.5"
+takeaway-aec = { path = "crates/aec", package = "aec" }
+takeaway-afconvert = { path = "crates/afconvert", package = "afconvert" }
+takeaway-agent-access = { path = "crates/agent-access", package = "agent-access" }
+takeaway-apple-calendar = { path = "crates/apple-calendar", package = "apple-calendar" }
+takeaway-askama-utils = { path = "crates/askama-utils", package = "askama-utils" }
+takeaway-audacity = { path = "crates/audacity", package = "audacity" }
+takeaway-audio = { path = "crates/audio", package = "audio" }
+takeaway-audio-chunking = { path = "crates/audio-chunking", package = "audio-chunking" }
+takeaway-audio-device = { path = "crates/audio-device", package = "audio-device" }
+takeaway-audio-interface = { path = "crates/audio-interface", package = "audio-interface" }
+takeaway-audio-mime = { path = "crates/audio-mime", package = "audio-mime" }
+takeaway-audio-norm = { path = "crates/audio-norm", package = "audio-norm" }
+takeaway-audio-snapshot = { path = "crates/audio-snapshot", package = "audio-snapshot" }
+takeaway-audio-sync = { path = "crates/audio-sync", package = "audio-sync" }
+takeaway-audio-utils = { path = "crates/audio-utils", package = "audio-utils" }
+takeaway-bundle = { path = "crates/bundle", package = "bundle" }
+takeaway-calendar-interface = { path = "crates/calendar-interface", package = "calendar-interface" }
+takeaway-data = { path = "crates/data", package = "data" }
+takeaway-db-app = { path = "crates/db-app", package = "db-app" }
+takeaway-db-change = { path = "crates/db-change", package = "db-change" }
+takeaway-db-core = { path = "crates/db-core", package = "db-core" }
+takeaway-db-execute = { path = "crates/db-execute", package = "db-execute" }
+takeaway-db-migrate = { path = "crates/db-migrate", package = "db-migrate" }
+takeaway-device-monitor = { path = "crates/device-monitor", package = "device-monitor" }
+takeaway-download-interface = { path = "crates/download-interface", package = "download-interface" }
+takeaway-embedding = { path = "crates/embedding", package = "embedding" }
+takeaway-file = { path = "crates/file", package = "file" }
+takeaway-frontmatter = { path = "crates/frontmatter", package = "frontmatter" }
+takeaway-fs-format = { path = "crates/fs-format", package = "fs-format" }
+takeaway-gguf = { path = "crates/gguf", package = "gguf" }
+takeaway-host = { path = "crates/host", package = "host" }
+takeaway-http = { path = "crates/http", package = "takeaway-http-utils" }
+takeaway-language = { path = "crates/language", package = "language" }
+takeaway-listener-core = { path = "crates/listener-core", package = "listener-core" }
+takeaway-listener2-core = { path = "crates/listener2-core", package = "listener2-core" }
+takeaway-lmstudio = { path = "crates/lmstudio", package = "lmstudio" }
+takeaway-local-model = { path = "crates/local-model", package = "local-model" }
+takeaway-model-downloader = { path = "crates/model-downloader", package = "model-downloader" }
+takeaway-mp3 = { path = "crates/mp3", package = "mp3" }
+takeaway-notification-interface = { path = "crates/notification-interface", package = "notification-interface" }
+takeaway-observability = { path = "crates/observability", package = "observability" }
+takeaway-onnx = { path = "crates/onnx", package = "onnx" }
+takeaway-openrouter = { path = "crates/openrouter", package = "openrouter" }
+takeaway-overlay-kit = { path = "crates/overlay-kit", package = "overlay-kit" }
+takeaway-pyannote-local = { path = "crates/pyannote-local", package = "pyannote-local" }
+takeaway-resampler = { path = "crates/resampler", package = "resampler" }
+takeaway-s3 = { path = "crates/s3", package = "s3" }
+takeaway-storage = { path = "crates/storage", package = "storage" }
+takeaway-template-app = { path = "crates/template-app", package = "template-app" }
+takeaway-template-eval = { path = "crates/template-eval", package = "template-eval" }
+takeaway-tiptap = { path = "crates/tiptap", package = "tiptap" }
+takeaway-transcribe-core = { path = "crates/transcribe-core", package = "transcribe-core" }
+takeaway-transcribe-soniqo = { path = "crates/transcribe-soniqo", package = "transcribe-soniqo" }
+takeaway-transcribe-speechanalyzer = { path = "crates/transcribe-speechanalyzer", package = "transcribe-speechanalyzer" }
+takeaway-transcript = { path = "crates/transcript", package = "transcript" }
+takeaway-user-error = { path = "crates/user-error", package = "user-error" }
+takeaway-vad = { path = "crates/vad", package = "vad" }
+takeaway-vad-masking = { path = "crates/vad-masking", package = "vad-masking" }
+takeaway-voiceprint = { path = "crates/voiceprint", package = "voiceprint" }
+takeaway-whisper = { path = "crates/whisper", package = "whisper" }
+takeaway-whisper-local-model = { path = "crates/whisper-local-model", package = "whisper-local-model" }
+takeaway-ws-client = { path = "crates/ws-client", package = "ws-client" }
+takeaway-zoom = { path = "crates/zoom", package = "zoom" }
+
+openai-transcription = { path = "crates/openai-transcription", package = "openai-transcription" }
+soniox = { path = "crates/soniox", package = "soniox" }
+speech-client = { path = "crates/speech-client", package = "speech-client" }
+speech-interface = { path = "crates/speech-interface", package = "speech-interface" }
+
+async-stream = "0.3.6"
+futures-util = "0.3.31"
+pin-project = "1"
+ractor = "0.15.10"
+rayon = "1.11"
+reqwest = "0.13"
+reqwest-middleware = "0.5"
+reqwest-tracing = "0.6"
+takeaway-supervisor = { path = "crates/supervisor", package = "supervisor" }
+tokio = "1"
+tokio-stream = "0.1.17"
+tokio-tungstenite = "0.29"
+tokio-util = "0.7.15"
+
+anyhow = "1"
+approx = "0.5.1"
+backon = "1.6.0"
+base64 = "0.22.1"
+bytes = "1.11"
+clap = "4"
+codes-iso-639 = "0.1.5"
+dirs = "6.0.0"
+http = "1"
+image = { version = "0.25.10", default-features = false, features = ["webp"] }
+isolang = "2.4"
+itertools = "0.14.0"
+jsonschema = "0.46.0"
+regex = "1.12"
+schemars = "1"
+serde = "1"
+serde_bytes = "0.11.15"
+serde_json = "1"
+serde_yaml = "0.9"
+shellexpand = "3"
+strum = "0.28"
+tempfile = "3"
+thiserror = "2"
+url = "2"
+urlencoding = "2.1"
+uuid = "1"
+
+criterion = "0.8"
+insta = "1.46"
+serial_test = "3"
+testcontainers-modules = "0.12.1"
+wiremock = "0.6"
+
+axum = "0.8"
+utoipa = { version = "5", features = ["axum_extras"] }
+
+chrono = "0.4"
+chrono-tz = "0.10"
+
+sentry = "=0.42.0"
+
+askama = "0.15"
+askama_parser = "0.15"
+markdown = "1"
+# Vendored 0.0.2 with byte-indexed Unicode escaping fixed; upstream still uses chars().nth(byte_offset).
+mdast_util_to_markdown = { path = "crates/tiptap/vendor/mdast_util_to_markdown" }
+minijinja = "2.7.0"
+
+opentelemetry = "0.32"
+opentelemetry_sdk = "0.32"
+tracing = "0.1"
+tracing-opentelemetry = "0.33"
+tracing-subscriber = "0.3"
+
+specta = "2.0.0-rc.22"
+
+cidre = { version = "0.15", default-features = false, features = ["app", "async", "av", "ax", "blocks", "cm", "core_audio", "dispatch", "io_kit", "io_pm", "macos_15_0"] }
+cpal = "0.17"
+dasp = { version = "0.11.0", features = ["interpolate", "interpolate-linear"] }
+earshot = "0.1.0"
+hound = "3.5.1"
+macos-accessibility-client = "0.0.1"
+mp3lame-encoder = "0.2.2"
+realfft = "3.5.0"
+ringbuf = "0.4.8"
+rodio = { version = "0.22", features = ["tracing"] }
+vorbis_rs = "0.5.5"
+
+deepgram = { version = "0.7", default-features = false }
+
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2 = "0.6"
+objc2-app-kit = "0.3.2"
+objc2-application-services = "0.3.2"
+objc2-contacts = "0.3.2"
+objc2-core-foundation = "0.3.2"
+objc2-core-graphics = "0.3.2"
+objc2-core-location = "0.3.2"
+objc2-event-kit = "0.3.2"
+objc2-foundation = "0.3.2"
+objc2-quartz-core = "0.3.2"
+security-framework = "3.7"
+
+sha2 = "0.11"
+
+whatlang = "0.18.0"
+whichlang = "0.1"
+
+swift-rs = "1.0.9"
+
+wasapi = "0.23.0"
+windows = "0.62.2"
+windows-core = "0.62.2"
+xcap = "0.9.3"
+
+rmcp = "3.2"
+sqlx = { version = "=0.9.0-alpha.1", default-features = false }
+sys-locale = "0.3.2"
+sysinfo = "0.38"

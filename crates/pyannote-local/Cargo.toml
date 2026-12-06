@@ -1,0 +1,25 @@
+[package]
+name = "pyannote-local"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+default = []
+coreml = ["takeaway-onnx/coreml", "takeaway-embedding/coreml"]
+directml = ["takeaway-onnx/directml", "takeaway-embedding/directml"]
+
+[dependencies]
+takeaway-embedding = { workspace = true }
+takeaway-onnx = { workspace = true }
+takeaway-voiceprint = { workspace = true }
+
+hound = { workspace = true, optional = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true, optional = true }
+thiserror = { workspace = true }
+tracing-subscriber = { workspace = true, optional = true, features = ["env-filter"] }
+
+[dev-dependencies]
+approx = { workspace = true }
+serde_json = { workspace = true }
+takeaway-data = { workspace = true }

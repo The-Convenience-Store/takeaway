@@ -1,0 +1,15 @@
+{
+  "scripts": {
+    "check:clean": "node tools/repo-guard/check-clean.ts --no-local-values",
+    "fmt:check": "dprint check",
+    "fmt": "dprint fmt"
+  },
+  "devDependencies": {
+    "dprint": "^0.51.1",
+    "oxfmt": "^0.45.0"
+  },
+  "packageManager": "pnpm@11.1.1",
+  "engines": {
+    "node": "^22.23.4 || ^24.22.1 || >=26.12.1"
+  }
+}

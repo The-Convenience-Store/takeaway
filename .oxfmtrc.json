@@ -1,0 +1,36 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 80,
+  "tabWidth": 2,
+  "useTabs": false,
+  "sortImports": {
+    "newlinesBetween": true,
+    "groups": [
+      "side_effect",
+      [
+        "builtin",
+        "external"
+      ],
+      "takeaway-internal",
+      [
+        "parent",
+        "sibling",
+        "index"
+      ],
+      "unknown"
+    ],
+    "customGroups": [
+      {
+        "groupName": "takeaway-internal",
+        "elementNamePattern": [
+          "@takeaway/**"
+        ]
+      }
+    ]
+  },
+  "ignorePatterns": [
+    "**/node_modules",
+    "**/target",
+    "crates"
+  ]
+}

@@ -1,0 +1,10 @@
+# Reviewed gitleaks findings that are not secrets.
+# Working-tree fingerprints, file:rule:line. Each entry says why above it.
+# A model name in a test fixture, not a key.
+apps/desktop-gpui/src/product/provider_models.rs:generic-api-key:1774
+# A model name in a test fixture, not a key.
+apps/desktop-gpui/src/product/provider_models.rs:generic-api-key:1909
+# A fake pairing secret in a test fixture.
+crates/transcription-core/src/browser_meeting/fixtures/wire.json:generic-api-key:24
+# A fake pairing secret in a test fixture.
+crates/transcription-core/src/browser_meeting/fixtures/wire.json:generic-api-key:34

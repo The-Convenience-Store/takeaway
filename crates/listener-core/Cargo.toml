@@ -1,0 +1,51 @@
+[package]
+name = "listener-core"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+default = []
+specta = ["dep:specta"]
+
+[dependencies]
+takeaway-audio = { workspace = true }
+takeaway-audio-device = { workspace = true }
+takeaway-audio-utils = { workspace = true }
+takeaway-device-monitor = { workspace = true }
+takeaway-host = { workspace = true }
+takeaway-language = { workspace = true }
+takeaway-storage = { workspace = true }
+takeaway-supervisor = { workspace = true }
+takeaway-transcribe-soniqo = { workspace = true }
+takeaway-transcribe-speechanalyzer = { workspace = true }
+takeaway-transcript = { workspace = true }
+takeaway-vad-masking = { workspace = true }
+
+speech-client = { workspace = true, features = ["local"] }
+speech-interface = { workspace = true }
+
+hound = { workspace = true }
+takeaway-mp3 = { workspace = true }
+
+ractor = { workspace = true, features = ["async-trait"] }
+
+bytes = { workspace = true }
+futures-util = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+specta = { workspace = true, optional = true }
+sysinfo = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal"] }
+tokio-stream = { workspace = true }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+
+sentry = { workspace = true }
+
+[dev-dependencies]
+takeaway-data = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
+tokio-tungstenite = { workspace = true }
+tracing-subscriber = { workspace = true }

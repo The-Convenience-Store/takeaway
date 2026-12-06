@@ -1,0 +1,1490 @@
+[
+  {
+    "text": "And",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 1670,
+    "end_ms": 1940
+  },
+  {
+    "text": "what",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 1940,
+    "end_ms": 2110
+  },
+  {
+    "text": "you're",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 2110,
+    "end_ms": 2440
+  },
+  {
+    "text": "uh",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 2440,
+    "end_ms": 2900
+  },
+  {
+    "text": "drawing?",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 2900,
+    "end_ms": 3290
+  },
+  {
+    "text": "Uh",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 1
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 3920,
+    "end_ms": 4070
+  },
+  {
+    "text": "sure",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 1
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 4070,
+    "end_ms": 4340
+  },
+  {
+    "text": "my",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 1
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 4340,
+    "end_ms": 4460
+  },
+  {
+    "text": "name",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 1
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 4460,
+    "end_ms": 4640
+  },
+  {
+    "text": "is",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 1
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 4640,
+    "end_ms": 4770
+  },
+  {
+    "text": "Agnes",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 1
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 4770,
+    "end_ms": 5460
+  },
+  {
+    "text": "and",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 1
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 5460,
+    "end_ms": 6260
+  },
+  {
+    "text": "I'm",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 1
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 6260,
+    "end_ms": 6750
+  },
+  {
+    "text": "an",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 1
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 6750,
+    "end_ms": 7780
+  },
+  {
+    "text": "user",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 1
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 7780,
+    "end_ms": 8380
+  },
+  {
+    "text": "usability",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 1
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 8380,
+    "end_ms": 9050
+  },
+  {
+    "text": "user",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 1
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 9050,
+    "end_ms": 9300
+  },
+  {
+    "text": "interface",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 1
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 9300,
+    "end_ms": 9750
+  },
+  {
+    "text": "designer.",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 1
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 9750,
+    "end_ms": 10250
+  },
+  {
+    "text": "My",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 2
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 15820,
+    "end_ms": 15950
+  },
+  {
+    "text": "name",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 2
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 15950,
+    "end_ms": 16090
+  },
+  {
+    "text": "is",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 2
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 16090,
+    "end_ms": 16230
+  },
+  {
+    "text": "Ed",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 2
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 16230,
+    "end_ms": 16430
+  },
+  {
+    "text": "and",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 2
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 16430,
+    "end_ms": 16560
+  },
+  {
+    "text": "I",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 2
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 16560,
+    "end_ms": 16610
+  },
+  {
+    "text": "do",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 2
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 16610,
+    "end_ms": 16820
+  },
+  {
+    "text": "accounting.",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 2
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 16820,
+    "end_ms": 17420
+  },
+  {
+    "text": "Uh",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 18440,
+    "end_ms": 18740
+  },
+  {
+    "text": "how",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 18740,
+    "end_ms": 18870
+  },
+  {
+    "text": "you",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 18870,
+    "end_ms": 18960
+  },
+  {
+    "text": "spell",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 18960,
+    "end_ms": 19160
+  },
+  {
+    "text": "your",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 19160,
+    "end_ms": 19380
+  },
+  {
+    "text": "name",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 19380,
+    "end_ms": 19780
+  },
+  {
+    "text": "uh?",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 19780,
+    "end_ms": 19970
+  },
+  {
+    "text": "E_D_.",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 2
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 19970,
+    "end_ms": 20420
+  },
+  {
+    "text": "E_D_",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 20630,
+    "end_ms": 21090
+  },
+  {
+    "text": "okay.",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 21090,
+    "end_ms": 21420
+  },
+  {
+    "text": "Mm.",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 2
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 21630,
+    "end_ms": 21750
+  },
+  {
+    "text": "And?",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 23270,
+    "end_ms": 23630
+  },
+  {
+    "text": "Do",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 3
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 25460,
+    "end_ms": 25520
+  },
+  {
+    "text": "you",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 3
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 25520,
+    "end_ms": 25580
+  },
+  {
+    "text": "also",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 3
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 25580,
+    "end_ms": 25800
+  },
+  {
+    "text": "do",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 3
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 25800,
+    "end_ms": 25940
+  },
+  {
+    "text": "marketing?",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 3
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 25940,
+    "end_ms": 26530
+  },
+  {
+    "text": "No.",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 2
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 27120,
+    "end_ms": 28600
+  },
+  {
+    "text": "So",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 29280,
+    "end_ms": 29460
+  },
+  {
+    "text": "only",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 29460,
+    "end_ms": 29710
+  },
+  {
+    "text": "accounting?",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 29710,
+    "end_ms": 30340
+  },
+  {
+    "text": "Accounting,",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 2
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 30860,
+    "end_ms": 31380
+  },
+  {
+    "text": "Okay.",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 31310,
+    "end_ms": 31650
+  },
+  {
+    "text": "yes.",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 2
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 31380,
+    "end_ms": 31690
+  },
+  {
+    "text": "And?",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 32840,
+    "end_ms": 33160
+  },
+  {
+    "text": "And",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 3
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 33410,
+    "end_ms": 33760
+  },
+  {
+    "text": "I'm",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 3
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 33760,
+    "end_ms": 33890
+  },
+  {
+    "text": "Christine,",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 3
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 33890,
+    "end_ms": 35180
+  },
+  {
+    "text": "Mm-hmm.",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 34640,
+    "end_ms": 34970
+  },
+  {
+    "text": "and",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 3
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 35180,
+    "end_ms": 35370
+  },
+  {
+    "text": "my",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 3
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 35370,
+    "end_ms": 35510
+  },
+  {
+    "text": "role",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 3
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 35510,
+    "end_ms": 35980
+  },
+  {
+    "text": "in",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 3
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 35980,
+    "end_ms": 36130
+  },
+  {
+    "text": "this",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 3
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 36130,
+    "end_ms": 36600
+  },
+  {
+    "text": "uh",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 3
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 36600,
+    "end_ms": 36830
+  },
+  {
+    "text": "scenario",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 3
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 36830,
+    "end_ms": 37550
+  },
+  {
+    "text": "is",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 3
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 37550,
+    "end_ms": 37810
+  },
+  {
+    "text": "to",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 3
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 37810,
+    "end_ms": 37930
+  },
+  {
+    "text": "be",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 3
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 37930,
+    "end_ms": 38140
+  },
+  {
+    "text": "the",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 3
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 38140,
+    "end_ms": 38290
+  },
+  {
+    "text": "industrial",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 3
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 38290,
+    "end_ms": 38780
+  },
+  {
+    "text": "designer.",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 3
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 38780,
+    "end_ms": 39340
+  },
+  {
+    "text": "Industrial",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 39840,
+    "end_ms": 40250
+  },
+  {
+    "text": "designer.",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 40250,
+    "end_ms": 40770
+  },
+  {
+    "text": "But",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 3
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 41590,
+    "end_ms": 41680
+  },
+  {
+    "text": "I'm",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 3
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 41680,
+    "end_ms": 41780
+  },
+  {
+    "text": "not",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 3
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 41780,
+    "end_ms": 42000
+  },
+  {
+    "text": "really",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 3
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 42000,
+    "end_ms": 42250
+  },
+  {
+    "text": "one.",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 3
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 42250,
+    "end_ms": 42490
+  },
+  {
+    "text": "So",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 45670,
+    "end_ms": 45980
+  },
+  {
+    "text": "who",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 45980,
+    "end_ms": 46090
+  },
+  {
+    "text": "is",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 46090,
+    "end_ms": 46350
+  },
+  {
+    "text": "uh",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 46350,
+    "end_ms": 46550
+  },
+  {
+    "text": "marketing,",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 46550,
+    "end_ms": 46990
+  },
+  {
+    "text": "nobody",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 46990,
+    "end_ms": 47290
+  },
+  {
+    "text": "Marketing",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 2
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 47240,
+    "end_ms": 47720
+  },
+  {
+    "text": "in",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 47290,
+    "end_ms": 47350
+  },
+  {
+    "text": "the",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 47350,
+    "end_ms": 47410
+  },
+  {
+    "text": "market",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 47410,
+    "end_ms": 47860
+  },
+  {
+    "text": "is",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 2
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 47720,
+    "end_ms": 48030
+  },
+  {
+    "text": "uh,",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 2
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 48030,
+    "end_ms": 48320
+  },
+  {
+    "text": "is",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 2
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 48320,
+    "end_ms": 48460
+  },
+  {
+    "text": "me.",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 2
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 48460,
+    "end_ms": 50700
+  },
+  {
+    "text": "It's",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 49140,
+    "end_ms": 49400
+  },
+  {
+    "text": "you,",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 49400,
+    "end_ms": 49550
+  },
+  {
+    "text": "okay.",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 49550,
+    "end_ms": 50060
+  },
+  {
+    "text": "So",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 51560,
+    "end_ms": 52870
+  },
+  {
+    "text": "thanks",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 52870,
+    "end_ms": 53130
+  },
+  {
+    "text": "for",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 53130,
+    "end_ms": 53290
+  },
+  {
+    "text": "coming",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 53290,
+    "end_ms": 53680
+  },
+  {
+    "text": "for",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 53680,
+    "end_ms": 53930
+  },
+  {
+    "text": "the",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 53930,
+    "end_ms": 54120
+  },
+  {
+    "text": "meeting",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 54120,
+    "end_ms": 54520
+  },
+  {
+    "text": "first",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 54520,
+    "end_ms": 54800
+  },
+  {
+    "text": "of",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 54800,
+    "end_ms": 54930
+  },
+  {
+    "text": "all,",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 54930,
+    "end_ms": 55410
+  },
+  {
+    "text": "and",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 55410,
+    "end_ms": 55830
+  },
+  {
+    "text": "uh",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 55830,
+    "end_ms": 57280
+  },
+  {
+    "text": "we",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 57280,
+    "end_ms": 57410
+  },
+  {
+    "text": "have",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 57410,
+    "end_ms": 57710
+  },
+  {
+    "text": "a",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 57710,
+    "end_ms": 58440
+  },
+  {
+    "text": "long",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 58440,
+    "end_ms": 58670
+  },
+  {
+    "text": "time,",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 58670,
+    "end_ms": 59080
+  },
+  {
+    "text": "just",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 59080,
+    "end_ms": 59330
+  },
+  {
+    "text": "twenty-five",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 59330,
+    "end_ms": 59720
+  },
+  {
+    "text": "minutes",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 59720,
+    "end_ms": 60450
+  },
+  {
+    "text": "to",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 60450,
+    "end_ms": 60620
+  },
+  {
+    "text": "discuss",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 60620,
+    "end_ms": 61040
+  },
+  {
+    "text": "about",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 61040,
+    "end_ms": 61430
+  },
+  {
+    "text": "uh",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 61430,
+    "end_ms": 61600
+  },
+  {
+    "text": "this",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 61600,
+    "end_ms": 61840
+  },
+  {
+    "text": "project",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 61840,
+    "end_ms": 62380
+  },
+  {
+    "text": "and",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 62380,
+    "end_ms": 62610
+  },
+  {
+    "text": "the",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 62610,
+    "end_ms": 62900
+  },
+  {
+    "text": "the",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 62900,
+    "end_ms": 63000
+  },
+  {
+    "text": "project",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 63000,
+    "end_ms": 63460
+  },
+  {
+    "text": "initiation.",
+    "speaker": {
+      "type": "unassigned",
+      "value": {
+        "index": 0
+      }
+    },
+    "confidence": 1.0,
+    "start_ms": 63460,
+    "end_ms": 64270
+  }
+]

@@ -1,0 +1,8 @@
+#!/bin/sh
+# Secret scan of what's being committed. Never bypass with --no-verify.
+set -eu
+CONFIG="${GITLEAKS_CONFIG:-$HOME/.config/convenience-store/gitleaks.toml}"
+command -v gitleaks >/dev/null 2>&1 || { echo "pre-commit: gitleaks isn't installed." >&2; exit 1; }
+[ -f "$CONFIG" ] || { echo "pre-commit: the local gitleaks rules are missing. Run tools/repo-guard/local-rules.ts." >&2; exit 1; }
+grep -q '^\[\[rules\]\]' "$CONFIG" || { echo "pre-commit: the local gitleaks rules file has no rules. Run tools/repo-guard/local-rules.ts." >&2; exit 1; }
+gitleaks git -v --pre-commit --staged --redact --no-banner --config "$CONFIG" .

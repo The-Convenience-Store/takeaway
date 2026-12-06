@@ -1,0 +1,8 @@
+packages:
+  - apps/takeaway-api
+  - packages/design-system
+
+allowBuilds:
+  dprint: true
+  esbuild: true
+  workerd: true

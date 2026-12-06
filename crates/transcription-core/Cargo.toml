@@ -1,0 +1,34 @@
+[package]
+name = "transcription-core"
+version = "0.1.0"
+edition = "2024"
+description = ""
+
+[features]
+default = []
+specta = [
+  "takeaway-listener-core/specta",
+  "takeaway-listener2-core/specta",
+]
+
+[dependencies]
+takeaway-audio = { workspace = true }
+takeaway-listener-core = { workspace = true }
+takeaway-listener2-core = { workspace = true }
+takeaway-transcript = { workspace = true }
+
+dirs = { workspace = true }
+futures-util = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tracing = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }
+
+[dev-dependencies]
+ractor = { workspace = true }
+takeaway-storage = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "test-util", "time"] }
+tokio-tungstenite = { workspace = true }

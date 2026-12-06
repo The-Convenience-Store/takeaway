@@ -1,0 +1,362 @@
+[
+  {
+    "start": 140,
+    "end": 500,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 500,
+    "end": 1000,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 1000,
+    "end": 1500,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 1500,
+    "end": 2000,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 2000,
+    "end": 2500,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 2500,
+    "end": 3000,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 3000,
+    "end": 3500,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 3500,
+    "end": 4000,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 4000,
+    "end": 4500,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 4500,
+    "end": 5000,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 5000,
+    "end": 5500,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 5500,
+    "end": 6000,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 5980,
+    "end": 6000,
+    "speaker": "speaker1"
+  },
+  {
+    "start": 6000,
+    "end": 6500,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 6000,
+    "end": 6200,
+    "speaker": "speaker1"
+  },
+  {
+    "start": 6500,
+    "end": 7000,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 7000,
+    "end": 7500,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 7500,
+    "end": 8000,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 8000,
+    "end": 8500,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 8500,
+    "end": 9000,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 8580,
+    "end": 9000,
+    "speaker": "speaker1"
+  },
+  {
+    "start": 9000,
+    "end": 9500,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 9000,
+    "end": 9500,
+    "speaker": "speaker1"
+  },
+  {
+    "start": 9500,
+    "end": 10000,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 9500,
+    "end": 10000,
+    "speaker": "speaker1"
+  },
+  {
+    "start": 10000,
+    "end": 10500,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 10000,
+    "end": 10430,
+    "speaker": "speaker1"
+  },
+  {
+    "start": 10500,
+    "end": 11000,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 11000,
+    "end": 11500,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 11500,
+    "end": 12000,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 12000,
+    "end": 12500,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 12500,
+    "end": 13000,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 12930,
+    "end": 13000,
+    "speaker": "speaker1"
+  },
+  {
+    "start": 13000,
+    "end": 13500,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 13000,
+    "end": 13280,
+    "speaker": "speaker1"
+  },
+  {
+    "start": 13500,
+    "end": 14000,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 14000,
+    "end": 14500,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 14500,
+    "end": 15000,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 15000,
+    "end": 15500,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 15500,
+    "end": 16000,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 16000,
+    "end": 16500,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 16500,
+    "end": 17000,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 17000,
+    "end": 17500,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 17500,
+    "end": 18000,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 18000,
+    "end": 18500,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 18500,
+    "end": 19000,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 19000,
+    "end": 19500,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 19500,
+    "end": 20000,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 20000,
+    "end": 20500,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 20500,
+    "end": 21000,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 21000,
+    "end": 21500,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 21500,
+    "end": 22000,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 22000,
+    "end": 22500,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 22500,
+    "end": 23000,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 23000,
+    "end": 23500,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 23500,
+    "end": 24000,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 23960,
+    "end": 24000,
+    "speaker": "speaker1"
+  },
+  {
+    "start": 24000,
+    "end": 24500,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 24000,
+    "end": 24340,
+    "speaker": "speaker1"
+  },
+  {
+    "start": 24500,
+    "end": 25000,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 25000,
+    "end": 25500,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 25500,
+    "end": 26000,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 26000,
+    "end": 26500,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 26500,
+    "end": 27000,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 26510,
+    "end": 27000,
+    "speaker": "speaker1"
+  },
+  {
+    "start": 27000,
+    "end": 27220,
+    "speaker": "speaker0"
+  },
+  {
+    "start": 27000,
+    "end": 27500,
+    "speaker": "speaker1"
+  },
+  {
+    "start": 27500,
+    "end": 28000,
+    "speaker": "speaker1"
+  },
+  {
+    "start": 28000,
+    "end": 28500,
+    "speaker": "speaker1"
+  },
+  {
+    "start": 28500,
+    "end": 29000,
+    "speaker": "speaker1"
+  },
+  {
+    "start": 29000,
+    "end": 29500,
+    "speaker": "speaker1"
+  },
+  {
+    "start": 29500,
+    "end": 29980,
+    "speaker": "speaker1"
+  }
+]
