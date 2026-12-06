@@ -678,22 +678,37 @@ impl ProductPane {
             .claims
             .as_ref()
             .map(|claims| plan_label(&claims.plan, cx));
-        let status: Option<AnyElement> =
-            if let Some(days) = claims.trial_days_left(account::now()) {
-                let mut parts = vec![days_left(days, cx)];
-                if let Some(end) = claims.period_end {
-                    let formatted = date(end);
-                    parts.push(crate::i18n::tf(
-                        "ends {formattedTrialEnd}",
-                        &[("formattedTrialEnd", &formatted)],
-                        cx,
-                    ));
-                }
-                Some(div().child(parts.join(" · ")).into_any_element())
-            } else if claims.paused() {
-                Some(div().child(crate::i18n::t("Paused", cx)).into_any_element())
-            } else {
-                label.as_ref().map(|label| {
+        let standing = claims.standing().map(|standing| match standing {
+            account::Standing::PastDue => crate::i18n::t(
+                "Your payment didn't go through. Update your card to keep your plan.",
+                cx,
+            )
+            .to_owned(),
+            account::Standing::Ending(end) => crate::i18n::tf(
+                "Your plan ends {formattedPeriodEnd}.",
+                &[("formattedPeriodEnd", &date(end))],
+                cx,
+            ),
+        });
+        let status: Option<AnyElement> = if let Some(days) = claims.trial_days_left(account::now())
+        {
+            let mut parts = vec![days_left(days, cx)];
+            if let Some(end) = claims.period_end {
+                let formatted = date(end);
+                parts.push(crate::i18n::tf(
+                    "ends {formattedTrialEnd}",
+                    &[("formattedTrialEnd", &formatted)],
+                    cx,
+                ));
+            }
+            Some(div().child(parts.join(" · ")).into_any_element())
+        } else if let Some(line) = standing {
+            Some(div().child(line).into_any_element())
+        } else {
+            label
+                .as_ref()
+                .filter(|_| claims.plan != account::NO_PLAN)
+                .map(|label| {
                     let renewal =
                         claims
                             .period_end
@@ -728,7 +743,7 @@ impl ProductPane {
                         .when_some(renewal, |view, renewal| view.child(renewal))
                         .into_any_element()
                 })
-            };
+        };
         div()
             .child(section(
                 crate::i18n::t_resolved("Your plan", cx),
@@ -773,6 +788,33 @@ impl ProductPane {
                             .flex()
                             .items_center()
                             .gap_2()
+                            .when_some(claims.offer(), |row, offer| {
+                                let (id, label, action) = match offer {
+                                    // Refreshing a plan-less account starts its trial.
+                                    account::Offer::Trial => (
+                                        "billing-trial",
+                                        crate::i18n::t_resolved("Start a trial", cx),
+                                        Action::RefreshAccount,
+                                    ),
+                                    account::Offer::Checkout => (
+                                        "billing-checkout",
+                                        crate::i18n::t_resolved("Choose a plan", cx),
+                                        Action::Checkout,
+                                    ),
+                                };
+                                row.child(
+                                    pill(id, label, true, false, colors)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.account_action(
+                                                Surface::Account,
+                                                action.clone(),
+                                                vec![],
+                                                cx,
+                                            )
+                                        }))
+                                        .when(busy, |view| view.opacity(0.5)),
+                                )
+                            })
                             .child(
                                 pill(
                                     "billing-manage",

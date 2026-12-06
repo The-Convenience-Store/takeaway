@@ -258,7 +258,7 @@ impl OnboardingView {
             }
             Self::track_step_event("onboarding_step_skipped", self.current);
         }
-        if self.current == Step::Login {
+        if self.current == Step::Login && !self.state.signed_in {
             self.state.skipped_login = true;
         }
         self.step_next(cx);
@@ -404,13 +404,17 @@ impl OnboardingView {
                 }
             } else if account.has_any() {
                 TrialPhase::AlreadyPaid
+            } else if account.claims.as_ref().and_then(|claims| claims.offer())
+                == Some(crate::product::account::Offer::Checkout)
+            {
+                TrialPhase::Checkout
             } else {
                 TrialPhase::NotEligible
             }
         });
         self.state.trial = phase.clone();
         cx.notify();
-        let Some(delay) = phase.map(|phase| phase.continue_after_ms()) else {
+        let Some(delay) = phase.and_then(|phase| phase.continue_after_ms()) else {
             return;
         };
         cx.spawn(async move |this, cx| {
@@ -424,6 +428,27 @@ impl OnboardingView {
             });
         })
         .detach();
+    }
+
+    /// Opens checkout in the browser and moves on.
+    fn checkout(&mut self, cx: &mut Context<Self>) {
+        if !self.live {
+            return;
+        }
+        if let Some(account) = cx
+            .try_global::<crate::application_services::PlatformAccount>()
+            .cloned()
+        {
+            let open = account.billing(true);
+            cx.background_executor()
+                .spawn(async move {
+                    if let Err(error) = open.await {
+                        tracing::warn!(%error, "checkout did not open");
+                    }
+                })
+                .detach();
+        }
+        self.advance(cx);
     }
 
     fn sign_in(&mut self, cx: &mut Context<Self>) {

@@ -14,6 +14,24 @@ pub const TRANSCRIPTION: &str = "transcribe_seconds";
 pub const LANGUAGE: &str = "ai_tokens";
 /// The subscription status the account service reports during a trial.
 const TRIALING: &str = "trialing";
+/// The plan the account service reports for an account without one.
+pub const NO_PLAN: &str = "none";
+
+/// What an account without a plan is offered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Offer {
+    Trial,
+    Checkout,
+}
+
+/// The status line a plan in trouble shows, next to the plan name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Standing {
+    /// The card was declined. The plan keeps working while it retries.
+    PastDue,
+    /// Canceled: it works until this time, the period end.
+    Ending(i64),
+}
 
 /// The plan as the account service reports it. The name is for display only: what the
 /// account can use is whatever `remaining` still holds.
@@ -26,6 +44,8 @@ pub struct Claims {
     pub limits: std::collections::BTreeMap<String, f64>,
     pub remaining: std::collections::BTreeMap<String, f64>,
     pub period_end: Option<i64>,
+    /// Whether the service would start a trial. `None` when an older service doesn't say.
+    pub trial_available: Option<bool>,
 }
 
 impl Claims {
@@ -51,8 +71,26 @@ impl Claims {
         (left > 0).then_some((left + 86_399) / 86_400)
     }
 
-    pub fn paused(&self) -> bool {
-        self.status == "paused"
+    /// The trial while the service says it's there, checkout once it says it's used.
+    pub fn offer(&self) -> Option<Offer> {
+        if self.plan != NO_PLAN {
+            return None;
+        }
+        self.trial_available.map(|available| {
+            if available {
+                Offer::Trial
+            } else {
+                Offer::Checkout
+            }
+        })
+    }
+
+    pub fn standing(&self) -> Option<Standing> {
+        match self.status.as_str() {
+            "past_due" => Some(Standing::PastDue),
+            "canceled" => self.period_end.map(Standing::Ending),
+            _ => None,
+        }
     }
 
     /// An active plan with something left of every allowance.
@@ -184,6 +222,39 @@ mod tests {
             ..Claims::default()
         };
         assert_eq!(active.trial_days_left(NOW), None);
+    }
+
+    #[test]
+    fn the_trial_is_offered_only_while_the_service_says_so() {
+        let none = |trial_available| Claims {
+            plan: NO_PLAN.into(),
+            status: "none".into(),
+            trial_available,
+            ..Claims::default()
+        };
+        assert_eq!(none(Some(true)).offer(), Some(Offer::Trial));
+        assert_eq!(none(Some(false)).offer(), Some(Offer::Checkout));
+        assert_eq!(none(None).offer(), None);
+        let on_a_plan = Claims {
+            plan: "trial".into(),
+            trial_available: Some(true),
+            ..Claims::default()
+        };
+        assert_eq!(on_a_plan.offer(), None);
+    }
+
+    #[test]
+    fn only_past_due_and_canceled_plans_get_a_status_line() {
+        let status = |status: &str| Claims {
+            status: status.into(),
+            period_end: Some(NOW),
+            ..Claims::default()
+        };
+        assert_eq!(status("past_due").standing(), Some(Standing::PastDue));
+        assert_eq!(status("canceled").standing(), Some(Standing::Ending(NOW)));
+        for quiet in ["active", "trialing", "none"] {
+            assert_eq!(status(quiet).standing(), None);
+        }
     }
 
     #[test]

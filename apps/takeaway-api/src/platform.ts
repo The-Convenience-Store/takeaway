@@ -133,6 +133,8 @@ export interface Allowance {
   used: Record<string, number>;
   remaining: Record<string, number>;
   asOf: string;
+  /** True only while the person has never held a plan for this app. */
+  trialAvailable?: boolean;
 }
 
 /** env.PLATFORM: service platform-metering, entrypoint AppApi, props { app: "takeaway" }. */

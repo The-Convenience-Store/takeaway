@@ -413,6 +413,9 @@ msgstr "Choose a file format and what to include."
 msgid "Choose a plan"
 msgstr "Choose a plan"
 
+msgid "Choose a plan or add your own LLM API key to generate a summary from this transcript."
+msgstr "Choose a plan or add your own LLM API key to generate a summary from this transcript."
+
 msgid "Choose a plan to use this provider."
 msgstr "Choose a plan to use this provider."
 
@@ -1973,6 +1976,9 @@ msgstr "Stack another destination. Steps run top to bottom."
 msgid "Start Takeaway at login"
 msgstr "Start Takeaway at login"
 
+msgid "Start a trial"
+msgstr "Start a trial"
+
 msgid "Start a trial or add your own LLM API key to generate a summary from this transcript."
 msgstr "Start a trial or add your own LLM API key to generate a summary from this transcript."
 
@@ -2432,8 +2438,14 @@ msgstr "Your notes and recordings are safe. Choose a plan anytime to keep hosted
 msgid "Your notes and recordings are safe. Free local transcription still works. Choose a plan anytime to keep hosted transcription and summaries."
 msgstr "Your notes and recordings are safe. Free local transcription still works. Choose a plan anytime to keep hosted transcription and summaries."
 
+msgid "Your payment didn't go through. Update your card to keep your plan."
+msgstr "Your payment didn't go through. Update your card to keep your plan."
+
 msgid "Your plan"
 msgstr "Your plan"
+
+msgid "Your plan ends {formattedPeriodEnd}."
+msgstr "Your plan ends {formattedPeriodEnd}."
 
 msgid "Your summary is ready."
 msgstr "Your summary is ready."

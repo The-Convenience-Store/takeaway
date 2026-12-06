@@ -883,8 +883,16 @@ impl NoteView {
 
     fn config_error(&self, colors: Theme, cx: &mut Context<Self>) -> AnyElement {
         let heading = crate::i18n::t_resolved("Set up AI summaries", cx);
+        let trial = crate::product::account::current(cx)
+            .claims
+            .and_then(|claims| claims.offer())
+            == Some(crate::product::account::Offer::Trial);
         let description = crate::i18n::t_resolved(
-            "Start a trial or add your own LLM API key to generate a summary from this transcript.",
+            if trial {
+                "Start a trial or add your own LLM API key to generate a summary from this transcript."
+            } else {
+                "Choose a plan or add your own LLM API key to generate a summary from this transcript."
+            },
             cx,
         );
         let choose_plan = crate::i18n::t_resolved("Choose a plan", cx);

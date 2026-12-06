@@ -25,7 +25,7 @@ use tokio::{
 use zeroize::Zeroizing;
 
 use super::{
-    account::{Account, Claims, LANGUAGE, TRANSCRIPTION, User},
+    account::{Account, Claims, LANGUAGE, NO_PLAN, TRANSCRIPTION, User},
     secure_store::SecureStore,
 };
 use crate::meeting::config::CloudAccess;
@@ -160,6 +160,9 @@ pub struct Allowance {
     pub limits: std::collections::BTreeMap<String, f64>,
     #[serde(default)]
     pub remaining: std::collections::BTreeMap<String, f64>,
+    /// Absent on older deployments, so unknown.
+    #[serde(default, rename = "trialAvailable")]
+    pub trial_available: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -213,9 +216,6 @@ fn parse_callback(request_line: &str, expected_state: &str) -> Callback {
     }
 }
 
-/// The plan name the account service reports for an account that has never had a plan.
-const NO_PLAN: &str = "none";
-
 /// The account as the rest of the app reads it.
 fn account_from(me: &Me, allowance: &Allowance) -> Account {
     Account {
@@ -232,6 +232,7 @@ fn account_from(me: &Me, allowance: &Allowance) -> Account {
             period_end: chrono::DateTime::parse_from_rfc3339(&allowance.period.end)
                 .ok()
                 .map(|end| end.timestamp()),
+            trial_available: allowance.trial_available,
         }),
     }
 }
@@ -444,10 +445,16 @@ impl Platform {
         }
         let me: Me = self.api(reqwest::Method::GET, "/me").await?;
         let mut allowance: Allowance = self.api(reqwest::Method::GET, "/allowance").await?;
+        // Unknown counts as available: an older service only says by starting it or not.
         if allowance.plan == NO_PLAN
-            && let Ok(started) = self.api(reqwest::Method::POST, "/trial").await
+            && allowance.trial_available != Some(false)
+            && let Ok(started) = self.api::<Allowance>(reqwest::Method::POST, "/trial").await
         {
             allowance = started;
+            // A start that comes back with no plan means the trial was used.
+            if allowance.status == NO_PLAN {
+                allowance.trial_available = Some(false);
+            }
         }
         self.account.send_replace(account_from(&me, &allowance));
         Ok(())
@@ -724,6 +731,56 @@ mod tests {
         let access = platform.provider_access().await.unwrap();
         assert!(access.speech && !access.language);
         assert_eq!(access.user_id, "usr_1");
+    }
+
+    #[tokio::test]
+    async fn the_trial_starts_only_while_available_and_a_refused_start_offers_checkout() {
+        use crate::product::account::Offer;
+        // (trialAvailable, what startTrial returns, starts asked for, the offer after)
+        let cases = [
+            (Some(true), allowance("trial", "trialing", 7200), 1, None),
+            (
+                Some(false),
+                serde_json::Value::Null,
+                0,
+                Some(Offer::Checkout),
+            ),
+            (None, allowance("none", "none", 0), 1, Some(Offer::Checkout)),
+        ];
+        for (available, started, starts, offer) in cases {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path("/me"))
+                .respond_with(
+                    ResponseTemplate::new(200).set_body_json(serde_json::json!({ "id": "usr_1" })),
+                )
+                .mount(&server)
+                .await;
+            let mut none = allowance("none", "none", 0);
+            if let Some(available) = available {
+                none["trialAvailable"] = available.into();
+            }
+            Mock::given(method("GET"))
+                .and(path("/allowance"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(none))
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .and(path("/trial"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(started))
+                .expect(starts)
+                .mount(&server)
+                .await;
+            let store = Arc::new(MemoryStore::default());
+            *store.0.lock().unwrap() = Some(
+                serde_json::json!({ "access_token": "a", "expires_at": u64::MAX / 2 }).to_string(),
+            );
+            let platform = platform(&server, store).await;
+            platform.refresh_account().await.unwrap();
+            let claims = platform.account().claims.unwrap();
+            assert_eq!(claims.offer(), offer, "trialAvailable {available:?}");
+            assert_eq!(claims.trial(), available == Some(true));
+        }
     }
 
     #[tokio::test]

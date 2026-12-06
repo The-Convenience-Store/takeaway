@@ -1602,8 +1602,11 @@ fn account_states(
         claims: Some(claims),
     };
     let allowance = |left: f64| [("transcribe_seconds".to_owned(), left)].into();
+    // The trial was used, so Billing offers checkout.
     let free = signed_in(Claims {
         plan: "none".into(),
+        status: "none".into(),
+        trial_available: Some(false),
         ..Claims::default()
     });
     let trial = signed_in(Claims {
@@ -1612,6 +1615,7 @@ fn account_states(
         limits: allowance(7200.),
         remaining: allowance(5400.),
         period_end: Some(now + 5 * day - 60),
+        trial_available: Some(false),
     });
     let paid = signed_in(Claims {
         plan: "Sample".into(),
@@ -1619,6 +1623,15 @@ fn account_states(
         limits: allowance(36000.),
         remaining: allowance(21600.),
         period_end: Some(now + 20 * day),
+        trial_available: Some(false),
+    });
+    let past_due = signed_in(Claims {
+        status: "past_due".into(),
+        ..paid.claims.clone().unwrap()
+    });
+    let canceled = signed_in(Claims {
+        status: "canceled".into(),
+        ..paid.claims.clone().unwrap()
     });
     for (name, state, page) in [
         ("account-signed-in", free.clone(), "account"),
@@ -1626,6 +1639,8 @@ fn account_states(
         ("dictation-free", free.clone(), "dictation"),
         ("billing-trial", trial, "billing"),
         ("billing-paid", paid.clone(), "billing"),
+        ("billing-past-due", past_due, "billing"),
+        ("billing-canceled", canceled, "billing"),
         ("dictation-paid", paid.clone(), "dictation"),
         ("meetings-paid", paid.clone(), "meetings"),
     ] {
@@ -2237,6 +2252,14 @@ fn capture_onboarding(
             Step::Login,
             State {
                 trial: Some(TrialPhase::Started { days: Some(30) }),
+                ..signed_in.clone()
+            },
+        ),
+        (
+            "onboarding-login-checkout",
+            Step::Login,
+            State {
+                trial: Some(TrialPhase::Checkout),
                 ..signed_in.clone()
             },
         ),

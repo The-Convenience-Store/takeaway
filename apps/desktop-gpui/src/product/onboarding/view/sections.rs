@@ -544,10 +544,33 @@ impl OnboardingView {
             )
             .into_any_element();
         }
+        if *phase == TrialPhase::Checkout {
+            let choose = i18n::t_resolved("Choose a plan", cx);
+            return div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap_4()
+                .child(step_row(
+                    "trial-signed-in",
+                    StepStatus::Done,
+                    i18n::t("Signed in", cx),
+                    colors,
+                ))
+                .child(
+                    primary_button("onboarding-checkout", colors)
+                        .a11y_button(choose.text)
+                        .a11y_language(choose.locale)
+                        .py_2()
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.checkout(cx)))
+                        .child(choose.text),
+                )
+                .into_any_element();
+        }
         let label = match phase {
             TrialPhase::AlreadyPaid => "You have an active plan",
             TrialPhase::Started { .. } => "Trial started",
-            TrialPhase::NotEligible => "Continuing without trial",
+            TrialPhase::Checkout | TrialPhase::NotEligible => "Continuing without trial",
         };
         let started = matches!(phase, TrialPhase::Started { .. });
         div()

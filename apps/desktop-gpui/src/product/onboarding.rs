@@ -110,17 +110,22 @@ pub fn permissions_complete(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TrialPhase {
     AlreadyPaid,
-    Started { days: Option<u32> },
+    Started {
+        days: Option<u32>,
+    },
+    /// No plan and the trial was used: checkout instead, and the step waits.
+    Checkout,
     NotEligible,
 }
 
 impl TrialPhase {
-    /// How long the result stays on screen before the step continues.
-    pub fn continue_after_ms(&self) -> u64 {
+    /// How long the result stays on screen before the step continues, if it does by itself.
+    pub fn continue_after_ms(&self) -> Option<u64> {
         match self {
-            Self::Started { .. } => 2500,
-            Self::AlreadyPaid => 1500,
-            Self::NotEligible => 0,
+            Self::Started { .. } => Some(2500),
+            Self::AlreadyPaid => Some(1500),
+            Self::Checkout => None,
+            Self::NotEligible => Some(0),
         }
     }
 }
