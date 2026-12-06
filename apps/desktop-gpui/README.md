@@ -124,9 +124,11 @@ To sign, drop `--no-sign` and set these.
 | --- | --- |
 | `APPLE_SIGNING_IDENTITY` | The identity `codesign` signs with. `-` signs ad hoc |
 | `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID` | Notarize the app when all three are set |
-| `UPDATER_SIGNING_PRIVATE_KEY` | Signs the update archive, through `crates/updater-core` |
+| `UPDATER_SIGNING_PRIVATE_KEY` | Signs the update archive, through `crates/updater-core`. Without it, `bundle` reads the login Keychain item `takeaway-updater-signing` whose account is the channel |
 
-Pass `--team-id` to `verify` to require that Developer ID team. The channel configs name no update feed, so a build from them does not update itself.
+Pass `--team-id` to `verify` to require that Developer ID team.
+
+Staging builds update themselves. They read `https://takeaway-staging.theconveniencestore.ai/latest.json`, and only an archive signed with the key whose public half is in `packaging/config/desktop.conf.staging.json` installs. A signed staging bundle also writes `bundle/update/`, which holds `latest.json` and `Takeaway-Staging.app.tar.gz`. Upload both beside the DMG, and raise `--version` for every build you publish. Stable and nightly builds do not update themselves.
 
 The packaging tests run without a build.
 

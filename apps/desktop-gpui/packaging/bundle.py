@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -36,6 +37,8 @@ MEETING_HELPERS_DIR = REPO / "target/meeting-helpers"
 
 APP_STORE_IDENTIFIER = "ai.theconveniencestore.takeaway.desktop"
 MEETING_CAPTURE_BIN = "takeaway-meeting-capture"
+# Login Keychain item holding a channel's update signing key, with the channel as its account.
+UPDATER_KEYCHAIN_SERVICE = "takeaway-updater-signing"
 
 # Sidecars staged per platform (`<path>-<target><exe>` -> `<file name>` beside the main binary).
 EXTERNAL_BIN = {
@@ -345,6 +348,58 @@ def sign_updater_artifact(artifact_path: Path, env=None) -> Path:
     if not sig_path.is_file() or sig_path.stat().st_size == 0:
         sys.exit(f"Updater signer did not produce a non-empty signature at {sig_path}")
     return sig_path
+
+
+def keychain_signing_key(channel):
+    """The channel's update signing key from the login Keychain, or None when it holds none."""
+    if not shutil.which("security"):
+        return None
+    result = subprocess.run(
+        [
+            "security",
+            "find-generic-password",
+            "-s",
+            UPDATER_KEYCHAIN_SERVICE,
+            "-a",
+            channel,
+            "-w",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        return None
+    return result.stdout.strip() or None
+
+
+def write_macos_update_feed(config, target, version, archive: Path, out_dir: Path):
+    """Writes the channel's feed and a copy of the signed archive into `out_dir`, under the names
+    the feed's URLs use, so the folder uploads as is. Returns the feed path, or None when the
+    channel has no feed."""
+    updater = config.get("updater", {})
+    endpoints = updater.get("endpoints", [])
+    # shortcut: one fixed feed URL and one architecture per feed; merge platforms when a
+    # channel ships more than one Mac architecture.
+    if not updater.get("active") or len(endpoints) != 1 or "{{" in endpoints[0]:
+        return None
+    feed_url = endpoints[0]
+    name = config["productName"].replace(" ", "-") + ".app.tar.gz"
+    signature = archive.with_name(archive.name + ".sig").read_text().strip()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(archive, out_dir / name)
+    feed = {
+        "version": version,
+        "pub_date": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "platforms": {
+            f"darwin-{target_arch(target)}": {
+                "url": urllib.parse.urljoin(feed_url, name),
+                "signature": signature,
+            }
+        },
+    }
+    feed_path = out_dir / urllib.parse.urlparse(feed_url).path.rsplit("/", 1)[-1]
+    feed_path.write_text(json.dumps(feed, indent=2) + "\n")
+    return feed_path
 
 
 def copy_entry(src: Path, dst: Path):
@@ -785,6 +840,9 @@ def bundle_macos(
         run_env.get("UPDATER_SIGNER") or run_env.get("UPDATER_SIGNING_PRIVATE_KEY")
     ):
         sign_updater_artifact(updater, env=run_env)
+        write_macos_update_feed(
+            config, args.target, args.version, updater, bundle_dir / "update"
+        )
 
     # 10. DMG.
     if "dmg" in bundles:
@@ -1333,6 +1391,13 @@ def bundle(args):
     out = args.out.resolve()
     release = out / args.target / "release"
     release.mkdir(parents=True, exist_ok=True)
+    signer = os.environ.get("UPDATER_SIGNER") or os.environ.get(
+        "UPDATER_SIGNING_PRIVATE_KEY"
+    )
+    if not args.no_sign and not signer:
+        key = keychain_signing_key(args.channel)
+        if key:
+            os.environ["UPDATER_SIGNING_PRIVATE_KEY"] = key
 
     if plat == "macos":
         bundle_macos(config, args, release, bundles)

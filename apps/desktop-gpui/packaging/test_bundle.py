@@ -321,6 +321,41 @@ class ConfigAndGeneratorTests(unittest.TestCase):
             self.assertEqual(sig, artifact.with_name(artifact.name + ".sig"))
             self.assertEqual(sig.read_text(), "sig-body\n")
 
+    def test_write_macos_update_feed_points_at_the_archive_beside_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            archive = root / "Takeaway Staging.app.tar.gz"
+            archive.write_bytes(b"archive")
+            archive.with_name(archive.name + ".sig").write_text("c2lnbmF0dXJl\n")
+            config = bundle.load_config("staging", "aarch64-apple-darwin")
+            feed_path = bundle.write_macos_update_feed(
+                config, "aarch64-apple-darwin", "1.2.3", archive, root / "update"
+            )
+            self.assertEqual(feed_path, root / "update" / "latest.json")
+            feed = json.loads(feed_path.read_text())
+            self.assertEqual(feed["version"], "1.2.3")
+            self.assertRegex(feed["pub_date"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+            self.assertEqual(
+                feed["platforms"],
+                {
+                    "darwin-aarch64": {
+                        "url": "https://takeaway-staging.theconveniencestore.ai/Takeaway-Staging.app.tar.gz",
+                        "signature": "c2lnbmF0dXJl",
+                    }
+                },
+            )
+            self.assertEqual(
+                (root / "update" / "Takeaway-Staging.app.tar.gz").read_bytes(),
+                b"archive",
+            )
+
+            stable = bundle.load_config("stable", "aarch64-apple-darwin")
+            self.assertIsNone(
+                bundle.write_macos_update_feed(
+                    stable, "aarch64-apple-darwin", "1.2.3", archive, root / "stable"
+                )
+            )
+
     def test_bundle_linux_shared_libs_copies_libthai_transitive_and_libkeyutils_while_skipping_host_libs(
         self,
     ):

@@ -59,7 +59,7 @@ fn configs(channel: Channel, os: Os) -> &'static [&'static str] {
     }
 }
 
-/// Feed for this channel and package, or `None` where updates are off (dev and staging) and in a
+/// Feed for this channel and package, or `None` where updates are off (all but staging) and in a
 /// `--profile` run (not `channel_run`), which shares the package with the channel's own runs. An
 /// override endpoint replaces the feed even there.
 pub fn feed(
@@ -123,11 +123,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn no_channel_updates_from_a_feed_we_do_not_host() {
+    fn only_staging_updates_from_a_feed_we_host() {
         for channel in Channel::ALL {
             for os in [Os::MacOs, Os::Windows, Os::Linux] {
-                assert!(feed(channel, true, os, "aarch64", BundleType::App, None).is_none());
+                let feed = feed(channel, true, os, "aarch64", BundleType::App, None);
+                assert_eq!(feed.is_some(), channel == Channel::Staging);
             }
         }
+        let staging = feed(
+            Channel::Staging,
+            true,
+            Os::MacOs,
+            "aarch64",
+            BundleType::App,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            staging.endpoints,
+            ["https://takeaway-staging.theconveniencestore.ai/latest.json"]
+        );
+        assert_eq!(staging.target, "darwin-aarch64");
+        assert!(!staging.pubkey.is_empty());
+        assert!(
+            feed(
+                Channel::Staging,
+                false,
+                Os::MacOs,
+                "aarch64",
+                BundleType::App,
+                None
+            )
+            .is_none()
+        );
     }
 }
