@@ -210,6 +210,7 @@ libloading = "0.8.9"
 takeaway-notification-linux = { path = "../../crates/notification-linux", package = "notification-linux" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+takeaway-listener2-core = { workspace = true, features = ["coreml"] }
 block2 = { workspace = true }
 objc2 = { workspace = true }
 objc2-av-foundation = { workspace = true }

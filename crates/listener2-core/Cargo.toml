@@ -5,6 +5,7 @@ edition = "2024"
 
 [features]
 default = []
+coreml = ["takeaway-pyannote-local/coreml", "takeaway-embedding/coreml"]
 directml = ["takeaway-pyannote-local/directml", "takeaway-embedding/directml"]
 specta = ["dep:specta"]
 
