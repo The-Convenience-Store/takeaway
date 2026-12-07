@@ -355,7 +355,7 @@ describe("live calls", () => {
     expect(sent).toMatchObject({
       url: "https://api.anthropic.com/v1/messages",
       key: "ant_test",
-      body: { model: "claude-opus-5-5", stream: true },
+      body: { model: "claude-haiku-5-5", stream: true },
     });
     expect(sent!.body.tools.map((t: { name: string }) => t.name)).toEqual([
       "search_notes",
