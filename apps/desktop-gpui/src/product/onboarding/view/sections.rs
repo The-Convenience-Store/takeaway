@@ -214,7 +214,7 @@ impl OnboardingView {
         let title = i18n::t_resolved(title, cx);
         let skip = i18n::t_resolved("Skip for now", cx);
         div()
-            .max_w(px(520.))
+            .w_full()
             .flex()
             .flex_col()
             .child(
@@ -242,6 +242,7 @@ impl OnboardingView {
             )
             .child(
                 text(15., 22.)
+                    .max_w(px(520.))
                     .mt_3()
                     .text_color(colors.muted_foreground)
                     .child(why),
