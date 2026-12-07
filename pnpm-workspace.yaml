@@ -6,3 +6,7 @@ allowBuilds:
   dprint: true
   esbuild: true
   workerd: true
+
+# Security fix: the formatter pins an affected tinypool release.
+overrides:
+  tinypool: 2.1.2
