@@ -443,6 +443,12 @@ pub enum SummaryEvent {
         document: DocumentId,
         title: String,
     },
+    /// How an automatic summary ended: `done`, `failed`, `skipped_no_model` or
+    /// `skipped_too_short`, the statuses recording imports report.
+    AutoFinished {
+        session: SessionId,
+        status: &'static str,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -608,6 +614,17 @@ impl SummaryJobs {
                 Err(error) => Err(error),
             };
             let _ = this.update(cx, |this, cx| {
+                if is_auto {
+                    let status = match &result {
+                        Ok(SummaryOutcome::Completed { .. }) => "done",
+                        Ok(SummaryOutcome::Skipped) => "skipped_no_model",
+                        Err(_) => "failed",
+                    };
+                    cx.emit(SummaryEvent::AutoFinished {
+                        session: session.clone(),
+                        status,
+                    });
+                }
                 match result {
                     Ok(SummaryOutcome::Completed { document, title }) => {
                         this.jobs.remove(&session);
@@ -659,13 +676,26 @@ impl SummaryJobs {
                     );
                     cx.emit(SummaryEvent::AutoStarted(session));
                 }
-                Ok(AutoSummary::TooShort(reason)) => crate::application::toasts::show(
-                    crate::application::toasts::Toast::warning("Summary wasn't generated")
-                        .id(format!("auto-summary-too-short-{}", session.0))
-                        .description(reason),
-                    cx,
-                ),
-                Ok(AutoSummary::Skip) | Err(_) => {}
+                Ok(AutoSummary::TooShort(reason)) => {
+                    crate::application::toasts::show(
+                        crate::application::toasts::Toast::warning("Summary wasn't generated")
+                            .id(format!("auto-summary-too-short-{}", session.0))
+                            .description(reason),
+                        cx,
+                    );
+                    cx.emit(SummaryEvent::AutoFinished {
+                        session,
+                        status: "skipped_too_short",
+                    });
+                }
+                Ok(AutoSummary::Skip) => cx.emit(SummaryEvent::AutoFinished {
+                    session,
+                    status: "skipped_no_model",
+                }),
+                Err(_) => cx.emit(SummaryEvent::AutoFinished {
+                    session,
+                    status: "failed",
+                }),
             });
         })
         .detach();
@@ -1871,7 +1901,13 @@ mod tests {
         assert_eq!(toast_updates.load(Ordering::SeqCst), 0);
         assert_eq!(
             events.lock().unwrap().as_slice(),
-            [SummaryEvent::AutoStarted(session.clone())]
+            [
+                SummaryEvent::AutoStarted(session.clone()),
+                SummaryEvent::AutoFinished {
+                    session: session.clone(),
+                    status: "skipped_no_model",
+                },
+            ]
         );
         let after_skip = sql(
             "SELECT kind, template_id, title, body, updated_at FROM session_documents WHERE id = 'd'",

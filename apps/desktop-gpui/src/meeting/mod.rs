@@ -18,6 +18,7 @@ pub mod persistence;
 pub mod playback;
 pub mod player_view;
 pub mod provider;
+pub mod recording_import;
 pub mod recovery;
 pub mod retention;
 pub mod schedule;

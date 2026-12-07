@@ -163,6 +163,7 @@ impl ApplicationView {
         });
         let uploads = crate::meeting::upload::Uploads::global(cx);
         let summary_jobs = crate::workspace::SummaryJobs::global(cx);
+        crate::meeting::recording_import::start(runtime.clone(), cx);
         let upload_runtime = runtime.clone();
         let mut subscriptions = vec![
             cx.observe(&live, |this, _, cx| this.live_changed(cx)),
