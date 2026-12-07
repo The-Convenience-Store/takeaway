@@ -136,9 +136,11 @@ impl ProviderAdapter for HttpProvider {
             Protocol::OpenAi => (
                 openai_compat_endpoint(&self.connection.base_url, "chat/completions")
                     .unwrap_or_else(|| format!("{base}/chat/completions")),
-                json!({
-                    "model": model, "stream": true, "messages": openai_messages(&request.messages),
-                }),
+                chat_completions_body(
+                    &self.connection.provider,
+                    model,
+                    openai_messages(&request.messages),
+                ),
             ),
             Protocol::Responses => (
                 format!("{base}/responses"),
@@ -657,6 +659,16 @@ fn google_messages(messages: &[Message]) -> Vec<Value> {
     result
 }
 
+fn chat_completions_body(provider: &str, model: &str, messages: Vec<Value>) -> Value {
+    let mut body = json!({"model": model, "stream": true, "messages": messages});
+    // OpenRouter holds credit for the model's whole output limit when none is sent, and
+    // refuses costly models on a small balance. Same cap as the Messages API request.
+    if provider == "openrouter" {
+        body["max_tokens"] = json!(8192);
+    }
+    body
+}
+
 /// Gemini accepts an OpenAPI subset: no `additionalProperties` or `default`, and `enum`
 /// instead of `const`.
 /// Structured output: OpenRouter's JSON schema, plain JSON mode on other
@@ -1041,6 +1053,14 @@ mod tests {
                 .push(b"data: {\"candidates\":[{\"finishReason\":\"MAX_TOKENS\"}]}\n\n")
                 .is_err()
         );
+    }
+
+    #[test]
+    fn openrouter_requests_cap_the_output() {
+        let body = chat_completions_body("openrouter", "anthropic/claude-opus-5.5", vec![]);
+        assert_eq!(body["max_tokens"], 8192);
+        let body = chat_completions_body("ollama", "llama3.2", vec![]);
+        assert!(body.get("max_tokens").is_none());
     }
 
     #[test]
