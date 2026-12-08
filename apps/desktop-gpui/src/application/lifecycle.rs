@@ -4433,14 +4433,8 @@ mod tests {
                         .bind(crate::product::onboarding::NEEDED_KEY)
                         .execute(services.db.pool())
                         .await
-                        .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
-                    sqlx::query(
-                        "INSERT INTO humans (id, name, pinned, pin_order) VALUES ('contact-a11y', 'Ada Lovelace', 0, NULL)",
-                    )
-                    .execute(services.db.pool())
-                    .await
-                    .map(|_| ())
-                    .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                        .map(|_| ())
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))
                 })
                 .unwrap()
                 .receive(),
@@ -4495,90 +4489,10 @@ mod tests {
 
         wait_a11y(&mut || window.update_view(|app, _, _| app.native_ready()));
 
-        // 1. Open Contacts so the contact's `a11y_press` Pin button is in the AccessKit tree.
-        window.update_view(|app, _, cx| {
-            app.workspace.update(cx, |workspace, cx| {
-                workspace.open_route(crate::workspace::navigation::Route::Contacts, false, cx);
-            });
-        });
-        let mut pin_node_id = None;
-        wait_a11y(&mut || {
-            let tree = window.draw_tree();
-            if let Some(node) = tree.try_find(accesskit::Role::Button, "Pin contact") {
-                pin_node_id = Some(node.id);
-                true
-            } else {
-                false
-            }
-        });
-        let pin_node_id = pin_node_id.expect("Pin contact a11y button should exist");
-
-        // Pause writers and verify both stale (pre-redraw) and post-redraw a11y presses cannot
-        // mutate the contact in SQLite.
-        let pause_rx = {
-            let pause = window.update_view(|app, _, cx| app.pause_writers(cx));
-            let (tx, rx) = oneshot::channel();
-            window.app.update(|cx| {
-                cx.spawn(async move |_| {
-                    let _ = tx.send(pause.await);
-                })
-                .detach();
-            });
-            rx
-        };
-        let mut pause_rx = pause_rx;
-        wait_a11y(&mut || {
-            pause_rx
-                .try_recv()
-                .ok()
-                .flatten()
-                .transpose()
-                .unwrap()
-                .is_some()
-        });
-
-        // Pre-redraw stale AccessKit action: must be blocked immediately.
-        window.press(pin_node_id);
-        let paused_tree = window.draw_tree();
-        assert!(
-            paused_tree
-                .all()
-                .into_iter()
-                .any(|node| node.role() == accesskit::Role::Group
-                    && node.raw().is_hidden()
-                    && node.raw().is_disabled()),
-            "paused content scope must be hidden and disabled in AccessKit"
-        );
-        // Post-redraw AccessKit action: still blocked.
-        window.press(pin_node_id);
-        futures::executor::block_on(runtime.flush().unwrap().receive()).unwrap();
-        let pinned_after_pause: i64 = futures::executor::block_on(
-            runtime
-                .read(CancellationToken::new(), |services| async move {
-                    let row = services
-                        .executor
-                        .execute(
-                            "SELECT pinned FROM humans WHERE id = 'contact-a11y'".into(),
-                            vec![],
-                        )
-                        .await
-                        .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
-                    Ok(row[0]["pinned"].as_i64().unwrap_or(-1))
-                })
-                .unwrap()
-                .receive(),
-        )
-        .unwrap();
-        assert_eq!(
-            pinned_after_pause, 0,
-            "a11y press must not toggle contact pin while writers are paused"
-        );
-
-        // 2. Resume writers, open the note, capture its title TextInput node, pause again, and
-        // verify AccessKit SetValue + Blur cannot write a title rename while paused.
+        // 1. Open the note, capture its title TextInput node, pause writers, and verify
+        // AccessKit SetValue + Blur cannot write a title rename while paused.
         let sid = session_id.clone();
         window.update_view(move |app, _, cx| {
-            app.resume_writers(cx);
             app.workspace.update(cx, |workspace, cx| {
                 workspace.open_route(crate::workspace::navigation::Route::Session(sid), false, cx);
             });
@@ -4623,6 +4537,16 @@ mod tests {
                 .unwrap()
                 .is_some()
         });
+        assert!(
+            window
+                .draw_tree()
+                .all()
+                .into_iter()
+                .any(|node| node.role() == accesskit::Role::Group
+                    && node.raw().is_hidden()
+                    && node.raw().is_disabled()),
+            "paused content scope must be hidden and disabled in AccessKit"
+        );
 
         window.a11y_action(accesskit::ActionRequest {
             action: accesskit::Action::SetValue,
@@ -4660,7 +4584,7 @@ mod tests {
             "a11y SetValue + Blur must not rename note while writers are paused"
         );
 
-        // 3. During a timed-out quit drain, the quit toast's action button stays outside the
+        // 2. During a timed-out quit drain, the quit toast's action button stays outside the
         // hidden content scope and remains operable via AccessKit Click.
         let (flush_started_tx, mut flush_started_rx) = oneshot::channel::<()>();
         let (release_flush, held_flush) = oneshot::channel::<()>();

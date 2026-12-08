@@ -173,24 +173,10 @@ pub const PAGES: &[Page] = &[
         &[],
     ),
     page_entry(
-        "contacts",
-        "Workspace",
-        "Contacts",
-        "workspace/UsersIcon.svg",
-        &[],
-    ),
-    page_entry(
         "templates",
         "Workspace",
         "Templates",
         "workspace/FileTextIcon.svg",
-        &[],
-    ),
-    page_entry(
-        "automations",
-        "Workspace",
-        "Automations",
-        "workspace/ZapIcon.svg",
         &[],
     ),
     page_entry(
@@ -235,10 +221,7 @@ pub const PAGES: &[Page] = &[
 
 /// Pages that open a workspace view instead of a settings page.
 pub fn opens_workspace(page: Page) -> bool {
-    matches!(
-        page.id,
-        "folders" | "calendar" | "contacts" | "templates" | "automations"
-    )
+    matches!(page.id, "folders" | "calendar" | "templates")
 }
 
 pub fn page(id: &str) -> Page {

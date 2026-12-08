@@ -16,10 +16,8 @@ use gpui::{
 };
 
 use super::{
-    automations::view::{AutomationsEvent, AutomationsView},
     calendar::{CalendarFolders, CalendarOpen, CalendarTemplates, CalendarView, Clock},
     calendar_sidebar::{CalendarSidebar, CalendarSidebarEvent},
-    contacts::{Contacts, ContactsEvent, Selection},
     folders_view::{FoldersEvent, FoldersView},
     library::{LibraryView, OpenNote},
     navigation::{Navigation, Route, SidebarState, SlotId},
@@ -61,9 +59,7 @@ pub struct WorkspaceView {
     calendar_sync: Entity<super::calendar_accounts::CalendarSync>,
     pub(super) templates: Entity<TemplatesView>,
     pub(super) folders: Entity<FoldersView>,
-    pub(super) contacts: Option<Entity<Contacts>>,
     pub(super) chat: Entity<ChatView>,
-    pub(super) automations: Entity<AutomationsView>,
     pub(super) navigation: Navigation,
     pub(super) sidebar: SidebarState,
     pub(super) query: LibraryQuery,
@@ -160,48 +156,6 @@ impl WorkspaceView {
         self.sidebar.expanded
     }
 
-    pub fn run_automations(
-        &mut self,
-        trigger: super::automation_runner::Trigger,
-        session: SessionId,
-        cx: &mut Context<Self>,
-    ) {
-        let runtime = self.runtime.clone();
-        crate::product::local::webhooks::dispatch(&runtime, trigger, session.clone());
-        let starters = super::automation_runner::run_starters(&runtime, trigger, session.clone());
-        let reply =
-            super::automation_runner::matching_workflows(&runtime, trigger, session.clone());
-        cx.spawn(async move |this, cx| {
-            let result = async {
-                // A failing starter does not stop the workflows.
-                let mut messages = match starters {
-                    Ok(reply) => reply
-                        .receive()
-                        .await
-                        .unwrap_or_else(|error| vec![error.to_string()]),
-                    Err(error) => vec![error.to_string()],
-                };
-                let workflows = reply?.receive().await?;
-                for id in workflows {
-                    let result = super::automation_runner::run(&runtime, id, session.clone())?
-                        .receive()
-                        .await;
-                    messages.push(match result {
-                        Ok(detail) => detail,
-                        Err(error) => error.to_string(),
-                    });
-                }
-                Ok::<_, desktop_runtime::ServiceError>(messages.join(" · "))
-            }
-            .await;
-            let _ = this.update(cx, |this, cx| match result {
-                Ok(message) if !message.is_empty() => crate::application::toasts::info(message, cx),
-                Err(error) => this.set_status(error.to_string(), cx),
-                _ => {}
-            });
-        })
-        .detach();
-    }
     /// The host's calendar account services, once native services are ready.
     pub fn set_calendar_accounts(
         &mut self,
@@ -236,11 +190,6 @@ impl WorkspaceView {
         let templates_subscription = cx.subscribe(&templates, |this, _, event, cx| match event {
             TemplatesEvent::Back => this.leave_overlay(cx),
         });
-        let automations = cx.new(|cx| AutomationsView::new(context.runtime.clone(), cx));
-        let automations_subscription =
-            cx.subscribe(&automations, |this, _, event, cx| match event {
-                AutomationsEvent::Back => this.leave_overlay(cx),
-            });
         let folders_subscription = cx.subscribe(&folders, |this, _, event, cx| match event {
             FoldersEvent::Back => this.leave_overlay(cx),
         });
@@ -266,7 +215,6 @@ impl WorkspaceView {
             EditorEvent::OpenLink(_) => {
                 this.set_status("This kind of link is not supported.".into(), cx)
             }
-            EditorEvent::MentionHuman(id) => this.open_route(Route::Human(id.0.clone()), false, cx),
             _ => {}
         });
         let summary_requests =
@@ -275,9 +223,6 @@ impl WorkspaceView {
                 |this, _, request: &EditorRequest, cx| match request {
                     EditorRequest::OpenSession(id) => {
                         this.open_session(SessionId(id.clone().into()), cx)
-                    }
-                    EditorRequest::OpenOrganization(id) => {
-                        this.open_route(Route::Organization(id.clone().into()), false, cx)
                     }
                     EditorRequest::OpenTask(route) => this.open_route(route.clone(), true, cx),
                     EditorRequest::MentionSearch { .. } => {}
@@ -395,9 +340,7 @@ impl WorkspaceView {
             calendar_sync,
             templates,
             folders,
-            contacts: None,
             chat,
-            automations,
             navigation,
             sidebar: SidebarState::default(),
             // The timeline lists the whole library; the runtime orders it.
@@ -442,7 +385,6 @@ impl WorkspaceView {
                 calendar_templates_subscription,
                 calendar_note_subscription,
                 templates_subscription,
-                automations_subscription,
                 folders_subscription,
             ],
         }
@@ -683,9 +625,6 @@ impl WorkspaceView {
         self.viewer = viewer.clone();
         self.calendar
             .update(cx, |calendar, _| calendar.viewer = viewer.clone());
-        if let Some(contacts) = &self.contacts {
-            contacts.update(cx, |contacts, cx| contacts.set_viewer(viewer.clone(), cx));
-        }
     }
 
     pub fn set_calendar_week_start(&mut self, week_start: u8, cx: &mut Context<Self>) {
@@ -966,15 +905,6 @@ impl WorkspaceView {
                 folders.suspend(cx);
             }
         });
-        self.sync_contacts(&route, cx);
-        let automations_route = route == Route::Automations;
-        self.automations.update(cx, |automations, cx| {
-            if automations_route {
-                automations.activate(cx);
-            } else {
-                automations.suspend(cx);
-            }
-        });
         if let Route::Folder(id) = &route {
             self.folders
                 .update(cx, |folders, cx| folders.select_id(id.clone(), cx));
@@ -996,45 +926,6 @@ impl WorkspaceView {
                 .any(|tab| tab.route == Route::Session(id.clone()))
         });
         cx.notify();
-    }
-
-    /// Contacts, people and organizations share the contacts tab.
-    fn sync_contacts(&mut self, route: &Route, cx: &mut Context<Self>) {
-        let selection = match route {
-            Route::Contacts => None,
-            Route::Human(id) => Some(Selection::Person(id.to_string().into())),
-            Route::Organization(id) => Some(Selection::Organization(id.to_string().into())),
-            _ => {
-                if let Some(contacts) = &self.contacts {
-                    contacts.update(cx, |contacts, _| contacts.suspend());
-                }
-                return;
-            }
-        };
-        let contacts = match &self.contacts {
-            Some(contacts) => contacts.clone(),
-            None => {
-                let contacts = cx.new(|cx| Contacts::new(self.runtime.clone(), cx));
-                contacts.update(cx, |contacts, cx| {
-                    contacts.set_viewer(self.viewer.clone(), cx)
-                });
-                self.subscriptions.push(cx.subscribe(
-                    &contacts,
-                    |this, _, event: &ContactsEvent, cx| match event {
-                        ContactsEvent::Back => this.leave_overlay(cx),
-                        ContactsEvent::OpenNote(id) => this.open_session(id.clone(), cx),
-                    },
-                ));
-                self.contacts = Some(contacts.clone());
-                contacts
-            }
-        };
-        contacts.update(cx, |contacts, cx| {
-            contacts.activate(cx);
-            if selection.is_some() {
-                contacts.select(selection, cx);
-            }
-        });
     }
 
     fn watch(&mut self, cx: &mut Context<Self>) {

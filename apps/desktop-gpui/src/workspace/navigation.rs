@@ -9,13 +9,9 @@ const NOTE_SURFACE_MIN_WIDTH: f32 = 500.;
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum Route {
     Session(SessionId),
-    Contacts,
     Templates,
-    Automations,
     Folders,
     Folder(Arc<str>),
-    Human(Arc<str>),
-    Organization(Arc<str>),
     Empty,
     Calendar,
     Changelog,
@@ -30,7 +26,6 @@ impl Route {
     pub fn settings(section: &str) -> Self {
         match section {
             "calendar" => Self::Calendar,
-            "automations" => Self::Automations,
             "folders" => Self::Folders,
             "audio" => Self::Settings("meetings".into()),
             "personalization" => Self::Settings("dictionary".into()),
@@ -45,31 +40,13 @@ impl Route {
     }
 
     pub fn same_resource(&self, other: &Self) -> bool {
-        matches!((self, other), (Self::Settings(_), Self::Settings(_)))
-            || (self.contacts() && other.contacts())
-            || self == other
-    }
-
-    /// The app shows people and organizations inside its single contacts tab.
-    pub fn contacts(&self) -> bool {
-        matches!(
-            self,
-            Self::Contacts | Self::Human(_) | Self::Organization(_)
-        )
+        matches!((self, other), (Self::Settings(_), Self::Settings(_))) || self == other
     }
 
     pub fn custom_sidebar(&self) -> bool {
         matches!(
             self,
-            Self::Contacts
-                | Self::Human(_)
-                | Self::Organization(_)
-                | Self::Templates
-                | Self::Automations
-                | Self::Folders
-                | Self::Folder(_)
-                | Self::Calendar
-                | Self::Settings(_)
+            Self::Templates | Self::Folders | Self::Folder(_) | Self::Calendar | Self::Settings(_)
         )
     }
 
@@ -84,9 +61,7 @@ impl Route {
     pub fn label(&self) -> &'static str {
         match self {
             Self::Session(_) => "Note",
-            Self::Contacts | Self::Human(_) | Self::Organization(_) => "Contacts",
             Self::Templates => "Templates",
-            Self::Automations => "Automations",
             Self::Folders => "Folders",
             Self::Folder(_) => "Folder",
             Self::Empty => "New tab",
@@ -110,11 +85,7 @@ impl Route {
                     resolved
                 }
             }
-            Self::Contacts
-            | Self::Human(_)
-            | Self::Organization(_)
-            | Self::Templates
-            | Self::Automations
+            Self::Templates
             | Self::Folders
             | Self::Folder(_)
             | Self::Calendar
@@ -131,9 +102,7 @@ impl Route {
     pub fn analytics_view(&self) -> Option<&'static str> {
         Some(match self {
             Self::Session(_) => "sessions",
-            Self::Contacts | Self::Human(_) | Self::Organization(_) => "contacts",
             Self::Templates => "templates",
-            Self::Automations => "automations",
             Self::Folders | Self::Folder(_) => "folders",
             Self::Calendar => "calendar",
             Self::Changelog => "changelog",
@@ -735,7 +704,7 @@ mod tests {
             assert!(sidebar.expanded);
         }
         for route in [
-            Route::Contacts,
+            Route::Folders,
             Route::Changelog,
             Route::Settings("app".into()),
         ] {
@@ -786,7 +755,7 @@ mod tests {
         assert_eq!(sidebar.width(), 200.);
         sidebar.resize(350.);
         sidebar.resize_container(1600.);
-        sidebar.set_route(&Route::Contacts);
+        sidebar.set_route(&Route::Folders);
         assert_eq!(sidebar.width(), 200.);
         sidebar.resize_container(800.);
         sidebar.set_route(&Route::Empty);
@@ -803,7 +772,7 @@ mod tests {
         sidebar.set_route(&Route::Calendar);
         sidebar.toggle();
         assert!(sidebar.expanded);
-        sidebar.set_route(&Route::Contacts);
+        sidebar.set_route(&Route::Folders);
         sidebar.set_route(&Route::Empty);
         assert!(!sidebar.expanded);
         sidebar.resize(50.);

@@ -1,8 +1,6 @@
 use std::sync::Arc;
 
-use desktop_runtime::{
-    AttachmentId, DocumentSnapshot, HumanId, RuntimeHandle, ServiceError, SessionId,
-};
+use desktop_runtime::{AttachmentId, DocumentSnapshot, RuntimeHandle, ServiceError, SessionId};
 use gpui::FocusHandle;
 
 #[derive(Clone)]
@@ -30,7 +28,6 @@ pub enum EditorEvent {
     },
     OpenLink(Arc<str>),
     OpenAttachment(AttachmentId),
-    MentionHuman(HumanId),
 }
 
 #[derive(Clone, Debug)]

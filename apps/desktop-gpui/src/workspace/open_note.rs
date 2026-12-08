@@ -1512,12 +1512,6 @@ impl NoteView {
         let clock = self.clock;
         let info = cx.new(|cx| MeetingInfo::new(runtime, session, clock, cx));
         let subscription = cx.subscribe(&info, |this, _, event, cx| match event {
-            MeetingInfoEvent::OpenContact(human) => {
-                this.menu = false;
-                this.meeting_info = None;
-                cx.emit(NoteEvent::Open(Route::Human(human.clone())));
-                cx.notify();
-            }
             MeetingInfoEvent::OpenTemplates => {
                 this.menu = false;
                 this.meeting_info = None;
@@ -3939,16 +3933,14 @@ mod tests {
         cx.update(|_, cx| {
             let mentioned = mentioned.clone();
             cx.subscribe(&note, move |_, event: &EditorEvent, _| {
-                if let EditorEvent::MentionHuman(id) = event {
-                    mentioned.borrow_mut().push(id.clone());
+                if let EditorEvent::OpenLink(url) = event {
+                    mentioned.borrow_mut().push(url.clone());
                 }
             })
             .detach();
         });
         summary.update(cx, |_, cx| {
-            cx.emit(EditorEvent::MentionHuman(desktop_runtime::HumanId(
-                "maya".into(),
-            )))
+            cx.emit(EditorEvent::OpenLink("https://example.com".into()))
         });
         cx.run_until_parked();
         assert_eq!(mentioned.borrow().len(), 1);

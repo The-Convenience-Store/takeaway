@@ -217,7 +217,6 @@ pub(super) fn options(input: &str, humans: &[Candidate], added: &[Arc<str>]) -> 
 }
 
 pub enum MeetingInfoEvent {
-    OpenContact(Arc<str>),
     OpenTemplates,
     /// The note's date was saved, which also moved its revision.
     DateChanged,
@@ -1155,7 +1154,6 @@ impl MeetingInfo {
                             }))
                             .children(self.participants.iter().filter(|p| !p.name.is_empty()).map(
                                 |participant| {
-                                    let open = participant.human.clone();
                                     let removed = participant.clone();
                                     let enhancing =
                                         self.enhancing.as_ref() == Some(&participant.human);
@@ -1164,7 +1162,7 @@ impl MeetingInfo {
                                             "participant:{}",
                                             participant.id
                                         )))
-                                        .a11y_button(participant.name.clone())
+                                        .a11y_text(participant.name.clone())
                                         .flex()
                                         .items_center()
                                         .gap_1()
@@ -1172,14 +1170,10 @@ impl MeetingInfo {
                                         .py(px(2.))
                                         .rounded(radius::ROUND)
                                         .bg(chip_bg)
-                                        .hover(move |style| {
-                                            style.bg(colors.foreground.opacity(0.15))
-                                        })
                                         .text_xs()
                                         .line_height(px(16.))
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(colors.secondary_foreground)
-                                        .cursor_pointer()
                                         .when(enhancing, |chip| {
                                             chip.shadow(vec![gpui::BoxShadow {
                                                 color: colors.ring.opacity(0.2),
@@ -1189,11 +1183,6 @@ impl MeetingInfo {
                                                 inset: false,
                                             }])
                                         })
-                                        .on_click(cx.listener(move |_, _, _, cx| {
-                                            if !open.is_empty() {
-                                                cx.emit(MeetingInfoEvent::OpenContact(open.clone()))
-                                            }
-                                        }))
                                         .child(SharedString::from(participant.name.clone()))
                                         .when(
                                             enhanceable && !participant.human.is_empty(),

@@ -83,9 +83,7 @@ fn page_route(page: Page) -> Route {
         "settings" => Route::Settings("app".into()),
         "folders" => Route::Folders,
         "calendar" => Route::Calendar,
-        "contacts" => Route::Contacts,
         "templates" => Route::Templates,
-        "automations" => Route::Automations,
         "changelog" => Route::Changelog,
         id => Route::Settings(id.into()),
     }
@@ -297,9 +295,7 @@ mod tests {
                 "--Go to",
                 "page:folders",
                 "page:calendar",
-                "page:contacts",
                 "page:templates",
-                "page:automations",
                 "page:settings",
                 "gap",
                 "--All notes",
@@ -315,7 +311,7 @@ mod tests {
             "pages open a new tab"
         );
         assert_eq!(
-            rows[12].destination(),
+            rows[10].destination(),
             Some((Route::Session(SessionId("a".into())), false))
         );
     }
@@ -353,13 +349,13 @@ mod tests {
         assert_eq!(first, Some(1));
         assert_eq!(step(&rows, first, Move::Previous), first);
         assert_eq!(step(&rows, first, Move::Next), Some(4));
-        assert_eq!(step(&rows, Some(4), Move::NextGroup), Some(12));
-        assert_eq!(step(&rows, Some(12), Move::PreviousGroup), Some(4));
+        assert_eq!(step(&rows, Some(4), Move::NextGroup), Some(10));
+        assert_eq!(step(&rows, Some(10), Move::PreviousGroup), Some(4));
         assert_eq!(step(&rows, Some(4), Move::PreviousGroup), Some(1));
-        assert_eq!(step(&rows, Some(14), Move::NextGroup), Some(14));
-        assert_eq!(step(&rows, Some(4), Move::Last), Some(14));
-        assert_eq!(step(&rows, Some(14), Move::Next), Some(14));
-        assert_eq!(step(&rows, Some(14), Move::First), Some(1));
+        assert_eq!(step(&rows, Some(12), Move::NextGroup), Some(12));
+        assert_eq!(step(&rows, Some(4), Move::Last), Some(12));
+        assert_eq!(step(&rows, Some(12), Move::Next), Some(12));
+        assert_eq!(step(&rows, Some(12), Move::First), Some(1));
     }
 
     #[test]

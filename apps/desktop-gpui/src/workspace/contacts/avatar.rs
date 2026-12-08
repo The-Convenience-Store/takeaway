@@ -1,15 +1,10 @@
-//! Contact avatars: the generated avatar (a dithered
-//! gradient with initials), uploaded photos and the organization placeholder.
+//! The generated contact avatar: a dithered gradient with initials.
 
 use std::{cell::RefCell, collections::HashMap, f64::consts::PI, sync::Arc};
 
-use base64::Engine;
-use gpui::{
-    Hsla, Image, ImageFormat, ObjectFit, RenderImage, SharedString, div, img, prelude::*, px, rgba,
-    svg,
-};
+use gpui::{Hsla, ObjectFit, RenderImage, div, img, prelude::*, px, rgba};
 
-use crate::ui::theme::{Theme, radius};
+use crate::ui::theme::radius;
 
 const RASTER: usize = 64;
 const BAYER: [f64; 16] = [
@@ -188,39 +183,6 @@ fn generated(seed: &str) -> Arc<Generated> {
     })
 }
 
-fn photo(data_url: &str) -> Option<Arc<Image>> {
-    thread_local! {
-        static PHOTOS: RefCell<HashMap<SharedString, Option<Arc<Image>>>> = RefCell::default();
-    }
-    PHOTOS.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if let Some(found) = cache.get(data_url) {
-            return found.clone();
-        }
-        let decoded = data_url
-            .strip_prefix("data:image/")
-            .and_then(|rest| rest.split_once(";base64,"))
-            .and_then(|(format, data)| {
-                let format = match format {
-                    "png" => ImageFormat::Png,
-                    "jpeg" | "jpg" => ImageFormat::Jpeg,
-                    "webp" => ImageFormat::Webp,
-                    "gif" => ImageFormat::Gif,
-                    _ => return None,
-                };
-                let bytes = base64::engine::general_purpose::STANDARD
-                    .decode(data)
-                    .ok()?;
-                Some(Arc::new(Image::from_bytes(format, bytes)))
-            });
-        if cache.len() >= 64 {
-            cache.clear();
-        }
-        cache.insert(SharedString::new(data_url), decoded.clone());
-        decoded
-    })
-}
-
 /// The generated avatar with the name's initials.
 pub fn facehash(name: &str, size: f32) -> gpui::Div {
     let generated = generated(name);
@@ -261,70 +223,6 @@ pub fn facehash(name: &str, size: f32) -> gpui::Div {
                 .rounded(radius::ROUND)
                 .border_1()
                 .border_color(rgba(0x0000001a)),
-        )
-}
-
-/// An uploaded photo, falling back to the generated avatar when it cannot be
-/// decoded.
-pub fn contact_image(data_url: &str, fallback: &str, size: f32) -> gpui::Div {
-    let Some(image) = photo(data_url) else {
-        return facehash(fallback, size);
-    };
-    div()
-        .size(px(size))
-        .rounded(radius::ROUND)
-        .overflow_hidden()
-        .flex_shrink_0()
-        .relative()
-        .child(
-            img(image)
-                .absolute()
-                .inset_0()
-                .size_full()
-                .rounded(radius::CONTROL)
-                .object_fit(ObjectFit::Cover),
-        )
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(radius::ROUND)
-                .border_1()
-                .border_color(rgba(0x0000001a)),
-        )
-}
-
-pub fn person(avatar: Option<&SharedString>, name: &str, size: f32) -> gpui::Div {
-    match avatar {
-        Some(avatar) => contact_image(avatar, name, size),
-        None => facehash(name, size),
-    }
-}
-
-/// The `Buildings` placeholder; `muted` behind it in lists, `accent` on the details page.
-pub fn organization(
-    avatar: Option<&SharedString>,
-    name: &str,
-    size: f32,
-    background: Hsla,
-    colors: Theme,
-) -> gpui::Div {
-    if let Some(avatar) = avatar {
-        return contact_image(avatar, name, size);
-    }
-    div()
-        .size(px(size))
-        .rounded(radius::ROUND)
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(background)
-        .child(
-            svg()
-                .path("contacts/Building03Icon.svg")
-                .size(px(size / 2.))
-                .text_color(colors.muted_foreground),
         )
 }
 

@@ -229,10 +229,7 @@ impl ApplicationView {
                 }
             }),
             // Plan-gated surfaces read the account while rendering.
-            cx.observe_global::<crate::product::account::Account>(|this, cx| {
-                this.refresh_brief_after_account_or_client(false, cx);
-                cx.notify();
-            }),
+            cx.observe_global::<crate::product::account::Account>(|_, cx| cx.notify()),
             cx.subscribe_in(
                 &automation,
                 window,
@@ -666,13 +663,11 @@ impl ApplicationView {
 
     fn summary_completed(&mut self, session: SessionId, title: &str, cx: &mut Context<Self>) {
         crate::meeting::automation::summary_ready(&session, title, cx);
-        self.workspace.update(cx, |workspace, cx| {
-            workspace.run_automations(
-                crate::workspace::automation_runner::Trigger::NoteEnhanced,
-                session,
-                cx,
-            );
-        });
+        crate::product::local::webhooks::dispatch(
+            &self.runtime,
+            crate::product::local::webhooks::Trigger::NoteEnhanced,
+            session,
+        );
     }
 
     pub fn native_tick(&mut self, cx: &mut Context<Self>) {
@@ -703,13 +698,11 @@ impl ApplicationView {
                             uploads.capture_transcribed(session.clone(), cx)
                         });
                     }
-                    self.workspace.update(cx, |workspace, cx| {
-                        workspace.run_automations(
-                            crate::workspace::automation_runner::Trigger::MeetingCompleted,
-                            session,
-                            cx,
-                        )
-                    });
+                    crate::product::local::webhooks::dispatch(
+                        &self.runtime,
+                        crate::product::local::webhooks::Trigger::MeetingCompleted,
+                        session,
+                    );
                 }
             }
             Phase::Failed => {
@@ -748,7 +741,6 @@ impl ApplicationView {
             return;
         }
         self.background_cancel = desktop_runtime::CancellationToken::new();
-        self.refresh_brief_after_account_or_client(false, cx);
         crate::editor::AttachmentService::resume_imports(&self.editor_vault);
         if let Some(editor) = &self.editor {
             editor.update(cx, |editor, cx| editor.set_read_only(false, cx));
@@ -1029,7 +1021,6 @@ impl ApplicationView {
         self.writers_paused = true;
         self.sync_input_blocked(cx);
         self.background_cancel.cancel();
-        self.cancel_brief_schedule();
         cx.notify();
         let drain_imports = crate::editor::AttachmentService::pause_imports(&self.editor_vault);
         let import_drain_timeout = cx.background_executor().timer(Duration::from_secs(10));
@@ -1312,9 +1303,6 @@ impl ApplicationView {
                         workspace.set_session_dirty(session_id.clone(), true, cx)
                     });
                 }
-                EditorEvent::MentionHuman(id) => this.workspace.update(cx, |workspace, cx| {
-                    workspace.open_route(Route::Human(id.0.clone()), false, cx)
-                }),
                 EditorEvent::OpenLink(url) => {
                     if url.starts_with("https://")
                         || url.starts_with("http://")
@@ -1365,11 +1353,6 @@ impl ApplicationView {
                 EditorRequest::OpenSession(id) => this.workspace.update(cx, |workspace, cx| {
                     workspace.open_session(SessionId(id.clone().into()), cx)
                 }),
-                EditorRequest::OpenOrganization(id) => {
-                    this.workspace.update(cx, |workspace, cx| {
-                        workspace.open_route(Route::Organization(id.clone().into()), false, cx)
-                    })
-                }
                 EditorRequest::OpenTask(route) => this.workspace.update(cx, |workspace, cx| {
                     workspace.open_route(route.clone(), true, cx)
                 }),
@@ -1560,10 +1543,8 @@ impl ApplicationView {
             }),
             cx.subscribe(&product, |this, _, event: &OpenWorkspaceSection, cx| {
                 let route = match event.0 {
-                    "contacts" => Route::Contacts,
                     "folders" => Route::Folders,
                     "templates" => Route::Templates,
-                    "automations" => Route::Automations,
                     "calendar" => Route::Calendar,
                     // Release notes open in a new tab beside Settings.
                     "changelog" => return this.leave_product_to(Route::Changelog, true, cx),
@@ -1699,7 +1680,6 @@ impl ApplicationView {
         self.drain_timed_out = false;
         self.sync_input_blocked(cx);
         self.background_cancel.cancel();
-        self.cancel_brief_schedule();
         cx.notify();
         crate::telemetry::track("app_exit_requested", &[]);
         // Undo windows end at quit so deleted notes do not keep their folders.
@@ -1771,7 +1751,6 @@ impl ApplicationView {
                         if let Some(editor) = &this.editor { editor.update(cx, |editor, cx| editor.set_read_only(false, cx)); }
                         note.update(cx, |note, cx| note.resume_summaries(cx));
                         for window in this.note_windows.values() { let _ = window.update(cx, |view, _, cx| view.resume(cx)); }
-                        this.refresh_brief_after_account_or_client(false, cx);
                         cx.notify();
                     } else {
                         cx.notify();

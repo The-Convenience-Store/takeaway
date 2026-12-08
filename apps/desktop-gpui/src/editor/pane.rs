@@ -9,8 +9,7 @@ use std::{
 };
 
 use desktop_runtime::{
-    AttachmentId, CancellationToken, DocumentId, DocumentSnapshot, DocumentWatchEvent, HumanId,
-    ServiceError,
+    AttachmentId, CancellationToken, DocumentId, DocumentSnapshot, DocumentWatchEvent, ServiceError,
 };
 use futures::{StreamExt, channel::oneshot};
 use gpui::{
@@ -4517,21 +4516,12 @@ impl EditorPane {
                     }
                     return;
                 }
-                if span.node.kind() == "mention-@"
-                    && span.node.attr("type").and_then(serde_json::Value::as_str) == Some("human")
-                {
-                    if let Some(id) = span.node.attr("id").and_then(serde_json::Value::as_str) {
-                        cx.emit(EditorEvent::MentionHuman(HumanId(id.into())));
-                    }
-                    return;
-                }
-                if span.node.kind() == "mention-@"
-                    && let Some(id) = span.node.attr("id").and_then(serde_json::Value::as_str)
-                {
-                    match span.node.attr("type").and_then(serde_json::Value::as_str) {
-                        Some("session") => cx.emit(EditorRequest::OpenSession(id.into())),
-                        Some("organization") => cx.emit(EditorRequest::OpenOrganization(id.into())),
-                        _ => {}
+                // Only note mentions open; people and organization mentions stay as text.
+                if span.node.kind() == "mention-@" {
+                    if span.node.attr("type").and_then(serde_json::Value::as_str) == Some("session")
+                        && let Some(id) = span.node.attr("id").and_then(serde_json::Value::as_str)
+                    {
+                        cx.emit(EditorRequest::OpenSession(id.into()));
                     }
                     return;
                 }

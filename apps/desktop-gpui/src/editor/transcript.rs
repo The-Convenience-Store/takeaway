@@ -7150,7 +7150,7 @@ mod tests {
     fn transcript_view_updates_own_mic_speaker_name_when_self_contact_changes_blanks_or_clears(
         cx: &mut gpui::TestAppContext,
     ) {
-        use crate::workspace::contacts::ops::{self, Field, Write};
+        use crate::workspace::contacts::ops;
 
         cx.executor().allow_parking();
         cx.update(crate::ui::theme::UiFonts::init);
@@ -7193,7 +7193,7 @@ mod tests {
         wait_labels(cx, ["You", "Speaker 1"]);
 
         futures::executor::block_on(
-            ops::submit(&runtime, Write::SetSelfHuman(Some("h-me".into())))
+            ops::set_self_human(&runtime, Some("h-me".into()))
                 .unwrap()
                 .receive(),
         )
@@ -7201,53 +7201,28 @@ mod tests {
         wait_labels(cx, ["Jane Doe", "Speaker 1"]);
 
         // Blank contact name falls back to "You" instead of rendering an empty label.
-        futures::executor::block_on(
-            ops::submit(
-                &runtime,
-                Write::UpdateHuman {
-                    id: "h-me".into(),
-                    field: Field::Name,
-                    value: "   ".into(),
-                },
-            )
-            .unwrap()
-            .receive(),
-        )
-        .unwrap();
+        sql(&runtime, "UPDATE humans SET name = '   ' WHERE id = 'h-me'");
         wait_labels(cx, ["You", "Speaker 1"]);
 
         // Restoring name updates live, then clearing "This is me" reverts to "You".
-        futures::executor::block_on(
-            ops::submit(
-                &runtime,
-                Write::UpdateHuman {
-                    id: "h-me".into(),
-                    field: Field::Name,
-                    value: "Jane Doe".into(),
-                },
-            )
-            .unwrap()
-            .receive(),
-        )
-        .unwrap();
+        sql(
+            &runtime,
+            "UPDATE humans SET name = 'Jane Doe' WHERE id = 'h-me'",
+        );
         wait_labels(cx, ["Jane Doe", "Speaker 1"]);
 
-        futures::executor::block_on(
-            ops::submit(&runtime, Write::SetSelfHuman(None))
-                .unwrap()
-                .receive(),
-        )
-        .unwrap();
+        futures::executor::block_on(ops::set_self_human(&runtime, None).unwrap().receive())
+            .unwrap();
         wait_labels(cx, ["You", "Speaker 1"]);
 
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]
-    fn imported_transcript_keeps_original_speaker_across_resume_live_capture_and_contact_merge(
+    fn imported_transcript_keeps_original_speaker_across_resume_and_live_capture(
         cx: &mut gpui::TestAppContext,
     ) {
-        use crate::workspace::contacts::ops::{self, Write};
+        use crate::workspace::contacts::ops;
 
         cx.executor().allow_parking();
         cx.update(crate::ui::theme::UiFonts::init);
@@ -7265,7 +7240,6 @@ mod tests {
             &runtime,
             "INSERT INTO humans (id, name) VALUES
                ('h-jane', 'Jane Doe'),
-               ('h-jane-local', 'Jane Local'),
                ('h-bob', 'Bob Smith')",
         );
         sql(
@@ -7274,7 +7248,7 @@ mod tests {
             VALUES ('t-jane', 's', 0, 1000, '[{"id":"w1","text":"Jane line.","start_ms":0,"end_ms":200,"channel":0},{"id":"w2","text":"Remote.","start_ms":300,"end_ms":500,"channel":1}]', '{"self_human_id":"h-jane"}')"#,
         );
         futures::executor::block_on(
-            ops::submit(&runtime, Write::SetSelfHuman(Some("h-bob".into())))
+            ops::set_self_human(&runtime, Some("h-bob".into()))
                 .unwrap()
                 .receive(),
         )
@@ -7337,21 +7311,6 @@ mod tests {
             VALUES ('t-bob', 's', 'live_capture', 2000, 3000, '[{"id":"w3","text":"Bob stored.","start_ms":0,"end_ms":200,"channel":0}]')"#,
         );
         wait_labels(cx, &["Jane Doe", "Speaker 1", "Bob Smith"]);
-
-        // Merging Jane's imported contact into a local contact updates the rendered speaker live.
-        futures::executor::block_on(
-            ops::submit(
-                &runtime,
-                Write::Merge {
-                    selected: "h-jane-local".into(),
-                    duplicate: "h-jane".into(),
-                },
-            )
-            .unwrap()
-            .receive(),
-        )
-        .unwrap();
-        wait_labels(cx, &["Jane Local", "Speaker 1", "Bob Smith"]);
 
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }

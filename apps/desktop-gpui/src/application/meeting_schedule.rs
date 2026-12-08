@@ -23,7 +23,6 @@ use takeaway_transcription_core::{
 use super::ApplicationView;
 use crate::{
     meeting::{
-        ai_view::AiViewServices,
         browser::{
             ExtensionStartCommand, GpuiStartHost, MeetingBrowserBridge, NativeClaimOutcome,
             NativeNoticeClaim, NativeYieldOutcome, NoticeCoordinator,
@@ -37,14 +36,13 @@ use crate::{
             apps::{self, MeetingApps, MicApp},
             auto_start::{self, Live, Meeting, Outcome, Scheduler, Step},
             auto_stop::{self, MicCheck, Pending, Prompts, Verdict},
-            brief_schedule::{self, BriefAttemptOutcome, BriefScheduler},
             capture::{self, ChatState, Consent, Delivery},
             records,
         },
     },
     platform::notifications::Action,
     product::settings::Snapshot,
-    workspace::{automation_runner, navigation::Route},
+    workspace::navigation::Route,
 };
 
 const MAX_DISCLOSED: usize = 256;
@@ -141,13 +139,6 @@ pub(super) struct MeetingSchedule {
     notices: Option<NoticeCoordinator>,
     browser: Option<Arc<MeetingBrowserBridge>>,
     account: Option<Arc<str>>,
-    brief_scheduler: BriefScheduler,
-    brief_epoch: u64,
-    brief_timer: Option<Task<()>>,
-    brief_task: Option<Task<()>>,
-    brief_cancel: Option<CancellationToken>,
-    brief_schedule: Option<automation_runner::BriefAutomationSchedule>,
-    brief_running: bool,
 }
 
 fn now_ms() -> i64 {
@@ -169,11 +160,6 @@ impl MeetingSchedule {
 
     fn prompts_enabled(&self) -> bool {
         self.flag("notification_recording", true) && !self.flag("notification_disabled", false)
-    }
-
-    fn reset_brief_attempts(&mut self) {
-        self.brief_epoch = self.brief_epoch.wrapping_add(1);
-        self.brief_scheduler.reset_attempts();
     }
 }
 
@@ -214,22 +200,6 @@ impl ApplicationView {
                 let meetings = rows.iter().map(Meeting::from_row).collect();
                 this.schedule.scheduler.replace(meetings);
                 this.schedule_tick(cx);
-            },
-        ));
-        self.schedule.tasks.push(spawn_schedule_watch(
-            &self.runtime,
-            "SELECT EXISTS(SELECT 1 FROM events) AS events, EXISTS(SELECT 1 FROM app_settings) AS settings",
-            brief_schedule::UPCOMING_BRIEF_SQL,
-            cx,
-            |this, rows, cx| {
-                let meetings = rows
-                    .iter()
-                    .map(brief_schedule::BriefMeeting::from_row)
-                    .collect();
-                if this.schedule.brief_scheduler.replace(meetings) {
-                    this.schedule.brief_epoch = this.schedule.brief_epoch.wrapping_add(1);
-                }
-                this.refresh_brief_schedule(cx);
             },
         ));
         self.schedule.tasks.push(cx.spawn(async move |this, cx| {
@@ -519,147 +489,6 @@ impl ApplicationView {
         }
         if self.schedule.started {
             self.schedule_tick(cx);
-            self.brief_tick(cx);
-        }
-    }
-
-    pub(super) fn cancel_brief_schedule(&mut self) {
-        if let Some(cancel) = self.schedule.brief_cancel.take() {
-            cancel.cancel();
-        }
-        self.schedule.brief_task = None;
-        self.schedule.brief_timer = None;
-        self.schedule.brief_running = false;
-    }
-
-    pub(super) fn refresh_brief_after_account_or_client(
-        &mut self,
-        reset_attempts: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if reset_attempts {
-            self.schedule.reset_brief_attempts();
-        }
-        if self.schedule.started {
-            self.brief_tick(cx);
-        }
-    }
-
-    fn refresh_brief_schedule(&mut self, cx: &mut Context<Self>) {
-        let Ok(reply) = automation_runner::brief_automation_schedule(&self.runtime) else {
-            return;
-        };
-        cx.spawn(async move |this, cx| {
-            let Ok(schedule) = reply.receive().await else {
-                return;
-            };
-            let _ = this.update(cx, |this, cx| {
-                if this.schedule.brief_schedule.as_ref() != Some(&schedule) {
-                    this.schedule.reset_brief_attempts();
-                    this.schedule.brief_schedule = Some(schedule);
-                }
-                this.brief_tick(cx);
-            });
-        })
-        .detach();
-    }
-
-    fn brief_tick(&mut self, cx: &mut Context<Self>) {
-        if self.schedule.brief_running || self.writers_paused || self.closing {
-            return;
-        }
-        let Some(schedule) = self.schedule.brief_schedule.as_ref() else {
-            self.schedule.brief_timer = None;
-            return;
-        };
-        let Some(lead_minutes) = schedule.max_lead_minutes else {
-            self.schedule.brief_timer = None;
-            return;
-        };
-        let now = now_ms();
-        let due = self.schedule.brief_scheduler.select_due(now, lead_minutes);
-        if let Some(meeting) = due.into_iter().next() {
-            let Some(ai_services) = cx.try_global::<AiViewServices>().cloned() else {
-                return;
-            };
-            let cancel = CancellationToken::new();
-            let epoch = self.schedule.brief_epoch;
-            self.schedule.brief_running = true;
-            self.schedule.brief_timer = None;
-            self.schedule.brief_cancel = Some(cancel.clone());
-            let runtime = self.runtime.clone();
-            let viewer = self.viewer();
-            let minutes_until_start = meeting.minutes_until_start(now).unwrap_or(0);
-            let start_ms = meeting.start_ms();
-            let event_id = meeting.id.clone();
-            self.schedule.brief_task = Some(cx.spawn(async move |this, cx| {
-                let result = async {
-                    automation_runner::run_pre_meeting_briefs_for_event(
-                        &runtime,
-                        ai_services.ai,
-                        event_id.clone(),
-                        viewer,
-                        minutes_until_start,
-                        start_ms,
-                        cancel,
-                    )?
-                    .receive()
-                    .await
-                }
-                .await;
-                let _ = this.update(cx, |this, cx| {
-                    this.schedule.brief_running = false;
-                    this.schedule.brief_task = None;
-                    this.schedule.brief_cancel = None;
-                    let now = now_ms();
-                    let stale = this.schedule.brief_epoch != epoch;
-                    match result {
-                        Ok(automation_runner::PreMeetingBriefRun::Written) => {
-                            this.schedule.brief_scheduler.mark_outcome(
-                                &event_id,
-                                BriefAttemptOutcome::Written,
-                                now,
-                            );
-                            crate::application::toasts::info(
-                                crate::i18n::t("Prepared pre-meeting brief", cx).to_owned(),
-                                cx,
-                            );
-                        }
-                        Ok(automation_runner::PreMeetingBriefRun::DoneNoOp) => {
-                            if !stale {
-                                this.schedule.brief_scheduler.mark_outcome(
-                                    &event_id,
-                                    BriefAttemptOutcome::Skipped,
-                                    now,
-                                );
-                            }
-                        }
-                        Ok(automation_runner::PreMeetingBriefRun::RetryLater) | Err(_) => {
-                            if !stale && !this.closing && !this.writers_paused {
-                                this.schedule.brief_scheduler.mark_outcome(
-                                    &event_id,
-                                    BriefAttemptOutcome::RetryLater,
-                                    now,
-                                );
-                            }
-                        }
-                    }
-                    this.brief_tick(cx);
-                });
-            }));
-            return;
-        }
-        match self.schedule.brief_scheduler.next_wake(now, lead_minutes) {
-            Some(delay) => {
-                let delay = delay.max(Duration::from_millis(250));
-                self.schedule.brief_timer = Some(cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(delay).await;
-                    let _ = this.update(cx, |this, cx| this.brief_tick(cx));
-                }));
-            }
-            None => {
-                self.schedule.brief_timer = None;
-            }
         }
     }
 
@@ -700,7 +529,6 @@ impl ApplicationView {
         }
         if self.schedule.started {
             self.schedule_tick(cx);
-            self.brief_tick(cx);
         }
     }
 

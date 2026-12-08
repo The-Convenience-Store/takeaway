@@ -3884,7 +3884,7 @@ mod tests {
     #[tokio::test]
     async fn own_mic_resolves_to_selected_self_contact_falls_back_on_blank_and_reverts_when_cleared()
      {
-        use crate::workspace::contacts::ops::{self, Field, Kind, Write};
+        use crate::workspace::contacts::ops;
 
         let directory = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
@@ -3934,7 +3934,7 @@ mod tests {
 
         assert_eq!(labels().await, ["You", "Speaker 1"]);
 
-        ops::submit(&runtime, Write::SetSelfHuman(Some("me".into())))
+        ops::set_self_human(&runtime, Some("me".into()))
             .unwrap()
             .receive()
             .await
@@ -3942,7 +3942,7 @@ mod tests {
         assert_eq!(labels().await, ["Jane Doe", "Speaker 1"]);
 
         // Switching to a contact with a blank/whitespace name falls back to "You".
-        ops::submit(&runtime, Write::SetSelfHuman(Some("blank".into())))
+        ops::set_self_human(&runtime, Some("blank".into()))
             .unwrap()
             .receive()
             .await
@@ -3950,21 +3950,10 @@ mod tests {
         assert_eq!(labels().await, ["You", "Speaker 1"]);
 
         // Renaming the marked contact to a non-empty name updates rendering; clearing reverts.
-        ops::submit(
-            &runtime,
-            Write::UpdateHuman {
-                id: "blank".into(),
-                field: Field::Name,
-                value: "Alex Park".into(),
-            },
-        )
-        .unwrap()
-        .receive()
-        .await
-        .unwrap();
+        sql("UPDATE humans SET name = 'Alex Park' WHERE id = 'blank'").await;
         assert_eq!(labels().await, ["Alex Park", "Speaker 1"]);
 
-        ops::submit(&runtime, Write::Delete(Kind::Human, "blank".into()))
+        ops::set_self_human(&runtime, None)
             .unwrap()
             .receive()
             .await
@@ -3972,7 +3961,7 @@ mod tests {
         assert_eq!(labels().await, ["You", "Speaker 1"]);
 
         // Shared microphone capture context keeps channel 0 anonymous even when "This is me" is set.
-        ops::submit(&runtime, Write::SetSelfHuman(Some("me".into())))
+        ops::set_self_human(&runtime, Some("me".into()))
             .unwrap()
             .receive()
             .await

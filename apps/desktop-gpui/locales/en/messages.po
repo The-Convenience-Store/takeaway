@@ -56,9 +56,6 @@ msgstr "5 sec"
 msgid "7 days"
 msgstr "7 days"
 
-msgid "A Markdown file with the note, summary, and transcript."
-msgstr "A Markdown file with the note, summary, and transcript."
-
 msgid "A few short steps, then your first meeting."
 msgstr "A few short steps, then your first meeting."
 
@@ -67,12 +64,6 @@ msgstr "A little more history will help"
 
 msgid "A to Z"
 msgstr "A to Z"
-
-msgid "AI step"
-msgstr "AI step"
-
-msgid "AI-generated summary of all interactions and notes with this contact will appear here. This will synthesize key discussion points, action items, and relationship context across all meetings and notes."
-msgstr "AI-generated summary of all interactions and notes with this contact will appear here. This will synthesize key discussion points, action items, and relationship context across all meetings and notes."
 
 msgid "API key"
 msgstr "API key"
@@ -85,12 +76,6 @@ msgstr "Accessibility"
 
 msgid "Account"
 msgstr "Account"
-
-msgid "Acme"
-msgstr "Acme"
-
-msgid "Action"
-msgstr "Action"
 
 msgid "Active days"
 msgstr "Active days"
@@ -113,23 +98,8 @@ msgstr "Add API key"
 msgid "Add a payment method before it ends to keep your plan without an interruption."
 msgstr "Add a payment method before it ends to keep your plan without an interruption."
 
-msgid "Add a trigger and actions. Chat on the right can help you refine the workflow."
-msgstr "Add a trigger and actions. Chat on the right can help you refine the workflow."
-
-msgid "Add a trigger, then stack actions."
-msgstr "Add a trigger, then stack actions."
-
-msgid "Add an action"
-msgstr "Add an action"
-
-msgid "Add at least one configured action before enabling."
-msgstr "Add at least one configured action before enabling."
-
 msgid "Add context for this folder"
 msgstr "Add context for this folder"
-
-msgid "Add email"
-msgstr "Add email"
 
 msgid "Add file"
 msgstr "Add file"
@@ -140,23 +110,11 @@ msgstr "Add language"
 msgid "Add names, jargon, or product terms to prefer"
 msgstr "Add names, jargon, or product terms to prefer"
 
-msgid "Add notes about this contact..."
-msgstr "Add notes about this contact..."
-
-msgid "Add organization"
-msgstr "Add organization"
-
 msgid "Add payment method"
 msgstr "Add payment method"
 
-msgid "Add person"
-msgstr "Add person"
-
 msgid "Add repository"
 msgstr "Add repository"
-
-msgid "Add step"
-msgstr "Add step"
 
 msgid "Add teammate names, acronyms, company jargon, and product terms."
 msgstr "Add teammate names, acronyms, company jargon, and product terms."
@@ -178,12 +136,6 @@ msgstr "Advanced"
 
 msgid "After recording"
 msgstr "After recording"
-
-msgid "After the meeting ends"
-msgstr "After the meeting ends"
-
-msgid "After the meeting summary is ready"
-msgstr "After the meeting summary is ready"
 
 msgid "Agent skills"
 msgstr "Agent skills"
@@ -272,32 +224,11 @@ msgstr "Auto-add"
 msgid "Auto-add future meetings?"
 msgstr "Auto-add future meetings?"
 
-msgid "Automate what happens before, during, or after meetings based on the conditions you choose."
-msgstr "Automate what happens before, during, or after meetings based on the conditions you choose."
-
 msgid "Automatically install updates"
 msgstr "Automatically install updates"
 
 msgid "Automatically put all future instances of this recurring meeting into a folder."
 msgstr "Automatically put all future instances of this recurring meeting into a folder."
-
-msgid "Automation deleted"
-msgstr "Automation deleted"
-
-msgid "Automation disabled"
-msgstr "Automation disabled"
-
-msgid "Automation draft saved"
-msgstr "Automation draft saved"
-
-msgid "Automation enabled"
-msgstr "Automation enabled"
-
-msgid "Automation removed"
-msgstr "Automation removed"
-
-msgid "Automations"
-msgstr "Automations"
 
 msgid "Average across the capture days counted above."
 msgstr "Average across the capture days counted above."
@@ -380,9 +311,6 @@ msgstr "Capture your first conversation. Every collection starts somewhere."
 msgid "Change auto-add folder"
 msgstr "Change auto-add folder"
 
-msgid "Change photo"
-msgstr "Change photo"
-
 msgid "Change speaker"
 msgstr "Change speaker"
 
@@ -415,15 +343,6 @@ msgstr "Choose a plan or add your own LLM API key to generate a summary from thi
 
 msgid "Choose a plan to use this provider."
 msgstr "Choose a plan to use this provider."
-
-msgid "Choose a starter from the sidebar, or create a workflow and add steps."
-msgstr "Choose a starter from the sidebar, or create a workflow and add steps."
-
-msgid "Choose an export folder first."
-msgstr "Choose an export folder first."
-
-msgid "Choose at least one section to export."
-msgstr "Choose at least one section to export."
 
 msgid "Choose export folder"
 msgstr "Choose export folder"
@@ -467,9 +386,6 @@ msgstr "Close chat"
 msgid "Closed"
 msgstr "Closed"
 
-msgid "Collect action items"
-msgstr "Collect action items"
-
 msgid "Collected"
 msgstr "Collected"
 
@@ -478,9 +394,6 @@ msgstr "Collected badges stay yours on this device, even when you delete a note 
 
 msgid "Collected {0}"
 msgstr "Collected {0}"
-
-msgid "Combine metadata, summary, notes, and transcript."
-msgstr "Combine metadata, summary, notes, and transcript."
 
 msgid "Company"
 msgstr "Company"
@@ -511,9 +424,6 @@ msgstr "Connect {0}"
 
 msgid "Connecting"
 msgstr "Connecting"
-
-msgid "Contact options"
-msgstr "Contact options"
 
 msgid "Contacts"
 msgstr "Contacts"
@@ -566,12 +476,6 @@ msgstr "Could not export. Check the export location in Settings and try again."
 msgid "Could not restore deleted note"
 msgstr "Could not restore deleted note"
 
-msgid "Could not save the automation draft"
-msgstr "Could not save the automation draft"
-
-msgid "Could not save the automation setting"
-msgstr "Could not save the automation setting"
-
 msgid "Could not save the folder."
 msgstr "Could not save the folder."
 
@@ -580,9 +484,6 @@ msgstr "Could not start voice input"
 
 msgid "Could not transcribe voice input"
 msgstr "Could not transcribe voice input"
-
-msgid "Could not update the automation"
-msgstr "Could not update the automation"
 
 msgid "Could not update the note date."
 msgstr "Could not update the note date."
@@ -628,9 +529,6 @@ msgstr "Create your account"
 
 msgid "Created"
 msgstr "Created"
-
-msgid "Created {createdAt}"
-msgstr "Created {createdAt}"
 
 msgid "Creating brief..."
 msgstr "Creating brief..."
@@ -688,9 +586,6 @@ msgstr "Delete Selected ({sessionCount})"
 
 msgid "Delete all recurring events"
 msgstr "Delete all recurring events"
-
-msgid "Delete automation"
-msgstr "Delete automation"
 
 msgid "Delete event"
 msgstr "Delete event"
@@ -842,23 +737,11 @@ msgstr "Every conversation adds to your story."
 msgid "Exclude apps from detection"
 msgstr "Exclude apps from detection"
 
-msgid "Expected output"
-msgstr "Expected output"
-
 msgid "Export"
 msgstr "Export"
 
-msgid "Export every meeting as Markdown"
-msgstr "Export every meeting as Markdown"
-
-msgid "Export folder"
-msgstr "Export folder"
-
 msgid "Export location"
 msgstr "Export location"
-
-msgid "Export the meeting as Markdown"
-msgstr "Export the meeting as Markdown"
 
 msgid "Exporting..."
 msgstr "Exporting..."
@@ -877,9 +760,6 @@ msgstr "File"
 
 msgid "File format"
 msgstr "File format"
-
-msgid "Filename"
-msgstr "Filename"
 
 msgid "Find key decisions."
 msgstr "Find key decisions."
@@ -998,9 +878,6 @@ msgstr "Help"
 msgid "Hi, I'm Takeaway AI. Set up a language model and I'll be ready to help."
 msgstr "Hi, I'm Takeaway AI. Set up a language model and I'll be ready to help."
 
-msgid "Hide preview"
-msgstr "Hide preview"
-
 msgid "Hide sidebar"
 msgstr "Hide sidebar"
 
@@ -1042,9 +919,6 @@ msgstr "In {totalSeconds}s"
 
 msgid "Include"
 msgstr "Include"
-
-msgid "Include meeting ID"
-msgstr "Include meeting ID"
 
 msgid "Includes imported transcripts. Deleted conversations are excluded."
 msgstr "Includes imported transcripts. Deleted conversations are excluded."
@@ -1105,15 +979,6 @@ msgstr "Last dictation"
 
 msgid "Last import added {0} and left {1} unchanged"
 msgstr "Last import added {0} and left {1} unchanged"
-
-msgid "Last run failed {relative}. {0}"
-msgstr "Last run failed {relative}. {0}"
-
-msgid "Last run {relative}. {0}"
-msgstr "Last run {relative}. {0}"
-
-msgid "Leave blank to use the meeting date and title."
-msgstr "Leave blank to use the meeting date and title."
 
 msgid "Less"
 msgstr "Less"
@@ -1196,9 +1061,6 @@ msgstr "Manage billing"
 msgid "Manage or cancel your subscription in the billing portal."
 msgstr "Manage or cancel your subscription in the billing portal."
 
-msgid "Markdown export"
-msgstr "Markdown export"
-
 msgid "Match case"
 msgstr "Match case"
 
@@ -1225,9 +1087,6 @@ msgstr "Meeting"
 
 msgid "Meeting chat"
 msgstr "Meeting chat"
-
-msgid "Meeting ends"
-msgstr "Meeting ends"
 
 msgid "Meeting exports"
 msgstr "Meeting exports"
@@ -1283,17 +1142,11 @@ msgstr "Move this note"
 msgid "Move up"
 msgstr "Move up"
 
-msgid "My automations"
-msgstr "My automations"
-
 msgid "My notes"
 msgstr "My notes"
 
 msgid "Name"
 msgstr "Name"
-
-msgid "Needs setup"
-msgstr "Needs setup"
 
 msgid "New chat"
 msgstr "New chat"
@@ -1319,15 +1172,6 @@ msgstr "No"
 msgid "No apps found."
 msgstr "No apps found."
 
-msgid "No automation draft yet"
-msgstr "No automation draft yet"
-
-msgid "No automations found"
-msgstr "No automations found"
-
-msgid "No automations yet"
-msgstr "No automations yet"
-
 msgid "No calendars found"
 msgstr "No calendars found"
 
@@ -1348,9 +1192,6 @@ msgstr "No emoji found"
 
 msgid "No folder"
 msgstr "No folder"
-
-msgid "No folder selected yet."
-msgstr "No folder selected yet."
 
 msgid "No folders found"
 msgstr "No folders found"
@@ -1382,9 +1223,6 @@ msgstr "No matching people"
 msgid "No people"
 msgstr "No people"
 
-msgid "No people in this organization"
-msgstr "No people in this organization"
-
 msgid "No plan"
 msgstr "No plan"
 
@@ -1393,9 +1231,6 @@ msgstr "No providers found."
 
 msgid "No recent chats"
 msgstr "No recent chats"
-
-msgid "No related notes found"
-msgstr "No related notes found"
 
 msgid "No results found."
 msgstr "No results found."
@@ -1423,9 +1258,6 @@ msgstr "Not available"
 
 msgid "Not installed"
 msgstr "Not installed"
-
-msgid "Not me"
-msgstr "Not me"
 
 msgid "Not now"
 msgstr "Not now"
@@ -1505,12 +1337,6 @@ msgstr "Ordering"
 msgid "Ordering, {orderingLabel}"
 msgstr "Ordering, {orderingLabel}"
 
-msgid "Organization"
-msgstr "Organization"
-
-msgid "Organization name"
-msgstr "Organization name"
-
 msgid "Overview"
 msgstr "Overview"
 
@@ -1538,14 +1364,8 @@ msgstr "Permissions"
 msgid "Phone"
 msgstr "Phone"
 
-msgid "Pin"
-msgstr "Pin"
-
 msgid "Post recording disclosure in meeting chat"
 msgstr "Post recording disclosure in meeting chat"
-
-msgid "Prepared pre-meeting brief"
-msgstr "Prepared pre-meeting brief"
 
 msgid "Press Record when a meeting starts. Takeaway writes the full transcript, a clean copy and a summary."
 msgstr "Press Record when a meeting starts. Takeaway writes the full transcript, a clean copy and a summary."
@@ -1631,9 +1451,6 @@ msgstr "Regenerate message"
 msgid "Reinstall"
 msgstr "Reinstall"
 
-msgid "Related notes"
-msgstr "Related notes"
-
 msgid "Remember speakers"
 msgstr "Remember speakers"
 
@@ -1643,20 +1460,8 @@ msgstr "Reminders"
 msgid "Remove"
 msgstr "Remove"
 
-msgid "Remove automation"
-msgstr "Remove automation"
-
-msgid "Remove email"
-msgstr "Remove email"
-
-msgid "Remove photo"
-msgstr "Remove photo"
-
 msgid "Remove {0}"
 msgstr "Remove {0}"
-
-msgid "Render canonical Markdown"
-msgstr "Render canonical Markdown"
 
 msgid "Reopen sign-in page"
 msgstr "Reopen sign-in page"
@@ -1721,17 +1526,8 @@ msgstr "Right command"
 msgid "Save"
 msgstr "Save"
 
-msgid "Save & enable"
-msgstr "Save & enable"
-
-msgid "Save completed meetings as local Markdown files."
-msgstr "Save completed meetings as local Markdown files."
-
 msgid "Save date"
 msgstr "Save date"
-
-msgid "Save draft"
-msgstr "Save draft"
 
 msgid "Saved"
 msgstr "Saved"
@@ -1748,12 +1544,6 @@ msgstr "Scroll to top"
 msgid "Search"
 msgstr "Search"
 
-msgid "Search automations..."
-msgstr "Search automations..."
-
-msgid "Search contacts..."
-msgstr "Search contacts..."
-
 msgid "Search emoji..."
 msgstr "Search emoji..."
 
@@ -1768,9 +1558,6 @@ msgstr "Search installed apps..."
 
 msgid "Search notes and pages..."
 msgstr "Search notes and pages..."
-
-msgid "Search or add company"
-msgstr "Search or add company"
 
 msgid "Search or create folder"
 msgstr "Search or create folder"
@@ -1799,17 +1586,11 @@ msgstr "See all templates"
 msgid "Select a model"
 msgstr "Select a model"
 
-msgid "Select a person to view details"
-msgstr "Select a person to view details"
-
 msgid "Select a provider"
 msgstr "Select a provider"
 
 msgid "Select all"
 msgstr "Select all"
-
-msgid "Select an organization to view details"
-msgstr "Select an organization to view details"
 
 msgid "Select day"
 msgstr "Select day"
@@ -1940,9 +1721,6 @@ msgstr "Slack"
 msgid "Smileys & people"
 msgstr "Smileys & people"
 
-msgid "Software engineer"
-msgstr "Software engineer"
-
 msgid "Some calendars could not sync. Refresh to try again."
 msgstr "Some calendars could not sync. Refresh to try again."
 
@@ -1952,17 +1730,11 @@ msgstr "Something went wrong"
 msgid "Sort notes"
 msgstr "Sort notes"
 
-msgid "Sort options"
-msgstr "Sort options"
-
 msgid "Sound"
 msgstr "Sound"
 
 msgid "Sparkle"
 msgstr "Sparkle"
-
-msgid "Stack another destination. Steps run top to bottom."
-msgstr "Stack another destination. Steps run top to bottom."
 
 msgid "Start Takeaway at login"
 msgstr "Start Takeaway at login"
@@ -2005,9 +1777,6 @@ msgstr "Starting…"
 
 msgid "Step {step} of {total}"
 msgstr "Step {step} of {total}"
-
-msgid "Steps run from top to bottom."
-msgstr "Steps run from top to bottom."
 
 msgid "Stop"
 msgstr "Stop"
@@ -2150,9 +1919,6 @@ msgstr "This build can't send reports."
 msgid "This edit is no longer pending."
 msgstr "This edit is no longer pending."
 
-msgid "This is me"
-msgstr "This is me"
-
 msgid "This note"
 msgstr "This note"
 
@@ -2195,9 +1961,6 @@ msgstr "Travel & places"
 msgid "Trial started"
 msgstr "Trial started"
 
-msgid "Trigger"
-msgstr "Trigger"
-
 msgid "Try again"
 msgstr "Try again"
 
@@ -2225,20 +1988,11 @@ msgstr "Unknown date"
 msgid "Unlock note"
 msgstr "Unlock note"
 
-msgid "Unnamed"
-msgstr "Unnamed"
-
-msgid "Unpin"
-msgstr "Unpin"
-
 msgid "Until {endsOn}"
 msgstr "Until {endsOn}"
 
 msgid "Untitled"
 msgstr "Untitled"
-
-msgid "Untitled automation"
-msgstr "Untitled automation"
 
 msgid "Untitled note"
 msgstr "Untitled note"
@@ -2276,9 +2030,6 @@ msgstr "Use Touch ID or enter your password to view."
 msgid "Use Windows Hello face, PIN, or password to view."
 msgstr "Use Windows Hello face, PIN, or password to view."
 
-msgid "Use a stable filename in the configured export directory."
-msgstr "Use a stable filename in the configured export directory."
-
 msgid "Use main language for summaries"
 msgstr "Use main language for summaries"
 
@@ -2302,9 +2053,6 @@ msgstr "View note"
 
 msgid "Voice input is unavailable while Takeaway is recording a meeting."
 msgstr "Voice input is unavailable while Takeaway is recording a meeting."
-
-msgid "Wait until the transcript and note are complete."
-msgstr "Wait until the transcript and note are complete."
 
 msgid "Waiting for your browser. Press Allow there to finish."
 msgstr "Waiting for your browser. Press Allow there to finish."
@@ -2348,26 +2096,14 @@ msgstr "What were the key decisions that have been made?"
 msgid "What's new in {version}?"
 msgstr "What's new in {version}?"
 
-msgid "When this happens"
-msgstr "When this happens"
-
-msgid "When to generate"
-msgstr "When to generate"
-
 msgid "Work on this task"
 msgstr "Work on this task"
-
-msgid "Workflow"
-msgstr "Workflow"
 
 msgid "Working…"
 msgstr "Working…"
 
 msgid "Workspace"
 msgstr "Workspace"
-
-msgid "Write to a folder"
-msgstr "Write to a folder"
 
 msgid "Yesterday"
 msgstr "Yesterday"
@@ -2486,12 +2222,6 @@ msgstr "in {months} months"
 msgid "in {weeks} weeks"
 msgstr "in {weeks} weeks"
 
-msgid "member"
-msgstr "member"
-
-msgid "members"
-msgstr "members"
-
 msgid "name"
 msgstr "name"
 
@@ -2545,9 +2275,6 @@ msgstr "{0} is ready to use"
 
 msgid "{0} min"
 msgstr "{0} min"
-
-msgid "{0} minutes before start"
-msgstr "{0} minutes before start"
 
 msgid "{0} opened on"
 msgstr "{0} opened on"

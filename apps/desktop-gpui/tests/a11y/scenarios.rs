@@ -315,8 +315,6 @@ fn every_page_names_its_controls() {
         Route::Calendar,
         Route::Templates,
         Route::Folders,
-        Route::Automations,
-        Route::Contacts,
     ] {
         let place = format!("{route:?}");
         app.open(route);
@@ -442,58 +440,6 @@ fn calendar_names_its_navigation_days_and_events() {
         "{}",
         tree.outline()
     );
-}
-
-#[test]
-fn contacts_list_people_and_open_a_named_profile() {
-    let app = Harness::start();
-    app.open(Route::Contacts);
-    let tree = app.tree();
-    tree.find(Role::TextInput, "Search contacts");
-    for name in ["Go home", "Add contact"] {
-        tree.find(Role::Button, name);
-    }
-    let rows = tree
-        .root()
-        .items(Role::Button)
-        .into_iter()
-        .filter(|row| row.selected().is_some())
-        .collect::<Vec<_>>();
-    assert!(!rows.is_empty(), "{}", tree.outline());
-    let pin_actions: Vec<_> = tree
-        .root()
-        .items(Role::Button)
-        .into_iter()
-        .filter(|button| button.label() == "Pin contact")
-        .collect();
-    assert!(!pin_actions.is_empty(), "{}", tree.outline());
-    let unpin_before = tree
-        .root()
-        .items(Role::Button)
-        .into_iter()
-        .filter(|button| button.label() == "Unpin contact")
-        .count();
-    app.press(pin_actions[0].id);
-    let after_pin = app.tree();
-    let unpin_after = after_pin
-        .root()
-        .items(Role::Button)
-        .into_iter()
-        .filter(|button| button.label() == "Unpin contact")
-        .count();
-    assert_eq!(unpin_after, unpin_before + 1, "{}", after_pin.outline());
-
-    let first = rows[0].id;
-    app.press(first);
-    let tree = app.tree();
-    let selected = tree
-        .root()
-        .items(Role::Button)
-        .into_iter()
-        .filter(|row| row.selected() == Some(true))
-        .count();
-    assert_eq!(selected, 1, "{}", tree.outline());
-    assert_named(&tree, "contact");
 }
 
 #[test]

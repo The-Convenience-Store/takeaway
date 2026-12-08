@@ -10,7 +10,6 @@ use takeaway_http::TAKEAWAY_USER_AGENT;
 use tokio::sync::Semaphore;
 
 use super::failure;
-use crate::workspace::automation_runner::Trigger;
 
 const EVENT_MEETING_COMPLETED: &str = "meeting.completed";
 const EVENT_NOTE_ENHANCED: &str = "note.enhanced";
@@ -18,6 +17,13 @@ const EVENT_TEST: &str = "webhook.test";
 const KNOWN_EVENTS: &[&str] = &[EVENT_MEETING_COMPLETED, EVENT_NOTE_ENHANCED];
 const MAX_ENDPOINTS: usize = 64;
 const MAX_STATUS_LEN: usize = 200;
+
+/// The meeting moments that fire webhooks.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Trigger {
+    NoteEnhanced,
+    MeetingCompleted,
+}
 const RETRY_DELAYS_SECS: &[u64] = &[0, 5, 30];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -141,7 +147,6 @@ pub async fn test(pool: &SqlitePool, id: &str) -> Result<WebhookDelivery> {
 /// retrying failures after 5 and 30 seconds.
 pub fn dispatch(runtime: &RuntimeHandle, trigger: Trigger, session: SessionId) {
     let event = match trigger {
-        Trigger::BeforeMeeting => return,
         Trigger::MeetingCompleted => EVENT_MEETING_COMPLETED,
         Trigger::NoteEnhanced => EVENT_NOTE_ENHANCED,
     };

@@ -122,7 +122,6 @@ pub enum EditorRequest {
         generation: u64,
     },
     OpenSession(String),
-    OpenOrganization(String),
     /// A GitHub issue or pull request chip: the task route for it and its siblings.
     OpenTask(crate::workspace::navigation::Route),
 }

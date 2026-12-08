@@ -18,7 +18,7 @@ impl ApplicationView {
         cx: &mut Context<Self>,
     ) -> Vec<Subscription> {
         vec![
-            cx.subscribe(view, |this, _, event: &EditorEvent, cx| match event {
+            cx.subscribe(view, |_, _, event: &EditorEvent, cx| match event {
                 EditorEvent::OpenLink(url)
                     if url.starts_with("https://")
                         || url.starts_with("http://")
@@ -26,25 +26,11 @@ impl ApplicationView {
                 {
                     cx.open_url(url)
                 }
-                EditorEvent::MentionHuman(id) => {
-                    let route = Route::Human(id.0.clone());
-                    this.in_main_window(true, cx, move |this, _, cx| {
-                        this.workspace
-                            .update(cx, |view, cx| view.open_route(route, false, cx))
-                    })
-                }
                 _ => {}
             }),
             cx.subscribe(view, |this, _, event: &EditorRequest, cx| match event {
                 EditorRequest::OpenSession(id) => {
                     this.open_note_window(Some(id.clone().into()), cx)
-                }
-                EditorRequest::OpenOrganization(id) => {
-                    let route = Route::Organization(id.clone().into());
-                    this.in_main_window(true, cx, move |this, _, cx| {
-                        this.workspace
-                            .update(cx, |view, cx| view.open_route(route, false, cx))
-                    })
                 }
                 EditorRequest::OpenTask(route) => {
                     let route = route.clone();

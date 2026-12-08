@@ -1,5 +1,5 @@
-//! Editor task storage: each saved memo or summary mirrors its task items into `action_items`, which automations
-//! and MCP read.
+//! Editor task storage: each saved memo or summary mirrors its task items into `action_items`, which
+//! MCP reads.
 
 use std::collections::HashSet;
 

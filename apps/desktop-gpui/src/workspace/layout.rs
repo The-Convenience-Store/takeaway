@@ -189,13 +189,8 @@ impl Render for WorkspaceView {
                 self.folders
                     .update(cx, |folders, cx| folders.render_nav(window, cx)),
             ),
-            Route::Automations => Some(
-                self.automations
-                    .update(cx, |automations, cx| automations.render_nav(window, cx)),
-            ),
             _ => None,
         };
-        let contacts = self.contacts.clone().filter(|_| route.contacts());
         // The app keeps the chrome row clear of the traffic lights at any zoom.
         let sidebar_width = self
             .sidebar
@@ -214,14 +209,6 @@ impl Render for WorkspaceView {
                 .h_full()
                 .flex_shrink_0()
                 .child(nav)
-        } else if let Some(contacts) = &contacts {
-            let list = contacts.read(cx).list();
-            list.update(cx, |list, cx| list.set_width(sidebar_width, cx));
-            div()
-                .w(px(sidebar_width))
-                .h_full()
-                .flex_shrink_0()
-                .child(list)
         } else {
             div()
                 .w(px(sidebar_width))
@@ -276,7 +263,6 @@ impl Render for WorkspaceView {
                         |view, content| view.child(content),
                     )
                     .when(self.route_content.is_none(), |view| match &route {
-                        _ if contacts.is_some() => view.child(contacts.clone().unwrap()),
                         Route::Session(_) => {
                             let expanded = self.sidebar.expanded;
                             self.note
@@ -286,7 +272,6 @@ impl Render for WorkspaceView {
                         Route::Calendar => view.child(self.calendar.clone()),
                         Route::Templates => view.child(self.templates.clone()),
                         Route::Folders | Route::Folder(_) => view.child(self.folders.clone()),
-                        Route::Automations => view.child(self.automations.clone()),
                         // The app renders nothing for a daily summary tab.
                         Route::DailySummary(_) => view,
                         Route::Edit(id) => view.child(self.edit_review(id.clone(), cx)),

@@ -270,7 +270,6 @@ fn main() {
     meeting(&mut cx, window, profile.path(), &out);
     transcript_files(&mut cx, window, profile.path(), &out);
     dictation(&mut cx, &out);
-    contacts(&mut cx, window, &out);
     timeline_details(&mut cx, window, &out);
     calendar_depth(&mut cx, window, &out);
     note_depth(&mut cx, window, &out);
@@ -294,16 +293,12 @@ fn main() {
         ("calendar", Route::Calendar),
         ("templates", Route::Templates),
         ("folders", Route::Folders),
-        ("automations", Route::Automations),
         ("settings", Route::Settings("app".into())),
     ] {
         open(&mut cx, window, route);
         capture(&mut cx, window, &out, name);
         if name == "folders" {
             templates_and_folders(&mut cx, window, &out);
-        }
-        if name == "automations" {
-            automations(&mut cx, window, &out);
         }
     }
     settings_pages(&mut cx, window, &runtime, &out);
@@ -2306,120 +2301,6 @@ fn templates_and_folders(
     click(cx, window, 840., 66.);
     capture(cx, window, out, "folders-delete");
     click(cx, window, 10., 590.);
-}
-
-/// Starters, workflows and the chat automation, by their sidebar rows.
-fn automations(
-    cx: &mut HeadlessAppContext,
-    window: WindowHandle<ApplicationView>,
-    out: &std::path::Path,
-) {
-    for (name, y) in [
-        ("automations-brief", 134.),
-        ("automations-markdown", 170.),
-        ("automations-workflow", 247.),
-        ("automations-archive", 301.),
-        ("automations-blank", 355.),
-    ] {
-        click(cx, window, 100., y);
-        pointer(cx, window, 500., 590.);
-        capture(cx, window, out, name);
-        // The config below the steps, scrolled into view.
-        if matches!(name, "automations-markdown" | "automations-archive") {
-            input(
-                cx,
-                window,
-                [PlatformInput::Scroll(ScrollEvent {
-                    position: point(px(500.), px(300.)),
-                    delta: ScrollDelta::Pixels(point(px(0.), px(-1000.))),
-                    modifiers: Modifiers::default(),
-                    touch_phase: TouchPhase::Moved,
-                    source: ScrollSource::Pointer,
-                })],
-            );
-            capture(cx, window, out, &format!("{name}-end"));
-        }
-    }
-    // The workflow's trigger select and actions menu, then a row's context menu.
-    click(cx, window, 100., 247.);
-    click(cx, window, 466., 266.);
-    capture(cx, window, out, "automations-trigger-menu");
-    click(cx, window, 466., 266.);
-    click(cx, window, 891., 24.);
-    capture(cx, window, out, "automations-actions-menu");
-    click(cx, window, 891., 24.);
-    input(
-        cx,
-        window,
-        [PlatformInput::MouseDown(MouseDownEvent {
-            button: MouseButton::Right,
-            position: point(px(100.), px(301.)),
-            modifiers: Modifiers::default(),
-            click_count: 1,
-            first_mouse: false,
-        })],
-    );
-    capture(cx, window, out, "automations-context");
-    click(cx, window, 10., 590.);
-    // The enabled workflow disables and enables again from its header.
-    click(cx, window, 100., 247.);
-    click(cx, window, 840., 24.);
-    pointer(cx, window, 500., 590.);
-    capture(cx, window, out, "automations-disabled");
-    click(cx, window, 840., 24.);
-    pointer(cx, window, 500., 590.);
-    capture(cx, window, out, "automations-enabled");
-    // Last: opening the chat automation stores its workflow at the top of the list.
-    click(cx, window, 100., 409.);
-    pointer(cx, window, 500., 590.);
-    capture(cx, window, out, "automations-chat");
-}
-
-/// People, organizations and their menus, by window position.
-fn contacts(
-    cx: &mut HeadlessAppContext,
-    window: WindowHandle<ApplicationView>,
-    out: &std::path::Path,
-) {
-    for (name, route) in [
-        ("contacts", Route::Contacts),
-        ("contacts-person", Route::Human("h-maya".into())),
-        ("contacts-duplicate", Route::Human("h-jordan".into())),
-        ("contacts-photo", Route::Human("h-priya".into())),
-        (
-            "contacts-organization",
-            Route::Organization("org-northwind".into()),
-        ),
-        ("contacts-team", Route::Organization("org-team".into())),
-    ] {
-        open(cx, window, route);
-        capture(cx, window, out, name);
-    }
-    open(cx, window, Route::Human("h-maya".into()));
-    click(cx, window, 892., 24.);
-    capture(cx, window, out, "contacts-options");
-    click(cx, window, 892., 24.);
-    open(cx, window, Route::Human("h-taylor".into()));
-    click(cx, window, 393., 293.);
-    capture(cx, window, out, "contacts-company");
-    click(cx, window, 700., 580.);
-    click(cx, window, 182., 23.);
-    capture(cx, window, out, "contacts-new-person");
-    type_text(cx, window, &["escape"]);
-    open(cx, window, Route::Human("h-maya".into()));
-    pointer(cx, window, 600., 400.);
-    input(
-        cx,
-        window,
-        [PlatformInput::Scroll(ScrollEvent {
-            position: point(px(600.), px(400.)),
-            delta: ScrollDelta::Pixels(point(px(0.), px(-700.))),
-            modifiers: Modifiers::default(),
-            touch_phase: TouchPhase::Moved,
-            source: ScrollSource::Pointer,
-        })],
-    );
-    capture(cx, window, out, "contacts-scrolled");
 }
 
 /// The composer, mentions, message interactions and reply states, by window position for the
