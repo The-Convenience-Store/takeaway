@@ -261,7 +261,8 @@ impl Render for WorkspaceView {
             .when(self.sidebar.expanded, |surface| {
                 surface.border_l_1().border_color(colors.border)
             })
-            .child(
+            .child(crate::ui::motion::enter(
+                gpui::SharedString::from(format!("page-{route:?}")),
                 div()
                     .flex()
                     .flex_col()
@@ -369,7 +370,7 @@ impl Render for WorkspaceView {
                             route.localized_label(cx).text
                         ))),
                     }),
-            )
+            ))
             .children(crate::chat::overlay(&self.chat, &route, window, cx));
         div()
             .id("workspace")

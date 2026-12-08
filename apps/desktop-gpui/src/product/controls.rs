@@ -354,14 +354,15 @@ pub fn dropdown_focusing<T: 'static>(
                             gpui::Anchor::TopLeft
                         })
                         .snap_to_window_with_margin(px(8.))
-                        .child(
+                        .child(crate::ui::motion::fade(
+                            "dropdown-fade",
                             div()
                                 .id("dropdown")
                                 .track_focus(&focus)
                                 .min_w(trigger)
                                 .on_key_down(on_key)
                                 .child(menu),
-                        ),
+                        )),
                 )
                 .with_priority(1),
             )

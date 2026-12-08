@@ -754,7 +754,10 @@ impl Render for ProductPane {
                             .px_6()
                             .pt_6()
                             .pb_10()
-                            .child(page),
+                            .child(crate::ui::motion::enter(
+                                SharedString::from(format!("settings-{}", self.active.id)),
+                                page,
+                            )),
                     ),
             )
             .children(dialog)

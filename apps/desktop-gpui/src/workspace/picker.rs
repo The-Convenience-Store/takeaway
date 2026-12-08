@@ -720,7 +720,7 @@ impl Render for NotePicker {
             _ => None,
         });
         let dialog_title = crate::i18n::t_resolved("Search notes and pages...", cx);
-        div()
+        let dialog = div()
             .id("open-note-dialog")
             .a11y_dialog(dialog_title.text)
             .absolute()
@@ -770,6 +770,7 @@ impl Render for NotePicker {
                                 )
                             }),
                     ),
-            )
+            );
+        crate::ui::motion::fade("open-note-fade", dialog)
     }
 }

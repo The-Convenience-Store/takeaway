@@ -213,7 +213,8 @@ impl OnboardingView {
             .unwrap_or_default();
         let title = i18n::t_resolved(title, cx);
         let skip = i18n::t_resolved("Skip for now", cx);
-        div()
+        let step = SharedString::from(format!("onboarding-step-{:?}", self.current));
+        let column = div()
             .w_full()
             .flex()
             .flex_col()
@@ -277,8 +278,8 @@ impl OnboardingView {
                             colors.muted_foreground,
                         )),
                 )
-            })
-            .into_any_element()
+            });
+        crate::ui::motion::enter(step, column)
     }
 
     /// Every step with its number, in a hairline list, so the whole path is visible at once.
