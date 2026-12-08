@@ -32,7 +32,8 @@ use crate::meeting::config::CloudAccess;
 
 /// The token audience of Takeaway's API, unless `TAKEAWAY_AUDIENCE` names another.
 const AUDIENCE: &str = "https://takeaway.theconveniencestore.ai";
-const SCOPE: &str = "takeaway:read takeaway:write takeaway:record offline_access";
+const SCOPE: &str =
+    "takeaway:read takeaway:write takeaway:record google.calendar:read offline_access";
 // `scope:key`, the form the channel secure store takes.
 const TOKENS_KEY: &str = "platform:session";
 /// How long the browser has to come back.
@@ -245,6 +246,19 @@ pub struct Platform {
     /// One sign-in at a time.
     signing_in: Mutex<()>,
     account: watch::Sender<Account>,
+    /// Google's short-lived calendar token and when it runs out, in Unix seconds.
+    google: Mutex<Option<(String, u64)>>,
+}
+
+/// Whether Takeaway can read the person's Google Calendar right now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GoogleCalendar {
+    /// A Google access token that only reads calendars.
+    Token(String),
+    /// Signed in, but no Google Calendar is connected.
+    NotConnected,
+    /// Not signed in, or signed in before Takeaway asked for calendar access.
+    SignIn,
 }
 
 impl Platform {
@@ -261,6 +275,7 @@ impl Platform {
             tokens: Mutex::new(tokens),
             signing_in: Mutex::new(()),
             account: watch::channel(Account::default()).0,
+            google: Mutex::new(None),
         })
     }
 
@@ -407,6 +422,7 @@ impl Platform {
     }
 
     async fn forget(&self) {
+        *self.google.lock().await = None;
         let _ = self.keep(None).await;
         self.account.send_replace(Account::default());
     }
@@ -482,6 +498,69 @@ impl Platform {
         }
         self.forget().await;
         Ok(())
+    }
+
+    /// A Google token for reading calendars, from the platform, kept until a minute before it
+    /// runs out. Meeting data then goes straight from Google to this Mac.
+    pub async fn google_calendar(&self) -> Result<GoogleCalendar> {
+        let mut cached = self.google.lock().await;
+        if let Some((token, expires_at)) = cached.as_ref()
+            && *expires_at > now() + 60
+        {
+            return Ok(GoogleCalendar::Token(token.clone()));
+        }
+        let Ok(access) = self.access_token().await else {
+            return Ok(GoogleCalendar::SignIn);
+        };
+        let url = self
+            .config
+            .issuer
+            .join("/google/calendar-token")
+            .map_err(|_| failure("Invalid sign-in address"))?;
+        let response = self
+            .client
+            .post(url)
+            .bearer_auth(access)
+            .send()
+            .await
+            .map_err(|_| failure("Takeaway couldn't reach its server. Check your connection."))?;
+        #[derive(serde::Deserialize)]
+        struct Granted {
+            access_token: String,
+            expires_at: u64,
+        }
+        match response.status() {
+            status if status.is_success() => {
+                let granted: Granted = response
+                    .json()
+                    .await
+                    .map_err(|_| failure("Takeaway's server sent an answer it couldn't read."))?;
+                *cached = Some((granted.access_token.clone(), granted.expires_at));
+                Ok(GoogleCalendar::Token(granted.access_token))
+            }
+            StatusCode::CONFLICT => {
+                *cached = None;
+                Ok(GoogleCalendar::NotConnected)
+            }
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+                *cached = None;
+                Ok(GoogleCalendar::SignIn)
+            }
+            _ => Err(failure("Google Calendar didn't answer. Try again soon.")),
+        }
+    }
+
+    /// Google rejected the token: it was revoked, so ask the platform again next time.
+    pub async fn forget_google_calendar(&self) {
+        *self.google.lock().await = None;
+    }
+
+    /// Where the person connects a Google Calendar to their account.
+    pub fn google_connect_url(&self) -> Result<Url> {
+        self.config
+            .issuer
+            .join("/google/connect?return=/account/google")
+            .map_err(|_| failure("Invalid sign-in address"))
     }
 
     /// What a hosted provider needs: a fresh token, and what the plan has left.
@@ -827,6 +906,55 @@ mod tests {
             "the sign-in is forgotten"
         );
         assert!(!platform.account().signed_in());
+    }
+
+    #[tokio::test]
+    async fn the_google_calendar_token_is_cached_and_refusals_say_what_to_do() {
+        let server = MockServer::start().await;
+        let store = Arc::new(MemoryStore::default());
+        *store.0.lock().unwrap() = Some(
+            serde_json::json!({ "access_token": "ours", "expires_at": now() + 3600 }).to_string(),
+        );
+        let platform = platform(&server, store).await;
+        let granted = Mock::given(method("POST"))
+            .and(path("/google/calendar-token"))
+            .and(header("authorization", "Bearer ours"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({ "access_token": "google", "expires_at": now() + 3600 }),
+            ))
+            .expect(1)
+            .mount_as_scoped(&server)
+            .await;
+        for _ in 0..2 {
+            assert_eq!(
+                platform.google_calendar().await.unwrap(),
+                GoogleCalendar::Token("google".into())
+            );
+        }
+        drop(granted);
+
+        // Google refused the token, so the next call asks the platform, which says it's gone.
+        platform.forget_google_calendar().await;
+        let gone = Mock::given(method("POST"))
+            .and(path("/google/calendar-token"))
+            .respond_with(ResponseTemplate::new(409))
+            .mount_as_scoped(&server)
+            .await;
+        assert_eq!(
+            platform.google_calendar().await.unwrap(),
+            GoogleCalendar::NotConnected
+        );
+        drop(gone);
+        // A token from before Takeaway asked for calendar access means signing in again.
+        Mock::given(method("POST"))
+            .and(path("/google/calendar-token"))
+            .respond_with(ResponseTemplate::new(403))
+            .mount(&server)
+            .await;
+        assert_eq!(
+            platform.google_calendar().await.unwrap(),
+            GoogleCalendar::SignIn
+        );
     }
 
     #[tokio::test]

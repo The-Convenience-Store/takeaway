@@ -48,7 +48,13 @@ impl ConnectionSyncIssues {
 pub struct CalendarService {
     page: Arc<Mutex<(Scope, usize)>>,
     sync_issues: Arc<Mutex<BTreeMap<String, ConnectionSyncIssues>>>,
+    /// The platform sign-in, which hands out Google Calendar tokens.
+    google: Option<Arc<crate::product::platform::Platform>>,
+    http: reqwest::Client,
 }
+
+/// The one Google connection: the calendars of the Google account linked to the sign-in.
+pub const GOOGLE_CONNECTION: &str = "google";
 
 impl CalendarService {
     pub fn connection_key(provider: CalendarProviderType, connection: &str) -> String {
@@ -282,6 +288,88 @@ impl CalendarService {
         Self {
             page: Arc::new(Mutex::new((Scope::default(), 0))),
             sync_issues: Arc::new(Mutex::new(BTreeMap::new())),
+            google: None,
+            http: reqwest::Client::new(),
+        }
+    }
+
+    pub fn with_google(mut self, platform: Arc<crate::product::platform::Platform>) -> Self {
+        self.google = Some(platform);
+        self
+    }
+
+    /// Whether a Google Calendar is connected to the signed-in account.
+    pub async fn google_calendar(&self) -> Result<crate::product::platform::GoogleCalendar> {
+        match &self.google {
+            Some(platform) => platform.google_calendar().await,
+            None => Ok(crate::product::platform::GoogleCalendar::SignIn),
+        }
+    }
+
+    /// Where to send the person to connect a Google Calendar.
+    pub fn google_connect_url(&self) -> Option<reqwest::Url> {
+        self.google
+            .as_ref()
+            .and_then(|platform| platform.google_connect_url().ok())
+    }
+
+    /// Every page of a Google Calendar API list, read with a fresh token.
+    async fn google_pages(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+        cancel: &CancellationToken,
+    ) -> Result<Vec<Value>> {
+        use crate::product::platform::GoogleCalendar;
+        let Some(platform) = &self.google else {
+            return Err(failure("Sign in to read Google Calendar."));
+        };
+        let GoogleCalendar::Token(token) = platform.google_calendar().await? else {
+            return Err(failure("Google Calendar isn't connected."));
+        };
+        let url = format!("{}{path}", takeaway_calendar::google::API);
+        let mut pages = Vec::new();
+        let mut next: Option<String> = None;
+        loop {
+            if cancel.is_cancelled() {
+                return Err(ServiceError::Cancelled);
+            }
+            let mut address = reqwest::Url::parse(&url)
+                .map_err(|_| failure("Invalid Google Calendar address"))?;
+            {
+                let mut pairs = address.query_pairs_mut();
+                for (key, value) in query {
+                    pairs.append_pair(key, value);
+                }
+                if let Some(next) = &next {
+                    pairs.append_pair("pageToken", next);
+                }
+            }
+            let response = self
+                .http
+                .get(address)
+                .bearer_auth(&token)
+                .send()
+                .await
+                .map_err(|_| failure("Takeaway couldn't reach Google Calendar."))?;
+            if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+                // Revoked: the next sync asks the platform, which then says it's gone.
+                platform.forget_google_calendar().await;
+                return Err(failure("Google Calendar access ended. Connect it again."));
+            }
+            if !response.status().is_success() {
+                return Err(failure("Google Calendar didn't answer. Try again soon."));
+            }
+            let page: Value = response
+                .json()
+                .await
+                .map_err(|_| failure("Google Calendar sent an answer Takeaway couldn't read."))?;
+            next = page["nextPageToken"].as_str().map(str::to_owned);
+            pages.push(page);
+            // shortcut: stops after 20 pages (50k events), far past a month of any calendar.
+            if next.is_none() || pages.len() >= 20 {
+                return Ok(pages);
+            }
         }
     }
 
@@ -348,9 +436,12 @@ impl CalendarService {
                         .and_then(|row| row["id"].as_str())
                         .map(str::to_owned)
                         .unwrap_or_else(|| Uuid::new_v4().to_string());
-                    let enabled = existing.first().is_some_and(|row| {
-                        row["deleted_at"].is_null() && row["enabled"].as_i64() == Some(1)
-                    });
+                    // A calendar seen before keeps its switch; a new primary calendar starts on,
+                    // so connecting Google needs no further setup.
+                    let enabled = match existing.first() {
+                        Some(row) => row["deleted_at"].is_null() && row["enabled"].as_i64() == Some(1),
+                        None => calendar.is_primary == Some(true),
+                    };
                     statements.push(DbStatement {
                         expected_rows_affected: None,
                         sql: "INSERT INTO calendars (id,tracking_id_calendar,name,enabled,provider,source,color,connection_id) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,source=excluded.source,color=excluded.color,enabled=excluded.enabled,connection_id=excluded.connection_id,deleted_at=NULL,updated_at=strftime('%Y-%m-%dT%H:%M:%SZ','now')".into(),
@@ -538,6 +629,15 @@ impl CalendarService {
         if cancel.is_cancelled() {
             return Err(ServiceError::Cancelled);
         }
+        if provider == CalendarProviderType::Google {
+            let pages = self
+                .google_pages("/users/me/calendarList", &[], &cancel)
+                .await?;
+            return Ok(pages
+                .iter()
+                .flat_map(takeaway_calendar::google::calendars_from_json)
+                .collect());
+        }
         takeaway_calendar::list_calendars(provider).map_err(failure)
     }
 
@@ -549,6 +649,24 @@ impl CalendarService {
     ) -> Result<Vec<CalendarEvent>> {
         if cancel.is_cancelled() {
             return Err(ServiceError::Cancelled);
+        }
+        if provider == CalendarProviderType::Google {
+            let calendar = filter.calendar_tracking_id;
+            let path = format!(
+                "/calendars/{}/events",
+                url::form_urlencoded::byte_serialize(calendar.as_bytes()).collect::<String>()
+            );
+            let query = [
+                ("timeMin", filter.from.to_rfc3339()),
+                ("timeMax", filter.to.to_rfc3339()),
+                ("singleEvents", "true".to_owned()),
+                ("maxResults", "2500".to_owned()),
+            ];
+            let pages = self.google_pages(&path, &query, &cancel).await?;
+            return Ok(pages
+                .iter()
+                .flat_map(|page| takeaway_calendar::google::events_from_json(&calendar, page))
+                .collect());
         }
         takeaway_calendar::list_events(provider, filter).map_err(failure)
     }

@@ -310,6 +310,7 @@ impl LocalServices {
                         id,
                         match provider {
                             CalendarProviderType::Apple => "Apple Calendar",
+                            CalendarProviderType::Google => "Google Calendar",
                         },
                         "Connect your calendar to see upcoming meetings",
                     ));
@@ -700,12 +701,14 @@ fn permission_rows(permissions: &NativePermissions) -> Vec<(String, &'static str
 fn provider_id(provider: CalendarProviderType) -> &'static str {
     match provider {
         CalendarProviderType::Apple => "apple",
+        CalendarProviderType::Google => "google",
     }
 }
 
 fn parse_provider(value: &str) -> Result<CalendarProviderType> {
     match value {
         "apple" => Ok(CalendarProviderType::Apple),
+        "google" => Ok(CalendarProviderType::Google),
         _ => Err(failure("Unknown calendar provider")),
     }
 }

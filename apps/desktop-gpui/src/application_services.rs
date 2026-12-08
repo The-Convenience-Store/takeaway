@@ -447,7 +447,10 @@ impl NativeServices {
             host: effects,
             permissions: NativePermissions::new(Arc::new(takeaway_audio_actual::ActualAudio)),
             models,
-            calendar: CalendarService::new(),
+            calendar: match &platform_account {
+                Some(account) => CalendarService::new().with_google(account.platform.clone()),
+                None => CalendarService::new(),
+            },
             developers: DeveloperTools {
                 // The sidecar binary, beside the app's executable.
                 bundled_cli: executable("takeaway-cli"),

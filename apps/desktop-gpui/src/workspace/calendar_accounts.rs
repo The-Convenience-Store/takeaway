@@ -20,6 +20,7 @@ use super::mutations::failure;
 use crate::{
     platform::permissions::{Permission, Status},
     product::local::{LocalServices, calendar::CalendarSyncIssue},
+    product::platform::GoogleCalendar,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,6 +42,14 @@ pub trait CalendarAccounts: Send + Sync {
     -> BoxFuture<'static, Result<()>>;
     fn sync_issues(&self) -> BTreeMap<String, CalendarSyncIssue> {
         BTreeMap::new()
+    }
+    /// Whether the signed-in account has a Google Calendar connected.
+    fn google(&self) -> BoxFuture<'static, Result<GoogleCalendar>> {
+        Box::pin(async { Ok(GoogleCalendar::SignIn) })
+    }
+    /// Where to connect a Google Calendar, opened in the browser.
+    fn google_connect_url(&self) -> Option<reqwest::Url> {
+        None
     }
 }
 
@@ -149,11 +158,30 @@ impl CalendarAccounts for HostCalendarAccounts {
             if apple {
                 accounts.push((CalendarProviderType::Apple, "apple".to_owned()));
             }
+            // Offline or not connected: Google simply isn't part of this sync.
+            if let Ok(GoogleCalendar::Token(_)) = calendar.google_calendar().await {
+                accounts.push((
+                    CalendarProviderType::Google,
+                    crate::product::local::calendar::GOOGLE_CONNECTION.to_owned(),
+                ));
+            }
             calendar
                 .sync_accounts(&runtime, accounts, range, cancel)
                 .await
         });
         Box::pin(async move { job?.receive().await })
+    }
+
+    fn google(&self) -> BoxFuture<'static, Result<GoogleCalendar>> {
+        let calendar = self.local.calendar.clone();
+        let job = self
+            .runtime
+            .service(move |_| async move { calendar.google_calendar().await });
+        Box::pin(async move { job?.receive().await })
+    }
+
+    fn google_connect_url(&self) -> Option<reqwest::Url> {
+        self.local.calendar.google_connect_url()
     }
 
     fn sync_issues(&self) -> BTreeMap<String, CalendarSyncIssue> {

@@ -24,6 +24,7 @@ use super::{
     resource_list::{dialog_button, glass_dialog, modal},
 };
 use crate::product::local::calendar::CalendarSyncIssue;
+use crate::product::platform::GoogleCalendar;
 use crate::ui::a11y::Accessible;
 use crate::ui::theme::{Theme, radius, theme};
 
@@ -33,26 +34,34 @@ pub enum CalendarSidebarEvent {
     Connect,
 }
 
-/// The calendars this computer reads through the system calendar store.
+/// Where calendars come from: the Mac's calendar store, and the Google account linked to the
+/// sign-in.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Provider {
     Apple,
+    Google,
 }
 
 impl Provider {
     fn id(self) -> &'static str {
-        "apple"
+        match self {
+            Self::Apple => "apple",
+            Self::Google => "google",
+        }
     }
 
     fn name(self) -> &'static str {
-        "Apple Calendar"
+        match self {
+            Self::Apple => "Apple Calendar",
+            Self::Google => "Google Calendar",
+        }
     }
 
     pub fn visible() -> &'static [Self] {
         if cfg!(target_os = "macos") {
-            &[Self::Apple]
+            &[Self::Google, Self::Apple]
         } else {
-            &[]
+            &[Self::Google]
         }
     }
 }
@@ -277,6 +286,7 @@ pub struct CalendarSidebar {
     apple_access: AppleAccess,
     /// The Calendar permission request is in flight.
     apple_pending: bool,
+    google: GoogleCalendar,
     /// Where the Apple Calendar Reconnect / Disconnect menu is open.
     menu: Option<Point<Pixels>>,
     permission_dialog: bool,
@@ -298,6 +308,7 @@ impl CalendarSidebar {
             pending: HashMap::new(),
             apple_access: AppleAccess::NotDetermined,
             apple_pending: false,
+            google: GoogleCalendar::SignIn,
             menu: None,
             permission_dialog: false,
             sync,
@@ -314,6 +325,7 @@ impl CalendarSidebar {
 
     pub fn activate(&mut self, cx: &mut Context<Self>) {
         self.refresh_apple(cx);
+        self.refresh_google(cx);
         self.watch_cancel.cancel();
         self.watch_cancel = CancellationToken::new();
         let cancel = self.watch_cancel.clone();
@@ -377,6 +389,59 @@ impl CalendarSidebar {
             None if apple_authorized() => AppleAccess::Authorized,
             None => AppleAccess::NotDetermined,
         };
+    }
+
+    fn refresh_google(&mut self, cx: &mut Context<Self>) {
+        let Some(services) = self.services(cx) else {
+            return;
+        };
+        let job = services.google();
+        cx.spawn(async move |this, cx| {
+            let google = job.await;
+            let _ = this.update(cx, |this, cx| {
+                // Offline keeps what was known rather than offering to connect again.
+                if let Ok(google) = google
+                    && this.google != google
+                {
+                    let connected = matches!(google, GoogleCalendar::Token(_));
+                    this.google = google;
+                    if connected {
+                        this.sync.update(cx, |sync, cx| sync.schedule(cx));
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Connecting Google happens in the browser: signing in again when the session predates
+    /// calendar access, otherwise the account's Connect Google Calendar page.
+    fn connect_google(&mut self, cx: &mut Context<Self>) {
+        if self.google == GoogleCalendar::SignIn {
+            if let Some(account) = cx.try_global::<crate::application_services::PlatformAccount>() {
+                let job = account.sign_in();
+                cx.spawn(async move |this, cx| {
+                    let _ = job.await;
+                    let _ = this.update(cx, |this, cx| this.refresh_google(cx));
+                })
+                .detach();
+            }
+            return;
+        }
+        if let Some(url) = self
+            .services(cx)
+            .and_then(|services| services.google_connect_url())
+        {
+            cx.open_url(url.as_str());
+        }
+    }
+
+    fn connected(&self, provider: Provider) -> bool {
+        match provider {
+            Provider::Apple => self.apple_access == AppleAccess::Authorized,
+            Provider::Google => matches!(self.google, GoogleCalendar::Token(_)),
+        }
     }
 
     fn replace(&mut self, calendars: Vec<CalendarRow>) {
@@ -496,8 +561,11 @@ impl CalendarSidebar {
     }
 
     fn click_provider(&mut self, provider: Provider, cx: &mut Context<Self>) {
-        if self.apple_access != AppleAccess::Authorized {
-            self.connect_apple(cx);
+        if !self.connected(provider) {
+            match provider {
+                Provider::Apple => self.connect_apple(cx),
+                Provider::Google => self.connect_google(cx),
+            }
             return;
         }
         if !self.open.remove(&provider) {
@@ -506,9 +574,16 @@ impl CalendarSidebar {
         cx.notify();
     }
 
-    fn provider_icon(provider: Provider) -> gpui::Div {
+    fn provider_icon(provider: Provider, colors: Theme) -> gpui::Div {
         let image = match provider {
-            Provider::Apple => img("workspace/AppleCalendar.png").size(px(20.)),
+            Provider::Apple => img("workspace/AppleCalendar.png")
+                .size(px(20.))
+                .into_any_element(),
+            Provider::Google => svg()
+                .path("editor/GoogleLogo.svg")
+                .size(px(15.))
+                .text_color(colors.foreground)
+                .into_any_element(),
         };
         div()
             .size(px(20.))
@@ -536,9 +611,11 @@ impl CalendarSidebar {
     }
 
     fn provider(&self, provider: Provider, colors: Theme, cx: &mut Context<Self>) -> gpui::Div {
-        let needs_permission = self.apple_access != AppleAccess::Authorized;
+        let needs_permission = !self.connected(provider);
         let open = !needs_permission && self.open.contains(&provider);
-        let has_menu = !self.provider_menu(cx).is_empty();
+        // Google is disconnected from the account page, so only Apple has a menu here.
+        let has_menu = provider == Provider::Apple && !self.provider_menu(cx).is_empty();
+        let pending = provider == Provider::Apple && self.apple_pending;
         let group = SharedString::from(format!("calendar-provider-row:{}", provider.id()));
         let plus = |busy: bool| {
             if busy {
@@ -588,7 +665,7 @@ impl CalendarSidebar {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(Self::provider_icon(provider))
+                            .child(Self::provider_icon(provider, colors))
                             .child(
                                 div()
                                     .min_w_0()
@@ -617,15 +694,20 @@ impl CalendarSidebar {
                                 )
                                 .a11y_button(connect.0)
                                 .a11y_language(connect.1)
-                                .when(self.apple_pending, |button| button.opacity(0.5))
-                                .child(plus(self.apple_pending))
+                                .when(pending, |button| button.opacity(0.5))
+                                .child(plus(pending))
                                 .on_click(cx.listener(
-                                    |this, _, _, cx| {
+                                    move |this, _, _, cx| {
                                         cx.stop_propagation();
-                                        this.connect_apple(cx);
+                                        match provider {
+                                            Provider::Apple => this.connect_apple(cx),
+                                            Provider::Google => this.connect_google(cx),
+                                        }
                                     },
                                 )),
                             )
+                        } else if !has_menu {
+                            row
                         } else {
                             let actions =
                                 crate::i18n::t_resolved("Open calendar account actions", cx);
