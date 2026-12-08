@@ -20,7 +20,7 @@ use crate::{
     product::settings::{self, Snapshot},
 };
 
-const REMINDER_WINDOW: chrono::TimeDelta = chrono::TimeDelta::minutes(5);
+const REMINDER_WINDOW: chrono::TimeDelta = chrono::TimeDelta::minutes(2);
 const REMINDER_TTL: chrono::TimeDelta = chrono::TimeDelta::minutes(10);
 const BRIEF: Duration = Duration::from_secs(15);
 
@@ -375,7 +375,7 @@ mod tests {
     }
 
     #[test]
-    fn event_reminders_fire_once_inside_five_minutes_and_rearm_for_a_moved_start() {
+    fn event_reminders_fire_once_inside_two_minutes_and_rearm_for_a_moved_start() {
         let now = Utc::now();
         let event = ReminderEvent {
             id: "event-1".into(),
@@ -385,7 +385,7 @@ mod tests {
         };
         let far = ReminderEvent {
             id: "event-2".into(),
-            start: now + chrono::TimeDelta::minutes(6),
+            start: now + chrono::TimeDelta::minutes(3),
             ..event.clone()
         };
         let mut reminders = Reminders::default();
@@ -396,7 +396,7 @@ mod tests {
         assert!(due[0].action_menu.is_some());
         assert!(reminders.due(std::slice::from_ref(&event), now).is_empty());
         let moved = ReminderEvent {
-            start: event.start + chrono::TimeDelta::minutes(1),
+            start: event.start + chrono::TimeDelta::seconds(30),
             ..event
         };
         assert_eq!(reminders.due(&[moved], now).len(), 1);

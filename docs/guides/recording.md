@@ -29,7 +29,7 @@ If the live transcript is paused, Takeaway tells you why. Your audio is still be
 
 ## Calendar events
 
-With **Event notifications** turned on in **Settings** under **Notifications**, Takeaway reminds you in the five minutes before a calendar event starts. The reminder has a **Join & record** button for events with a meeting link, and a **Start recording** button for events without one. **Open meeting** opens the call without recording. The note takes the event's name.
+With **Event notifications** turned on in **Settings** under **Notifications**, Takeaway reminds you two minutes before a calendar event starts. The reminder has a **Join & record** button for events with a meeting link, and a **Start recording** button for events without one. **Open meeting** opens the call without recording. The note takes the event's name.
 
 **Settings** under **Meetings** has three switches for this.
 
