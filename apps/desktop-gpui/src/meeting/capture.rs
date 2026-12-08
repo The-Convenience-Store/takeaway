@@ -4817,13 +4817,7 @@ async fn start(
             report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
             return Err(error);
         }
-        if config.retention == Retention::Never
-            && config.params.transcription_mode == takeaway_listener_core::TranscriptionMode::Batch
-        {
-            let error = ServiceError::Unsupported("This provider needs saved audio for batch transcription. Choose a live provider for Don’t save.".into());
-            report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
-            return Err(error);
-        }
+        // Don't save keeps the recording only until it is transcribed after the meeting.
         config.params.retain_audio = Some(config.retention != Retention::Never);
         let transcript: Arc<str> = uuid::Uuid::new_v4().to_string().into();
         let activity = match activities.acquire(session.clone()) {

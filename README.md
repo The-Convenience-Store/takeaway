@@ -38,10 +38,10 @@ Everything in the app runs on your Mac with an on-device model or your own provi
 | Feature | With no account | Signed in |
 | --- | --- | --- |
 | Record a meeting, with no bot in the call | Yes | Yes |
-| Live transcript | On-device model or your own key | Hosted, within your plan |
+| Transcript after the meeting, with speakers | On-device model or your own key | Hosted, within your plan |
 | Clean copy | Yes, made on your Mac | Yes |
 | Summary and chat about a meeting | On-device model or your own key | Hosted, within your plan |
-| Search, folders, templates, automations, dictation | Yes | Yes |
+| Search, folders, templates, dictation | Yes | Yes |
 | Export to Markdown, PDF and Word | Yes | Yes |
 | Apple Calendar | Yes | Yes |
 | CLI and MCP server for your AI agent | Yes | Yes |
@@ -75,7 +75,7 @@ pnpm install --frozen-lockfile && pnpm -F @takeaway/api typecheck && pnpm -F @ta
 | Path | What it is |
 | --- | --- |
 | `apps/desktop-gpui/` | The Mac app (Rust, GPUI). Its [README](apps/desktop-gpui/README.md) covers profiles, tests and packaging |
-| `apps/takeaway-api/` | Takeaway's API on Cloudflare Workers: token checks, live transcription relay, usage metering |
+| `apps/takeaway-api/` | Takeaway's API on Cloudflare Workers: token checks, transcription of finished recordings, usage metering |
 | `apps/cli/` | Command-line tool and MCP server for AI agents |
 | `crates/` | Shared Rust code: audio capture, transcription, storage, export |
 | `packages/design-system/` | The design tokens and fonts |

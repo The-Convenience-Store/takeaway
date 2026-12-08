@@ -1,7 +1,7 @@
 ---
 title: Recording a meeting
 order: 20
-summary: Start and stop a recording, follow the live transcript, and let your calendar or meeting detection start it for you.
+summary: Start and stop a recording, get the transcript when the meeting ends, and let your calendar or meeting detection start it for you.
 ---
 
 ## No bot joins the call
@@ -19,13 +19,13 @@ You can also set a keyboard shortcut that starts a recording from any app. Open 
 
 Press **Stop** at the top of the note.
 
-## Follow the live transcript
+## The transcript arrives when the meeting ends
 
-Words appear while people speak. The note opens on **My notes** so you can type your own notes at the same time. Open **Full transcript** to read along.
+Takeaway records during the call and transcribes the recording as soon as you stop, with who said what. The note opens on **My notes** so you can type your own notes while you talk.
 
-With **Show floating bar** turned on in **Settings** under **Meetings**, a small bar stays on screen and shows the latest lines.
+With **Show the recording bar** turned on in **Settings** under **Meetings**, a small bar stays on screen so you can see Takeaway is recording and stop it in one click.
 
-If the live transcript is paused, Takeaway tells you why. Your audio is still being saved, and the missing part is filled in from the recording.
+With **Don't save** chosen for recordings, the audio is kept only until it is transcribed, then deleted.
 
 ## Calendar events
 

@@ -1615,22 +1615,9 @@ async fn dont_save_retry_over_discarded_retained_archive_keeps_catalog_status_di
         .await
         .unwrap()
         .unwrap();
+    // Words arrive only after Stop, once the recording is transcribed.
     tokio::time::timeout(std::time::Duration::from_secs(40), async {
-        loop {
-            let loaded = fixture
-                .store
-                .load(fixture.session.clone(), CancellationToken::new())
-                .unwrap()
-                .receive()
-                .await
-                .unwrap();
-            if loaded
-                .transcripts
-                .iter()
-                .any(|t| t.words.iter().any(|w| w.text.trim() == "résumé"))
-            {
-                break;
-            }
+        while capture.take_update(0).amplitude == (0, 0) {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
     })
@@ -2314,7 +2301,16 @@ async fn healthy_retry_stop_finalizes_immediately_without_waiting_on_slow_inheri
     let entered_tx = Arc::new(std::sync::Mutex::new(Some(entered_tx)));
     let services = fixture.providers(&server.url);
     let start = services.start_resolver();
-    let slow_recovery: super::recovery::RecoveryResolver = Arc::new(move |_, _| {
+    let batch_recovery = services.recovery_resolver();
+    let inherited_prefix = format!("{inherited_started}-");
+    let slow_recovery: super::recovery::RecoveryResolver = Arc::new(move |session, path| {
+        if !path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with(&inherited_prefix))
+        {
+            return batch_recovery(session, path);
+        }
         if let Some(tx) = entered_tx.lock().unwrap().take() {
             let _ = tx.send(());
         }
@@ -2341,25 +2337,11 @@ async fn healthy_retry_stop_finalizes_immediately_without_waiting_on_slow_inheri
         .await
         .unwrap()
         .unwrap();
-    // Wait until both the live retry has persisted words and background inherited repair is
-    // actively blocked inside the slow request.
+    // Wait until the retry has recorded audio and background inherited repair is actively blocked
+    // inside the slow request.
     tokio::time::timeout(std::time::Duration::from_secs(40), async {
         entered_rx.await.unwrap();
-        loop {
-            let loaded = fixture
-                .store
-                .load(fixture.session.clone(), CancellationToken::new())
-                .unwrap()
-                .receive()
-                .await
-                .unwrap();
-            if loaded
-                .transcripts
-                .iter()
-                .any(|t| t.words.iter().any(|w| w.text.trim() == "résumé"))
-            {
-                break;
-            }
+        while capture.take_update(0).amplitude == (0, 0) {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
     })
@@ -2421,152 +2403,7 @@ async fn healthy_retry_stop_finalizes_immediately_without_waiting_on_slow_inheri
         transcript[0]["words_json"]
             .as_str()
             .unwrap()
-            .contains("résumé")
-    );
-    drop(capture);
-    fixture.close().await;
-}
-
-#[tokio::test]
-async fn retry_stop_finalizes_current_capture_when_inherited_repair_fails() {
-    let _lock = super::capture::CAPTURE_TEST_LOCK.lock().await;
-    let fixture = Fixture::new().await;
-    let server = provider_fixture().await;
-    fixture
-        .setting("current_stt_provider", json!("deepgram"))
-        .await;
-    fixture.setting("current_stt_model", json!("nova-3")).await;
-    fixture.setting("spoken_languages", json!("[\"en\"]")).await;
-    fixture
-        .setting("ai_provider:stt:deepgram", json!({"base_url":server.url}))
-        .await;
-
-    let directory =
-        super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
-    let chunks = directory.join("audio-recovery");
-    std::fs::create_dir_all(&chunks).unwrap();
-    let inherited_started: i64 = 1_764_149_100_000;
-    let inherited: Arc<str> = uuid::Uuid::new_v4().to_string().into();
-    fixture
-        .sql(
-            "INSERT INTO transcripts (id, session_id, started_at_ms, source) VALUES (?, ?, ?, 'live_capture')",
-            vec![json!(inherited), json!(fixture.session), json!(inherited_started)],
-        )
-        .await;
-    let inherited_chunk = chunks.join(format!("{inherited_started}-0-1000-0.mp3"));
-    silent_chunk(&inherited_chunk);
-    let key = format!("capture_lifecycle_pending:{}", fixture.session.0);
-    fixture
-        .setting(
-            &key,
-            json!({
-                "version": 1,
-                "sessionId": fixture.session,
-                "transcriptId": inherited,
-                "retainAudio": true,
-                "startedAt": inherited_started,
-                "createdAt": "2026-11-26T00:00:00Z",
-                "ownerUserId": "",
-                "memo": "",
-                "provider": "deepgram",
-                "model": "nova-3",
-            }),
-        )
-        .await;
-
-    let services = fixture.providers(&server.url);
-    let start = services.start_resolver();
-    let recovery: super::recovery::RecoveryResolver =
-        Arc::new(|_, _| Box::pin(async { Err(super::model::failure("no words")) }));
-    let capture = super::capture::CaptureService::spawn(
-        fixture.runtime.clone(),
-        Arc::new(takeaway_audio_mock::MockAudio::new(1)),
-        Arc::new(FixtureStorage(fixture.directory.clone())),
-        Arc::new(move |session| {
-            let start = start.clone();
-            let recovery = recovery.clone();
-            Box::pin(async move {
-                let mut config = start(session).await?;
-                config.recovery = Some(recovery);
-                Ok(config)
-            })
-        }),
-    )
-    .unwrap();
-    capture
-        .start(fixture.session.clone())
-        .unwrap()
-        .await
-        .unwrap()
-        .unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(40), async {
-        loop {
-            let loaded = fixture
-                .store
-                .load(fixture.session.clone(), CancellationToken::new())
-                .unwrap()
-                .receive()
-                .await
-                .unwrap();
-            if loaded
-                .transcripts
-                .iter()
-                .any(|t| t.words.iter().any(|w| w.text.trim() == "résumé"))
-            {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .unwrap();
-    capture.stop().unwrap().await.unwrap().unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(40), async {
-        loop {
-            let update = capture.take_update(0);
-            assert_ne!(
-                update.phase,
-                super::capture::Phase::Failed,
-                "{:?}",
-                update.error
-            );
-            if update.phase == super::capture::Phase::Idle {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .unwrap();
-    let update = capture.take_update(0);
-    assert_eq!(update.phase, super::capture::Phase::Idle);
-    assert!(inherited_chunk.exists());
-    let marker: Value = serde_json::from_str(
-        fixture
-            .sql(
-                "SELECT value_json FROM app_settings WHERE id = ?",
-                vec![json!(key)],
-            )
-            .await[0]["value_json"]
-            .as_str()
-            .unwrap(),
-    )
-    .unwrap();
-    let current = marker["transcriptId"].as_str().unwrap();
-    assert_ne!(current, inherited.as_ref());
-    let transcript = fixture
-        .sql(
-            "SELECT ended_at_ms, words_json FROM transcripts WHERE id = ?",
-            vec![json!(current)],
-        )
-        .await;
-    assert_eq!(transcript.len(), 1);
-    assert!(transcript[0]["ended_at_ms"].as_i64().is_some());
-    assert!(
-        transcript[0]["words_json"]
-            .as_str()
-            .unwrap()
-            .contains("résumé")
+            .contains("recovered")
     );
     drop(capture);
     fixture.close().await;
@@ -2647,8 +2484,7 @@ async fn retry_stop_advances_past_a_full_page_of_failed_inherited_chunks() {
             batch_recovery(session, path).await
         })
     });
-    // Use Batch mode so the retry cannot bypass batch repair via live WebSocket words: it must
-    // paginate past all 130 inherited chunks to transcribe its own chunk on Stop.
+    // The retry must paginate past all 130 inherited chunks to transcribe its own chunk on Stop.
     let capture = super::capture::CaptureService::spawn(
         fixture.runtime.clone(),
         Arc::new(takeaway_audio_mock::MockAudio::new(1)),
@@ -2658,7 +2494,6 @@ async fn retry_stop_advances_past_a_full_page_of_failed_inherited_chunks() {
             let recovery = recovery.clone();
             Box::pin(async move {
                 let mut config = start(session).await?;
-                config.params.transcription_mode = takeaway_listener_core::TranscriptionMode::Batch;
                 config.recovery = Some(recovery);
                 Ok(config)
             })
@@ -2818,22 +2653,9 @@ async fn dont_save_retry_over_retained_archive_survives_startup_cleanup() {
     // The recorder must not create `.delete-audio-on-stop` even while the "Don't save" retry is
     // actively recording over an earlier retained archive.
     assert!(!directory.join(".delete-audio-on-stop").exists());
+    // Words arrive only after Stop, once the recording is transcribed.
     tokio::time::timeout(std::time::Duration::from_secs(40), async {
-        loop {
-            let loaded = fixture
-                .store
-                .load(fixture.session.clone(), CancellationToken::new())
-                .unwrap()
-                .receive()
-                .await
-                .unwrap();
-            if loaded
-                .transcripts
-                .iter()
-                .any(|t| t.words.iter().any(|w| w.text.trim() == "résumé"))
-            {
-                break;
-            }
+        while capture.take_update(0).amplitude == (0, 0) {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
     })
@@ -2870,7 +2692,7 @@ async fn dont_save_retry_over_retained_archive_survives_startup_cleanup() {
 }
 
 #[tokio::test]
-async fn native_streaming_capture_saves_transcript_and_releases_dont_save_audio() {
+async fn dont_save_capture_saves_transcript_and_releases_audio() {
     let _lock = super::capture::CAPTURE_TEST_LOCK.lock().await;
     let _ = tracing_subscriber::fmt()
         .with_env_filter("listener_core=debug,speech_client=debug")
@@ -2914,22 +2736,9 @@ async fn native_streaming_capture_saves_transcript_and_releases_dont_save_audio(
         .await
         .unwrap()
         .unwrap();
+    // Words arrive only after Stop, once the recording is transcribed.
     tokio::time::timeout(std::time::Duration::from_secs(40), async {
-        loop {
-            let loaded = fixture
-                .store
-                .load(fixture.session.clone(), CancellationToken::new())
-                .unwrap()
-                .receive()
-                .await
-                .unwrap();
-            if loaded
-                .transcripts
-                .iter()
-                .any(|t| t.words.iter().any(|w| w.text.trim() == "résumé"))
-            {
-                break;
-            }
+        while capture.take_update(0).amplitude == (0, 0) {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
     })
@@ -6944,7 +6753,7 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
     assert_eq!(capture.params.api_key, "paid-token");
     assert_eq!(
         capture.params.effective_transcription_mode(),
-        takeaway_listener_core::TranscriptionMode::Live
+        takeaway_listener_core::TranscriptionMode::Batch
     );
     let batch = services
         .batch(fixture.session.clone(), PathBuf::from("meeting.wav"))
@@ -6967,7 +6776,7 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
     assert_eq!(openai.params.api_key, "byok-key");
     assert_eq!(
         openai.params.effective_transcription_mode(),
-        takeaway_listener_core::TranscriptionMode::Live
+        takeaway_listener_core::TranscriptionMode::Batch
     );
     let openai_batch = services
         .batch(fixture.session.clone(), PathBuf::from("meeting.wav"))
@@ -6978,33 +6787,29 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
         takeaway_listener2_core::BatchProvider::OpenAI
     ));
 
-    for (provider, model, expected_base, expected_mode, expected_adapter) in [
+    for (provider, model, expected_base, expected_adapter) in [
         (
             "elevenlabs",
             "scribe_v3",
             "https://api.elevenlabs.io",
-            takeaway_listener_core::TranscriptionMode::Batch,
             speech_client::AdapterKind::ElevenLabs,
         ),
         (
             "elevenlabs",
             "scribe_v3_live",
             "https://api.elevenlabs.io",
-            takeaway_listener_core::TranscriptionMode::Live,
             speech_client::AdapterKind::ElevenLabs,
         ),
         (
             "assemblyai",
             "assemblyai-stt-3-7",
             "https://api.assemblyai.com",
-            takeaway_listener_core::TranscriptionMode::Batch,
             speech_client::AdapterKind::AssemblyAI,
         ),
         (
             "assemblyai",
             "assemblyai-stt-3-7-realtime",
             "https://api.assemblyai.com",
-            takeaway_listener_core::TranscriptionMode::Live,
             speech_client::AdapterKind::AssemblyAI,
         ),
     ] {
@@ -7015,7 +6820,8 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
         let capture = services.capture(fixture.session.clone()).await.unwrap();
         assert_eq!(capture.params.base_url, expected_base, "{provider}/{model}");
         assert_eq!(
-            capture.params.transcription_mode, expected_mode,
+            capture.params.transcription_mode,
+            takeaway_listener_core::TranscriptionMode::Batch,
             "{provider}/{model}"
         );
         let batch = services
@@ -7030,14 +6836,7 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
         assert_eq!(batch.model.as_deref(), Some(model));
     }
 
-    // 3. On-device Soniqo streaming (both the explicit provider and the "takeaway" provider)
-    let expected_soniqo_live = if takeaway_transcribe_soniqo::SoniqoModel::ParakeetStreaming
-        .supports_live_on_current_platform()
-    {
-        takeaway_listener_core::TranscriptionMode::Live
-    } else {
-        takeaway_listener_core::TranscriptionMode::Batch
-    };
+    // 3. On-device Soniqo streaming model (both the explicit provider and the "takeaway" provider)
     for provider in ["soniqo", "takeaway"] {
         fixture
             .setting("current_stt_provider", json!(provider))
@@ -7052,7 +6851,7 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
         );
         assert_eq!(
             soniqo.params.effective_transcription_mode(),
-            expected_soniqo_live
+            takeaway_listener_core::TranscriptionMode::Batch
         );
         let soniqo_batch = services
             .batch(fixture.session.clone(), PathBuf::from("meeting.wav"))
@@ -7203,7 +7002,7 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
         .await;
     assert!(resolver(fixture.session.clone()).await.is_ok());
 
-    // 8b. Keyless self-hosted NVIDIA Speech NIM resolves without an API key and selects Nvidia live
+    // 8b. Keyless self-hosted NVIDIA Speech NIM resolves without an API key and selects Nvidia
     fixture
         .setting("current_stt_provider", json!("nvidia"))
         .await;
@@ -7224,7 +7023,7 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
     );
     assert_eq!(
         nim.params.transcription_mode,
-        takeaway_listener_core::TranscriptionMode::Live
+        takeaway_listener_core::TranscriptionMode::Batch
     );
     fixture
         .setting("spoken_languages", json!(["en", "de"]))

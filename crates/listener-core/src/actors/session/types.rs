@@ -63,84 +63,16 @@ pub struct SessionConfigUpdate {
     pub speaker_assignments: Vec<IdentityAssignment>,
 }
 
-// The single requested-to-effective transcription mode policy: every capture
-// path (app capture, listener root, direct listener users) resolves
-// through this function, so provider/model/language/platform decisions cannot
-// diverge between layers.
+// The single transcription mode policy: every capture path (app capture, listener root,
+// direct listener users) resolves through this function. Takeaway records during the meeting
+// and transcribes the recording when it ends, with every provider and on every plan.
 pub fn resolve_transcription_mode(
-    requested: TranscriptionMode,
-    base_url: &str,
-    model: &str,
-    languages: &[takeaway_language::Language],
+    _requested: TranscriptionMode,
+    _base_url: &str,
+    _model: &str,
+    _languages: &[takeaway_language::Language],
 ) -> TranscriptionMode {
-    use speech_client::{AdapterKind, Provider};
-
-    if requested == TranscriptionMode::Batch {
-        return TranscriptionMode::Batch;
-    }
-
-    if let Some(model) = takeaway_transcribe_soniqo::local_model_from_request(base_url, model) {
-        return if model.supports_live_on_current_platform() && model.supports_languages(languages) {
-            TranscriptionMode::Live
-        } else {
-            TranscriptionMode::Batch
-        };
-    }
-
-    if takeaway_transcribe_soniqo::is_local_base_url(base_url) {
-        return TranscriptionMode::Batch;
-    }
-
-    if let Some(model) =
-        takeaway_transcribe_speechanalyzer::local_model_from_request(base_url, model)
-    {
-        return if model.supports_live_on_current_platform() && model.supports_languages(languages) {
-            TranscriptionMode::Live
-        } else {
-            TranscriptionMode::Batch
-        };
-    }
-
-    if takeaway_transcribe_speechanalyzer::is_local_base_url(base_url) {
-        return TranscriptionMode::Batch;
-    }
-
-    let adapter_kind = AdapterKind::from_url_and_languages(base_url, languages, Some(model));
-
-    if adapter_kind == AdapterKind::OpenAI && model != Provider::OpenAI.default_live_model() {
-        return TranscriptionMode::Batch;
-    }
-
-    if adapter_kind == AdapterKind::AssemblyAI
-        && matches!(
-            model,
-            "universal-3-pro" | "universal-3-5-pro" | "assemblyai-stt-3-7"
-        )
-    {
-        return TranscriptionMode::Batch;
-    }
-
-    if adapter_kind == AdapterKind::ElevenLabs
-        && matches!(model, "scribe_v1" | "scribe_v2" | "scribe_v3")
-    {
-        return TranscriptionMode::Batch;
-    }
-
-    if adapter_kind == AdapterKind::GoogleGenerativeAi
-        && !speech_client::GoogleGenerativeAiAdapter::is_live_model(model)
-    {
-        return TranscriptionMode::Batch;
-    }
-
-    if !adapter_kind.has_live_mode() {
-        return TranscriptionMode::Batch;
-    }
-
-    if adapter_kind.is_supported_languages_live(languages, Some(model)) {
-        TranscriptionMode::Live
-    } else {
-        TranscriptionMode::Batch
-    }
+    TranscriptionMode::Batch
 }
 
 impl SessionParams {
@@ -210,190 +142,25 @@ mod tests {
     }
 
     #[test]
-    fn effective_transcription_mode_by_provider_and_model() {
-        let soniqo_loopback_expected = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-            TranscriptionMode::Live
-        } else {
-            TranscriptionMode::Batch
-        };
-
-        for (base_url, model, mode, languages, expected, label) in [
-            (
-                takeaway_transcribe_soniqo::LOCAL_BASE_URL,
-                "soniqo-parakeet-streaming",
-                TranscriptionMode::Batch,
-                vec![],
-                TranscriptionMode::Batch,
-                "explicit batch is kept",
-            ),
-            (
-                takeaway_transcribe_soniqo::LOCAL_BASE_URL,
-                "soniqo-parakeet-batch",
-                TranscriptionMode::Live,
-                vec![],
-                TranscriptionMode::Batch,
-                "soniqo batch models forced to batch",
-            ),
-            (
-                "http://localhost:50060/v1",
-                "soniqo-parakeet-streaming",
-                TranscriptionMode::Live,
-                vec![],
-                soniqo_loopback_expected,
-                "soniqo loopback base url",
-            ),
+    fn every_capture_records_then_transcribes() {
+        for (base_url, model, requested) in [
             (
                 takeaway_transcribe_soniqo::LOCAL_BASE_URL,
                 "soniqo-parakeet-streaming",
                 TranscriptionMode::Live,
-                vec![takeaway_language::ISO639::Ko.into()],
-                TranscriptionMode::Batch,
-                "soniqo live rejected for unsupported language",
             ),
             (
                 "https://api.openai.com/v1",
                 "gpt-live-transcribe",
                 TranscriptionMode::Live,
-                vec![],
-                TranscriptionMode::Live,
-                "openai live model stays live",
             ),
-            (
-                "https://api.openai.com/v1",
-                "whisper-1",
-                TranscriptionMode::Live,
-                vec![],
-                TranscriptionMode::Batch,
-                "openai batch models forced to batch",
-            ),
-            (
-                "https://api.assemblyai.com",
-                "assemblyai-stt-3-7",
-                TranscriptionMode::Live,
-                vec![],
-                TranscriptionMode::Batch,
-                "assemblyai stt 3.7 batch model forced to batch",
-            ),
-            (
-                "https://api.assemblyai.com",
-                "assemblyai-stt-3-7-realtime",
-                TranscriptionMode::Live,
-                vec![takeaway_language::ISO639::Ko.into()],
-                TranscriptionMode::Live,
-                "assemblyai stt 3.7 realtime stays live for expanded languages",
-            ),
-            (
-                "https://api.assemblyai.com",
-                "assemblyai-stt-3-7-realtime",
-                TranscriptionMode::Live,
-                vec![takeaway_language::ISO639::Th.into()],
-                TranscriptionMode::Batch,
-                "assemblyai stt 3.7 realtime falls back to batch for batch-only languages",
-            ),
-            (
-                "https://api.assemblyai.com",
-                "universal-3-5-pro",
-                TranscriptionMode::Live,
-                vec![],
-                TranscriptionMode::Batch,
-                "assemblyai batch model forced to batch",
-            ),
-            (
-                "https://api.assemblyai.com",
-                "universal-3-6-pro-realtime",
-                TranscriptionMode::Live,
-                vec![takeaway_language::ISO639::Ko.into()],
-                TranscriptionMode::Live,
-                "assemblyai universal-3-6-pro-realtime stays live for expanded languages",
-            ),
-            (
-                "https://api.assemblyai.com",
-                "universal-3-5-pro-realtime",
-                TranscriptionMode::Live,
-                vec![takeaway_language::ISO639::Ko.into()],
-                TranscriptionMode::Batch,
-                "assemblyai universal-3-5-pro-realtime falls back to batch for korean",
-            ),
-            (
-                "https://api.elevenlabs.io/v1",
-                "scribe_v3",
-                TranscriptionMode::Live,
-                vec![],
-                TranscriptionMode::Batch,
-                "elevenlabs scribe_v3 forced to batch",
-            ),
-            (
-                "https://api.elevenlabs.io/v1",
-                "scribe_v3_live",
-                TranscriptionMode::Live,
-                vec![],
-                TranscriptionMode::Live,
-                "elevenlabs scribe_v3_live stays live",
-            ),
-            (
-                "https://api.elevenlabs.io/v1",
-                "scribe_v2",
-                TranscriptionMode::Live,
-                vec![],
-                TranscriptionMode::Batch,
-                "elevenlabs scribe_v2 forced to batch",
-            ),
-            (
-                "https://api.elevenlabs.io/v1",
-                "scribe_v2_realtime",
-                TranscriptionMode::Live,
-                vec![],
-                TranscriptionMode::Live,
-                "elevenlabs scribe_v2_realtime stays live",
-            ),
-            (
-                "https://generativelanguage.googleapis.com/v1beta",
-                "gemini-3.5-transcribe-live",
-                TranscriptionMode::Live,
-                vec![],
-                TranscriptionMode::Live,
-                "gemini transcribe live stays live",
-            ),
-            (
-                "https://generativelanguage.googleapis.com/v1beta",
-                "gemini-3.5-transcribe",
-                TranscriptionMode::Live,
-                vec![],
-                TranscriptionMode::Batch,
-                "gemini file model forced to batch",
-            ),
-            (
-                "https://api.groq.com/openai/v1",
-                "whisper-large-v3",
-                TranscriptionMode::Live,
-                vec![],
-                TranscriptionMode::Batch,
-                "adapters without live mode forced to batch",
-            ),
-            (
-                "https://api.deepgram.com/v1",
-                "nova-3-general",
-                TranscriptionMode::Live,
-                vec![],
-                TranscriptionMode::Live,
-                "realtime providers stay live",
-            ),
-            (
-                takeaway_transcribe_soniqo::LOCAL_BASE_URL,
-                "missing-model",
-                TranscriptionMode::Live,
-                vec![],
-                TranscriptionMode::Batch,
-                "invalid soniqo model defaults to batch",
-            ),
+            ("https://api.deepgram.com/v1", "nova-3", TranscriptionMode::Live),
+            ("https://api.soniox.com", "stt-rt-v6", TranscriptionMode::Batch),
         ] {
-            let mut params = session_params(base_url, model, mode);
-            params.languages = languages;
-
             assert_eq!(
-                params.effective_transcription_mode(),
-                expected,
-                "case: {label}"
+                resolve_transcription_mode(requested, base_url, model, &[]),
+                TranscriptionMode::Batch,
+                "{base_url} {model}"
             );
         }
     }
