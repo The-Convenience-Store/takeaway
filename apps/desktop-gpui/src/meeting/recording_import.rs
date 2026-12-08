@@ -241,6 +241,7 @@ mod tests {
         assert_eq!(job[0]["processing_status"], "done");
         assert_eq!(job[0]["file_path"], "");
         assert!(!staged.exists());
-        std::fs::remove_dir_all(directory).unwrap();
+        // The database may still be closing its files; the folder is temporary either way.
+        let _ = std::fs::remove_dir_all(directory);
     }
 }
