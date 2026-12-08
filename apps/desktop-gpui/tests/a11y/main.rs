@@ -106,7 +106,7 @@ impl Harness {
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(Bounds::new(
                         point(px(0.), px(0.)),
-                        size(px(910.), px(600.)),
+                        size(px(1080.), px(720.)),
                     ))),
                     focus: false,
                     show: false,

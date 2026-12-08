@@ -205,7 +205,7 @@ impl WindowIdentity {
 
     pub fn options(&self, restored_logical: Option<Frame>, cx: &App) -> Result<WindowOptions> {
         let (width, height, minimum, kind) = match self {
-            Self::Main => (910.0, 600.0, (500.0, 500.0), WindowKind::Normal),
+            Self::Main => (1080.0, 720.0, (500.0, 500.0), WindowKind::Normal),
             Self::Note(_) => (720.0, 820.0, (420.0, 500.0), WindowKind::Normal),
             Self::Composer => (640.0, 180.0, (400.0, 120.0), WindowKind::Floating),
             Self::FloatingBar => (320.0, 64.0, (280.0, 64.0), WindowKind::PopUp),

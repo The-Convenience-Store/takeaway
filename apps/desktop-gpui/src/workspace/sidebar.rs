@@ -196,7 +196,83 @@ pub(super) fn floating_panel_body(colors: Theme) -> gpui::Div {
         .flex_col()
 }
 
+/// Every part of the app is one click from the sidebar: sections above the notes, settings below.
+const NAV: [(&str, &str, &str); 5] = [
+    ("calendar", "Calendar", "workspace/Calendar04Icon.svg"),
+    ("folders", "Folders", "workspace/Folder01Icon.svg"),
+    ("templates", "Templates", "workspace/FileTextIcon.svg"),
+    ("contacts", "Contacts", "workspace/UsersIcon.svg"),
+    ("automations", "Automations", "workspace/ZapIcon.svg"),
+];
+const FOOTER: [(&str, &str, &str); 2] = [
+    ("developers", "Coding agents", "product/CodeIcon.svg"),
+    ("app", "Settings", "product/Settings02Icon.svg"),
+];
+
+fn nav_row(id: String, icon: &'static str, colors: Theme) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(gpui::ElementId::Name(id.into()))
+        .h(px(30.))
+        .mx_1()
+        .px_2()
+        .rounded(radius::CONTROL)
+        .flex()
+        .items_center()
+        .gap_2()
+        .text_sm()
+        .line_height(px(20.))
+        .text_color(colors.foreground)
+        .cursor_pointer()
+        .hover(|style| style.bg(colors.accent))
+        .child(
+            svg()
+                .path(icon)
+                .size(px(15.))
+                .flex_shrink_0()
+                .text_color(colors.muted_foreground),
+        )
+}
+
 impl WorkspaceView {
+    fn nav_rows(
+        &self,
+        rows: &[(&'static str, &'static str, &'static str)],
+        colors: Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        div()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .py_1()
+            .children(rows.iter().map(|&(section, label, icon)| {
+                let label = crate::i18n::t_resolved(label, cx);
+                nav_row(format!("sidebar-nav-{section}"), icon, colors)
+                    .a11y_button(label.text)
+                    .a11y_language(label.locale)
+                    .child(label.text)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let route = if section == "contacts" {
+                            super::navigation::Route::Contacts
+                        } else {
+                            super::navigation::Route::settings(section)
+                        };
+                        this.open_route(route, false, cx)
+                    }))
+            }))
+    }
+
+    pub(super) fn sidebar_nav(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+        self.nav_rows(&NAV, theme(window), cx)
+    }
+
+    pub(super) fn sidebar_footer(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+        let colors = theme(window);
+        self.nav_rows(&FOOTER, colors, cx)
+            .border_t_1()
+            .border_color(colors.border)
+    }
+
     pub(super) fn sidebar_header(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let colors = theme(window);
         let view = self.library.read(cx).view();

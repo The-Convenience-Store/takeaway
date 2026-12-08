@@ -34,7 +34,7 @@ use gpui::{
 use takeaway_listener_core::LiveTranscriptSegment;
 use takeaway_transcript::{ChannelProfile, SegmentKey, SegmentWord};
 
-const WINDOW: (f32, f32) = (910., 600.);
+const WINDOW: (f32, f32) = (1080., 720.);
 
 fn main() {
     let Some(out) = std::env::var_os("TAKEAWAY_SCREENS_DIR").map(PathBuf::from) else {

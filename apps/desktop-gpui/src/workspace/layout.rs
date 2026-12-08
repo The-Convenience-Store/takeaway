@@ -232,6 +232,7 @@ impl Render for WorkspaceView {
                 .gap_1()
                 .child(self.sidebar_header(window, cx))
                 .child(super::sidebar::brand_bar(theme(window)))
+                .child(self.sidebar_nav(window, cx))
                 .child(
                     div()
                         .flex_1()
@@ -239,6 +240,7 @@ impl Render for WorkspaceView {
                         .w_full()
                         .child(self.library.clone()),
                 )
+                .child(self.sidebar_footer(window, cx))
         };
         let surface = div()
             .flex_1()
