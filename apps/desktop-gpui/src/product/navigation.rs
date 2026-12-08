@@ -231,13 +231,6 @@ pub const PAGES: &[Page] = &[
             "Webhooks",
         ],
     ),
-    page_entry(
-        "changelog",
-        "Advanced",
-        "Release notes",
-        "workspace/FileTextIcon.svg",
-        &[],
-    ),
 ];
 
 /// Pages that open a workspace view instead of a settings page.

@@ -49,6 +49,7 @@ gpui::actions!(
         Zoom,
         ReportProblem,
         SuggestFeature,
+        WhatsNew,
     ]
 );
 
@@ -63,6 +64,8 @@ pub enum NativeEvent {
     About,
     /// Settings → Privacy, where "Report a problem" previews and sends a report.
     ReportProblem,
+    /// The release notes for this version.
+    WhatsNew,
     /// Quits through the drain and exits.
     Quit,
     DeepLink {
@@ -157,6 +160,8 @@ pub fn app_menus(state: &MenuState) -> Vec<Menu> {
         menu(
             tr("Help"),
             vec![
+                MenuItem::action(tr("What's new"), WhatsNew),
+                MenuItem::separator(),
                 MenuItem::action(tr("Report a problem"), ReportProblem),
                 MenuItem::action(tr("Suggest a feature"), SuggestFeature),
             ],
@@ -540,7 +545,11 @@ impl NativeEvents {
         cx.on_action(|_: &Paste, cx| replay(cx, "cmd-v"));
         cx.on_action(|_: &SelectAll, cx| replay(cx, "cmd-a"));
         let events = self.clone();
-        cx.on_action(move |_: &ReportProblem, _| events.send(NativeEvent::ReportProblem));
+        cx.on_action({
+            let events = events.clone();
+            move |_: &ReportProblem, _| events.send(NativeEvent::ReportProblem)
+        });
+        cx.on_action(move |_: &WhatsNew, _| events.send(NativeEvent::WhatsNew));
         cx.on_action(|_: &SuggestFeature, cx| cx.open_url(FEEDBACK_URL));
         cx.bind_keys(menu_bindings());
         #[cfg(not(target_os = "macos"))]

@@ -338,14 +338,10 @@ mod tests {
             ["All notes", "Roadmap review"]
         );
         let settings = rows(&library(), &[], "settings");
-        assert_eq!(settings.iter().filter(|row| row.selectable()).count(), 17);
+        assert_eq!(settings.iter().filter(|row| row.selectable()).count(), 16);
         assert_eq!(
             settings[1].destination(),
             Some((Route::Settings("app".into()), true))
-        );
-        assert_eq!(
-            rows(&library(), &[], "release notes")[1].destination(),
-            Some((Route::Changelog, true))
         );
         assert!(rows(&library(), &recent, "nothing like this").is_empty());
     }

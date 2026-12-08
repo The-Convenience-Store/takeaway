@@ -375,11 +375,6 @@ impl ProductPane {
         let surface = match page.id {
             "permissions" => Some(Surface::Permissions),
             "developers" => Some(Surface::Developers),
-            "changelog" => {
-                cx.emit(OpenWorkspaceSection("changelog"));
-                cx.notify();
-                return;
-            }
             _ if navigation::opens_workspace(page) => {
                 cx.emit(OpenWorkspaceSection(page.id));
                 cx.notify();
@@ -553,9 +548,6 @@ impl ProductPane {
                         let page_label = crate::i18n::t_resolved(page.label, cx);
                         div()
                             .id(page.id)
-                            .when(page.id == "changelog", |view| {
-                                view.debug_selector(|| "settings-release-notes".into())
-                            })
                             .a11y_row(page_label.text.to_owned(), active)
                             .a11y_language(page_label.locale)
                             .group(group.clone())
@@ -761,78 +753,5 @@ impl Render for ProductPane {
                     ),
             )
             .children(dialog)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use desktop_runtime::{Profile, RuntimeHandle};
-    use gpui::{Modifiers, TestAppContext};
-
-    use super::*;
-
-    #[gpui::test]
-    fn sidebar_release_notes_button_opens_changelog_instead_of_general_page(
-        cx: &mut TestAppContext,
-    ) {
-        cx.executor().allow_parking();
-        cx.update(crate::ui::theme::UiFonts::init);
-        let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(Profile {
-            database: directory.path().join("library.sqlite"),
-        })
-        .unwrap();
-        futures::executor::block_on(ready.receive()).unwrap();
-
-        let (pane, cx) = cx.add_window_view(|window, cx| {
-            ProductPane::new(
-                LaneContext {
-                    runtime: runtime.clone(),
-                },
-                ProductRoute::Settings,
-                window,
-                cx,
-            )
-        });
-        let opened = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let recorded = opened.clone();
-        let _subscription = cx.update(|_, cx| {
-            cx.subscribe(&pane, move |_, OpenWorkspaceSection(section), _| {
-                recorded.lock().unwrap().push(*section);
-            })
-        });
-        cx.simulate_resize(gpui::size(px(900.), px(640.)));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.run_until_parked();
-
-        assert!(!navigation::matches(
-            navigation::page("app"),
-            "Show release notes",
-            crate::i18n::SOURCE_LOCALE,
-        ));
-        // Inside the scrollable Advanced section (not sticky at the bottom of the 640px viewport).
-        let below_fold = cx
-            .debug_bounds("settings-release-notes")
-            .expect("sidebar release notes row");
-        assert!(
-            below_fold.top() > px(640.),
-            "release notes should scroll with Advanced instead of staying sticky"
-        );
-        pane.update(cx, |pane, cx| {
-            pane.search
-                .update(cx, |search, cx| search.set_text("Release notes".into(), cx));
-            cx.notify();
-        });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.run_until_parked();
-        let button = cx
-            .debug_bounds("settings-release-notes")
-            .expect("filtered release notes row");
-        cx.simulate_click(button.center(), Modifiers::none());
-        cx.run_until_parked();
-        assert_eq!(*opened.lock().unwrap(), vec!["changelog"]);
-
-        drop(pane);
-        futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }

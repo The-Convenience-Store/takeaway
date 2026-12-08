@@ -1892,9 +1892,6 @@ msgstr "Show in Finder"
 msgid "Show in folder"
 msgstr "Show in folder"
 
-msgid "Show release notes"
-msgstr "Show release notes"
-
 msgid "Show sidebar"
 msgstr "Show sidebar"
 
@@ -2617,3 +2614,9 @@ msgstr "Not connected"
 
 msgid "{0} is connected. Restart it to use Takeaway."
 msgstr "{0} is connected. Restart it to use Takeaway."
+
+msgid "What's new"
+msgstr "What's new"
+
+msgid "Takeaway is updated to {0}"
+msgstr "Takeaway is updated to {0}"

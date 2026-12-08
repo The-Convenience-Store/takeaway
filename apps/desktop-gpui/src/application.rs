@@ -611,6 +611,10 @@ impl ApplicationView {
                 self.show_main(window, cx);
                 self.leave_product(Route::settings("privacy"), cx);
             }
+            NativeEvent::WhatsNew => {
+                self.show_main(window, cx);
+                release_notes::open_changelog_route(self, cx);
+            }
             NativeEvent::Quit => self.quit_now(window, cx),
             NativeEvent::Action(action) => self.lifecycle_action(action, window, cx),
             NativeEvent::DeepLink { raw, .. } => {

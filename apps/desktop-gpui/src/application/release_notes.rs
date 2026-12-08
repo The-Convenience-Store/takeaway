@@ -62,8 +62,22 @@ pub(super) fn open_after_update(runtime: RuntimeHandle, cx: &mut Context<Applica
                 return;
             }
         };
+        // One quiet note, not a tab that opens by itself; Help › What's new keeps them.
         if updated(previous.as_deref(), current) {
-            let _ = this.update(cx, open_changelog_route);
+            let _ = this.update(cx, |_, cx| {
+                let title = crate::i18n::tf("Takeaway is updated to {0}", &[("0", current)], cx);
+                let action = crate::i18n::t_resolved("What's new", cx);
+                let this = cx.entity().downgrade();
+                crate::application::toasts::show(
+                    crate::application::toasts::Toast::success(title).localized_action(
+                        action,
+                        move |_, cx| {
+                            let _ = this.update(cx, open_changelog_route);
+                        },
+                    ),
+                    cx,
+                );
+            });
         }
     })
     .detach();
