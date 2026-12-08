@@ -155,9 +155,6 @@ msgstr "Add person"
 msgid "Add repository"
 msgstr "Add repository"
 
-msgid "Add skill to…"
-msgstr "Add skill to…"
-
 msgid "Add step"
 msgstr "Add step"
 
@@ -1063,9 +1060,6 @@ msgstr "Insights"
 
 msgid "Install"
 msgstr "Install"
-
-msgid "Install to all agents"
-msgstr "Install to all agents"
 
 msgid "Installed"
 msgstr "Installed"
@@ -2108,12 +2102,6 @@ msgstr "Takeaway records your voice and everyone else on the call. Accessibility
 msgid "Takeaway reminds you when a meeting starts and names the note after it."
 msgstr "Takeaway reminds you when a meeting starts and names the note after it."
 
-msgid "Takeaway skill added to {0}"
-msgstr "Takeaway skill added to {0}"
-
-msgid "Takeaway skill added to {0} agents"
-msgstr "Takeaway skill added to {0} agents"
-
 msgid "Takeaway works fully with your own keys"
 msgstr "Takeaway works fully with your own keys"
 
@@ -2122,9 +2110,6 @@ msgstr "Takeaway {0} is available"
 
 msgid "Takeaway {0} is ready to install"
 msgstr "Takeaway {0} is ready to install"
-
-msgid "Teach coding agents when and how to use the Takeaway CLI and MCP"
-msgstr "Teach coding agents when and how to use the Takeaway CLI and MCP"
 
 msgid "Team"
 msgstr "Team"
@@ -2614,3 +2599,21 @@ msgstr "{value} / {target} conversations"
 
 msgid "{weeks} weeks ago"
 msgstr "{weeks} weeks ago"
+
+msgid "Coding agents"
+msgstr "Coding agents"
+
+msgid "Connect an agent and it can search, read and import your meetings."
+msgstr "Connect an agent and it can search, read and import your meetings."
+
+msgid "Not found on this Mac"
+msgstr "Not found on this Mac"
+
+msgid "Connected"
+msgstr "Connected"
+
+msgid "Not connected"
+msgstr "Not connected"
+
+msgid "{0} is connected. Restart it to use Takeaway."
+msgstr "{0} is connected. Restart it to use Takeaway."

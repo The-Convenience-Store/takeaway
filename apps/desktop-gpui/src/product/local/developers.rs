@@ -292,7 +292,29 @@ impl DeveloperTools {
             agent,
             detected: agent.config_dir(&self.home).is_dir(),
             installed: agent.skill_dir(&self.home).join("SKILL.md").is_file(),
+            connected: agent.mcp_connected(&self.home),
         }
+    }
+
+    /// One click for an agent: the CLI, the agent's MCP entry and the skill.
+    pub fn connect_agent(&self, agent: SkillAgent) -> Result<SkillAgentStatus, String> {
+        if !agent.config_dir(&self.home).is_dir() {
+            return Err(format!(
+                "{} was not found on this machine.",
+                agent.display_name()
+            ));
+        }
+        let mut cli = self.cli_status();
+        if !cli.managed_binary_ready() {
+            cli = self.install_cli()?;
+        }
+        if !cli.managed_binary_ready() {
+            return Err(cli
+                .details
+                .unwrap_or_else(|| "The Takeaway CLI could not be installed.".into()));
+        }
+        agent.write_mcp(&self.home, &cli.install_path)?;
+        self.install_skill(agent)
     }
 }
 
@@ -1645,13 +1667,117 @@ impl SkillAgent {
     fn skill_dir(self, home: &Path) -> PathBuf {
         self.config_dir(home).join("skills/takeaway")
     }
+
+    /// Where the agent reads its user-wide MCP servers.
+    fn mcp_file(self, home: &Path) -> PathBuf {
+        match self {
+            Self::ClaudeCode => home.join(".claude.json"),
+            Self::Codex => self.config_dir(home).join("config.toml"),
+            Self::Cursor => self.config_dir(home).join("mcp.json"),
+            Self::Opencode => self.config_dir(home).join("opencode.json"),
+        }
+    }
+
+    /// The JSON path and entry of the Takeaway server, for the JSON-configured agents.
+    fn mcp_entry(self, command: &str) -> Option<(&'static str, serde_json::Value)> {
+        Some(match self {
+            Self::ClaudeCode => (
+                "mcpServers",
+                serde_json::json!({"type": "stdio", "command": command, "args": ["mcp"]}),
+            ),
+            Self::Cursor => (
+                "mcpServers",
+                serde_json::json!({"command": command, "args": ["mcp"]}),
+            ),
+            Self::Opencode => (
+                "mcp",
+                serde_json::json!({"type": "local", "command": [command, "mcp"], "enabled": true}),
+            ),
+            Self::Codex => return None,
+        })
+    }
+
+    fn mcp_connected(self, home: &Path) -> bool {
+        let Ok(text) = std::fs::read_to_string(self.mcp_file(home)) else {
+            return false;
+        };
+        match self.mcp_entry("") {
+            Some((key, _)) => serde_json::from_str::<serde_json::Value>(&text)
+                .is_ok_and(|config| config[key]["takeaway"].is_object()),
+            None => text.lines().any(|line| line.trim() == CODEX_TABLE),
+        }
+    }
+
+    /// Adds the Takeaway server and keeps everything else in the file. A file that does not
+    /// parse is left alone rather than overwritten.
+    fn write_mcp(self, home: &Path, command: &str) -> Result<(), String> {
+        let path = self.mcp_file(home);
+        let existing = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(error) => return Err(format!("Could not read {}: {error}", path.display())),
+        };
+        let updated = match self.mcp_entry(command) {
+            Some((key, entry)) => {
+                let mut config: serde_json::Value = if existing.trim().is_empty() {
+                    serde_json::json!({})
+                } else {
+                    serde_json::from_str(&existing).map_err(|error| {
+                        format!(
+                            "{} is not valid JSON, so it was left unchanged: {error}",
+                            path.display()
+                        )
+                    })?
+                };
+                let servers = config
+                    .as_object_mut()
+                    .ok_or_else(|| format!("{} is not a JSON object.", path.display()))?
+                    .entry(key)
+                    .or_insert_with(|| serde_json::json!({}));
+                servers
+                    .as_object_mut()
+                    .ok_or_else(|| format!("\"{key}\" in {} is not an object.", path.display()))?
+                    .insert("takeaway".into(), entry);
+                serde_json::to_string_pretty(&config).map_err(|error| error.to_string())? + "\n"
+            }
+            None if self.mcp_connected(home) => return Ok(()),
+            None => {
+                // A JSON string is a valid TOML basic string.
+                let command = serde_json::to_string(command).map_err(|error| error.to_string())?;
+                let separator = if existing.is_empty() || existing.ends_with("\n\n") {
+                    ""
+                } else if existing.ends_with('\n') {
+                    "\n"
+                } else {
+                    "\n\n"
+                };
+                format!(
+                    "{existing}{separator}{CODEX_TABLE}\ncommand = {command}\nargs = [\"mcp\"]\n"
+                )
+            }
+        };
+        // Agents read these files while running, so the new one replaces the old in one step.
+        let staging = path.with_extension("takeaway-tmp");
+        std::fs::write(&staging, updated)
+            .and_then(|()| match std::fs::metadata(&path) {
+                // Keep the owner-only mode some agents give their config.
+                Ok(metadata) => std::fs::set_permissions(&staging, metadata.permissions()),
+                Err(_) => Ok(()),
+            })
+            .and_then(|()| std::fs::rename(&staging, &path))
+            .map_err(|error| format!("Could not write {}: {error}", path.display()))
+    }
 }
+
+const CODEX_TABLE: &str = "[mcp_servers.takeaway]";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SkillAgentStatus {
     pub agent: SkillAgent,
     pub detected: bool,
     pub installed: bool,
+    /// The agent's config lists the Takeaway MCP server.
+    pub connected: bool,
 }
 
 #[cfg(test)]
@@ -1695,6 +1821,56 @@ mod tests {
         assert!(tools.install_cli().is_err());
         assert!(tools.uninstall_cli().is_err());
         assert_eq!(std::fs::read(&install).unwrap(), b"user binary");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn connecting_an_agent_adds_the_server_and_keeps_its_other_settings() {
+        let home = tempfile::tempdir().unwrap();
+        let tools = tools(home.path());
+        assert!(tools.connect_agent(SkillAgent::ClaudeCode).is_err());
+        for dir in [".claude", ".codex", ".cursor"] {
+            std::fs::create_dir(home.path().join(dir)).unwrap();
+        }
+        let claude = home.path().join(".claude.json");
+        std::fs::write(
+            &claude,
+            r#"{"theme":"dark","mcpServers":{"other":{"command":"x"}}}"#,
+        )
+        .unwrap();
+        let codex = home.path().join(".codex/config.toml");
+        std::fs::write(&codex, "model = \"o4\"").unwrap();
+
+        for agent in [
+            SkillAgent::ClaudeCode,
+            SkillAgent::Codex,
+            SkillAgent::Cursor,
+        ] {
+            let status = tools.connect_agent(agent).unwrap();
+            assert!(status.connected && status.installed, "{agent:?}");
+            // Connecting twice changes nothing.
+            tools.connect_agent(agent).unwrap();
+        }
+        let install = tools.install_path().display().to_string();
+        let config: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&claude).unwrap()).unwrap();
+        assert_eq!(config["theme"], "dark");
+        assert_eq!(config["mcpServers"]["other"]["command"], "x");
+        assert_eq!(
+            config["mcpServers"]["takeaway"]["command"],
+            install.as_str()
+        );
+        let toml = std::fs::read_to_string(&codex).unwrap();
+        assert!(toml.starts_with("model = \"o4\"\n\n[mcp_servers.takeaway]\n"));
+        assert_eq!(toml.matches(CODEX_TABLE).count(), 1);
+
+        // A config the agent cannot read either is never overwritten.
+        std::fs::write(home.path().join(".cursor/mcp.json"), "{ broken").unwrap();
+        assert!(tools.connect_agent(SkillAgent::Cursor).is_err());
+        assert_eq!(
+            std::fs::read_to_string(home.path().join(".cursor/mcp.json")).unwrap(),
+            "{ broken"
+        );
     }
 
     #[test]

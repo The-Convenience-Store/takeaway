@@ -445,6 +445,10 @@ impl ApplicationView {
                     cx.set_global(services.clone());
                     cx.set_global(ai);
                     cx.set_global(native.providers.clone());
+                    cx.set_global(crate::product::local::developers_view::Developers {
+                        runtime: native.local.runtime.clone(),
+                        tools: native.local.developers.clone(),
+                    });
                     this.subscriptions
                         .push(crate::product::providers::configure_when_paid(
                             native.providers.clone(),
