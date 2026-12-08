@@ -1,6 +1,6 @@
 # Takeaway API
 
-A Cloudflare Worker for people who sign in to Takeaway. It checks their access token, relays live audio to a speech provider and summary requests to a language model, and reports usage to the account service.
+A Cloudflare Worker for people who sign in to Takeaway. It checks their access token, sends finished recordings to a speech provider and summary requests to a language model, and reports usage to the account service.
 
 It stores no audio and no transcript. The endpoints are in [docs/api.md](../../docs/api.md), and how it fits with the rest is in [ARCHITECTURE.md](../../ARCHITECTURE.md).
 
@@ -31,7 +31,7 @@ Everything below is read in `src/index.ts` and typed in `src/env.d.ts`. `wrangle
 
 | Name | What it is for |
 | --- | --- |
-| `DEEPGRAM_API_KEY` | The key for the speech provider |
+| `SONIOX_API_KEY` | The key for the speech provider, which transcribes finished recordings |
 | `LLM_API_KEY` | The key for the model provider at `LLM_BASE_URL` |
 
 Set them with `wrangler secret put <NAME>` when deployed, and in `.dev.vars` locally. No value is in this repository.

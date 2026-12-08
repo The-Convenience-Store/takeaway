@@ -12,7 +12,10 @@ declare namespace Cloudflare {
     /** The platform's public signing keys, as JWKS JSON. */
     PLATFORM_JWKS: string;
     AUDIENCE: string;
-    DEEPGRAM_API_KEY: string;
+    /** The key for Soniox, which transcribes finished recordings. */
+    SONIOX_API_KEY: string;
+    /** A Soniox file model other than the default. */
+    SONIOX_MODEL?: string;
     LLM_API_KEY: string;
     /** Where Anthropic Messages API requests go. Defaults to Anthropic itself. */
     LLM_BASE_URL?: string;

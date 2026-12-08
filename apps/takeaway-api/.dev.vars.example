@@ -2,5 +2,5 @@
 PLATFORM_ISSUER=http://localhost:8790
 # The account service's public signing keys, as JWKS JSON.
 PLATFORM_JWKS={"keys":[]}
-DEEPGRAM_API_KEY=
+SONIOX_API_KEY=
 LLM_API_KEY=

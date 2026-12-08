@@ -1,11 +1,10 @@
 import { env, exports } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { CHECKPOINT_SECONDS, Meter } from "../src/meter";
+import { toWords } from "../src/index";
 import { b64url, type AccessClaims } from "../src/platform";
 
 const ORIGIN = "https://takeaway.example.com";
-const SECOND = 32_000; // bytes in a second of 16 kHz mono linear16
 const enc = new TextEncoder();
 
 /** The fake platform-metering from vitest.config.ts. */
@@ -76,58 +75,75 @@ async function call(
   );
 }
 
-/** Answers the Worker's Deepgram connection with a socket the test plays Deepgram on. */
-function fakeDeepgram() {
-  const seen = { url: "", auth: "", bytes: 0 };
+/** Plays Soniox: takes the upload, finishes the job and remembers what the Worker asked and deleted. */
+function fakeSoniox(seconds = 125) {
+  const seen = {
+    auth: "",
+    request: {} as Record<string, unknown>,
+    uploaded: 0,
+    deleted: [] as string[],
+  };
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-    const [ours, theirs] = Object.values(new WebSocketPair());
-    theirs.binaryType = "arraybuffer";
-    theirs.accept();
-    seen.url = String(input);
-    seen.auth = new Headers(init?.headers).get("Authorization") ?? "";
-    theirs.addEventListener("message", ({ data }: MessageEvent) => {
-      if (typeof data !== "string") {
-        if (!seen.bytes)
-          theirs.send(
-            JSON.stringify({
-              type: "Results",
-              channel: { alternatives: [{ transcript: "hello" }] },
-            }),
-          );
-        seen.bytes += data.byteLength;
-      } else if (JSON.parse(data).type === "CloseStream") {
-        theirs.close(1000, "done");
-      }
-    });
-    return new Response(null, { status: 101, webSocket: ours });
+    const url = new URL(String(input));
+    const method = init?.method ?? "GET";
+    seen.auth = new Headers(init?.headers).get("authorization") ?? "";
+    if (method === "DELETE") {
+      seen.deleted.push(url.pathname);
+      return new Response(null, { status: 204 });
+    }
+    if (url.pathname === "/v1/files") {
+      seen.uploaded = ((init?.body as FormData).get("file") as File).size;
+      return Response.json({ id: "file_1" }, { status: 201 });
+    }
+    if (url.pathname === "/v1/transcriptions") {
+      seen.request = JSON.parse(String(init?.body));
+      return Response.json({ id: "job_1", status: "queued" }, { status: 201 });
+    }
+    if (url.pathname === "/v1/transcriptions/job_1")
+      return Response.json({
+        id: "job_1",
+        status: "completed",
+        audio_duration_ms: seconds * 1000,
+      });
+    if (url.pathname === "/v1/transcriptions/job_1/transcript")
+      return Response.json({
+        tokens: [
+          {
+            text: "Hel",
+            start_ms: 0,
+            end_ms: 200,
+            confidence: 0.9,
+            speaker: "1",
+          },
+          {
+            text: "lo,",
+            start_ms: 200,
+            end_ms: 400,
+            confidence: 0.7,
+            speaker: "1",
+          },
+          {
+            text: " Falcon",
+            start_ms: 500,
+            end_ms: 900,
+            confidence: 1,
+            speaker: "2",
+          },
+        ],
+      });
+    return new Response("unexpected", { status: 500 });
   });
   return seen;
 }
 
-async function listen(
-  userId: string,
-  query = "sample_rate=16000&channels=1&model=nova-3&encoding=mulaw&mip_opt_out=false",
-) {
-  const res = await call(`/listen?${query}`, {
-    headers: { Upgrade: "websocket" },
-    claims: { sub: userId },
+/** Sends a finished recording, as the apps do after a meeting. */
+function transcribe(userId: string, query = "", claims = {}) {
+  return call(`/stt/listen?${query}`, {
+    method: "POST",
+    headers: { "content-type": "audio/mpeg" },
+    claims: { sub: userId, ...claims },
+    body: "recorded audio",
   });
-  const ws = res.webSocket!;
-  ws.accept();
-  const messages: string[] = [];
-  ws.addEventListener("message", ({ data }) => {
-    messages.push(String(data));
-  });
-  const closed = new Promise<CloseEvent>((resolve) =>
-    ws.addEventListener("close", resolve),
-  );
-  return { ws, messages, closed };
-}
-
-/** Sends this many seconds of silence, ten at a time. */
-function audio(ws: WebSocket, seconds: number) {
-  for (let sent = 0; sent < seconds; sent += 10)
-    ws.send(new Uint8Array(SECOND * Math.min(10, seconds - sent)));
 }
 
 /** What reached the ledger queue for this user, as [kind, metric or type, quantity]. */
@@ -151,19 +167,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("Meter", () => {
-  it("reports every five minutes of audio, then the rest rounded up", () => {
-    const meter = new Meter(SECOND, 400);
-    expect(meter.add(SECOND * 299)).toEqual([]);
-    expect(meter.add(SECOND * 2)).toEqual([CHECKPOINT_SECONDS]);
-    expect(meter.over).toBe(false);
-    expect(meter.add(SECOND * 99.5)).toEqual([]);
-    expect(meter.over).toBe(true);
-    expect(meter.flush()).toBe(101);
-    expect(meter.flush()).toBe(0);
-  });
-});
-
 describe("tokens", () => {
   it("refuses a missing, foreign or under-scoped token", async () => {
     expect(
@@ -182,8 +185,9 @@ describe("tokens", () => {
     expect(
       (
         await call("/listen", {
-          headers: { Upgrade: "websocket" },
+          method: "POST",
           claims: { scope: "takeaway:read" },
+          body: "audio",
         })
       ).status,
     ).toBe(403);
@@ -194,12 +198,11 @@ describe("tokens", () => {
 });
 
 describe("sign-out", () => {
-  it("reaches the Durable Object in one call and ends a live call", async () => {
-    fakeDeepgram();
-    const live = await listen("usr_out");
+  it("reaches the Durable Object in one call and stops transcription", async () => {
+    fakeSoniox();
     const signedOutAt = Math.floor(Date.now() / 1000) + 1;
     await exports.PlatformHooks.revoke("usr_out", { signedOutAt, sids: [] });
-    expect((await live.closed).code).toBe(4001);
+    expect((await transcribe("usr_out")).status).toBe(401);
     expect(
       (await call("/allowance", { claims: { sub: "usr_out" } })).status,
     ).toBe(401);
@@ -224,89 +227,97 @@ describe("sign-out", () => {
   });
 });
 
-describe("live calls", () => {
-  it("relay audio with our settings and report usage in checkpoints", async () => {
-    const deepgram = fakeDeepgram();
-    const live = await listen(
-      "usr_live",
-      "sample_rate=16000&channels=1&model=nova-3&encoding=mulaw&mip_opt_out=false&meeting_id=ses_1",
-    );
-    audio(live.ws, 310);
-    await vi.waitFor(() => expect(deepgram.bytes).toBe(SECOND * 310));
-    live.ws.close(1000);
+describe("Soniox words", () => {
+  it("join word pieces, keep punctuation and number speakers from zero", () => {
+    const words = toWords([
+      { text: "Hel", start_ms: 0, end_ms: 200, confidence: 0.9, speaker: "1" },
+      {
+        text: "lo,",
+        start_ms: 200,
+        end_ms: 400,
+        confidence: 0.7,
+        speaker: "1",
+      },
+      { text: " ", start_ms: 400, end_ms: 400, confidence: 1, speaker: "1" },
+      {
+        text: " Falcon",
+        start_ms: 500,
+        end_ms: 900,
+        confidence: 1,
+        speaker: null,
+      },
+    ]);
+    expect(words).toEqual([
+      {
+        word: "hello",
+        punctuated_word: "Hello,",
+        start: 0,
+        end: 0.4,
+        confidence: expect.closeTo(0.8),
+        channel: 0,
+        speaker: 0,
+      },
+      {
+        word: "falcon",
+        punctuated_word: "Falcon",
+        start: 0.5,
+        end: 0.9,
+        confidence: 1,
+        channel: 0,
+        speaker: null,
+      },
+    ]);
+  });
+});
 
-    const url = new URL(deepgram.url);
-    expect(url.origin + url.pathname).toBe(
-      "https://api.deepgram.com/v1/listen",
+describe("routes", () => {
+  it("transcribe a finished recording, report its length and delete it at Soniox", async () => {
+    const soniox = fakeSoniox(125);
+    const res = await transcribe(
+      "usr_rec",
+      "language=en-US&language=hi&keyword=Falcon&meeting_id=m-1",
     );
-    expect(Object.fromEntries(url.searchParams)).toEqual({
-      model: "nova-3",
-      language: "multi",
-      interim_results: "true",
-      smart_format: "true",
-      punctuate: "true",
-      diarize: "true",
-      encoding: "linear16",
-      sample_rate: "16000",
-      channels: "1",
-      mip_opt_out: "true",
+    expect(res.status).toBe(200);
+    const body: any = await res.json();
+    const alt = body.results.channels[0].alternatives[0];
+    expect(alt.transcript).toBe("Hello, Falcon");
+    expect(alt.words.map((w: { speaker: number }) => w.speaker)).toEqual([
+      0, 1,
+    ]);
+    expect(soniox.auth).toBe("Bearer sx_test");
+    expect(soniox.uploaded).toBe("recorded audio".length);
+    expect(soniox.request).toEqual({
+      model: "stt-async-v6",
+      file_id: "file_1",
+      enable_speaker_diarization: true,
+      language_hints: ["en", "hi"],
+      context: { terms: ["Falcon"] },
     });
-    expect(deepgram.auth).toBe("Token dg_test");
-    expect(live.messages[0]).toContain("hello");
-    expect((await ledger("usr_live", 3)).sort()).toEqual([
+    expect(await ledger("usr_rec", 2)).toEqual([
+      ["usage", "transcribe_batch_seconds", 125],
       ["event", "meeting.recorded", undefined],
-      ["usage", "transcribe_live_seconds", 10],
-      ["usage", "transcribe_live_seconds", 300],
     ]);
-    expect(
-      (await platform.received("usr_live")).every(
-        (m) => (m.ref ?? m.subject?.id) === "ses_1",
-      ),
-    ).toBe(true);
+    await vi.waitFor(() =>
+      expect(soniox.deleted).toEqual([
+        "/v1/transcriptions/job_1",
+        "/v1/files/file_1",
+      ]),
+    );
   });
 
-  it("stop at the limit", async () => {
-    const deepgram = fakeDeepgram();
-    await platform.setLimit("usr_limit", 20);
-    const live = await listen("usr_limit");
-    audio(live.ws, 30);
-    expect((await live.closed).code).toBe(4002);
-    expect(deepgram.bytes).toBe(SECOND * 20);
-    expect((await ledger("usr_limit", 2)).sort()).toEqual([
-      ["event", "meeting.recorded", undefined],
-      ["usage", "transcribe_live_seconds", 20],
-    ]);
-  });
-
-  it("keep going when the person upgrades mid-call", async () => {
-    const deepgram = fakeDeepgram();
-    await platform.setLimit("usr_up", 20);
-    const live = await listen("usr_up");
-    await platform.setLimit("usr_up", 100);
-    audio(live.ws, 10);
-    await vi.waitFor(() => expect(deepgram.bytes).toBe(SECOND * 10));
-    await new Promise((resolve) => setTimeout(resolve, 200)); // the re-ask, near the first limit
-    audio(live.ws, 20);
-    await vi.waitFor(() => expect(deepgram.bytes).toBe(SECOND * 30));
-    live.ws.close(1000);
-    expect((await ledger("usr_up", 2)).sort()).toContainEqual([
-      "usage",
-      "transcribe_live_seconds",
-      30,
-    ]);
-  });
-
-  it("are refused with no time left", async () => {
-    fakeDeepgram();
+  it("refuse a recording with no time left or no audio", async () => {
+    fakeSoniox();
     await platform.setLimit("usr_none", 0);
+    expect((await transcribe("usr_none")).status).toBe(402);
     expect(
       (
         await call("/listen", {
-          headers: { Upgrade: "websocket" },
-          claims: { sub: "usr_none" },
+          method: "POST",
+          claims: { sub: "usr_empty" },
+          body: "",
         })
       ).status,
-    ).toBe(402);
+    ).toBe(400);
   });
 
   it("pass the access token as proof for whole-account calls", async () => {
@@ -426,36 +437,16 @@ describe("live calls", () => {
     ).toBe(-32601);
   });
 
-  it("end when the account is deleted", async () => {
-    fakeDeepgram();
-    const live = await listen("usr_del");
+  it("stop serving a deleted account", async () => {
+    fakeSoniox();
     expect(await exports.PlatformHooks.deleteUser("usr_del")).toEqual({
       done: true,
     });
-    expect((await live.closed).code).toBe(4003);
     // The tombstone: nothing is served or started for this user id again.
     const claims = { sub: "usr_del", scope: "takeaway:read takeaway:write" };
     expect((await call("/allowance", { claims })).status).toBe(401);
     expect((await call("/trial", { method: "POST", claims })).status).toBe(401);
-  });
-
-  it("take the app's own settings on the app's path", async () => {
-    const deepgram = fakeDeepgram();
-    const res = await call(
-      "/stt/listen?model=cloud&channels=2&sample_rate=16000&language=en&language=ko&keyword=Falcon&redemption_time_ms=400",
-      { headers: { Upgrade: "websocket" }, claims: { sub: "usr_app" } },
-    );
-    expect(res.status).toBe(101);
-    res.webSocket!.accept();
-    res.webSocket!.close(1000);
-    const sent = new URL(deepgram.url).searchParams;
-    expect(sent.get("model")).toBe("nova-3");
-    expect(sent.get("language")).toBe("multi");
-    expect(sent.getAll("keyterm")).toEqual(["Falcon"]);
-    expect(sent.get("multichannel")).toBe("true");
-    expect(sent.has("diarize")).toBe(false);
-    expect(sent.has("redemption_time_ms")).toBe(false);
-    expect(sent.has("keyword")).toBe(false);
+    expect((await transcribe("usr_del")).status).toBe(401);
   });
 
   it("log nothing a person said or asked for", async () => {
@@ -465,15 +456,11 @@ describe("live calls", () => {
         logged.push(args.map(String).join(" "));
       });
     }
-    fakeDeepgram();
-    const live = await listen(
-      "usr_logs",
-      "sample_rate=16000&channels=1&keyterm=ProjectFalcon",
+    fakeSoniox();
+    expect((await transcribe("usr_logs", "keyword=ProjectFalcon")).status).toBe(
+      200,
     );
-    audio(live.ws, 10);
-    await vi.waitFor(() => expect(live.messages.length).toBe(1));
-    live.ws.close(1000);
     await ledger("usr_logs", 2);
-    expect(logged.join("\n")).not.toMatch(/ProjectFalcon|hello/);
+    expect(logged.join("\n")).not.toMatch(/ProjectFalcon|Hello|Falcon/);
   });
 });

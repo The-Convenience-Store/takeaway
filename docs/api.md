@@ -54,39 +54,28 @@ Hosted summaries and chat. Send a Messages API body and read the reply as a serv
 - **Metering:** input and output tokens count against `ai_tokens`.
 - **Response:** the stream, or 402 when no AI tokens are left.
 
-## GET /listen and GET /stt/listen
+## POST /listen and POST /stt/listen
 
-A live call, as a WebSocket. `/stt/listen` is the path the Takeaway apps use. Both behave the same.
+A finished recording, transcribed after the meeting. `/stt/listen` is the path the Takeaway apps use. Both behave the same.
 
 - **Scope:** `takeaway:record`
-- **Request:** a WebSocket upgrade. Binary messages are 16-bit linear PCM audio. Text messages are passed to the speech provider as they are (`KeepAlive`, `Finalize`, `CloseStream`).
+- **Request:** the audio file as the body, with its `Content-Type` (for example `audio/mpeg` or `audio/wav`).
 - **Query:**
 
-  | Name          | Meaning                                                           |
-  | ------------- | ----------------------------------------------------------------- |
-  | `sample_rate` | 8000 to 48000. Default 16000                                      |
-  | `channels`    | 1 or 2. Default 1. Two channels are transcribed separately        |
-  | `model`       | A speech model. `cloud`, or nothing, means the default            |
-  | `language`    | Once for one language. Repeated, or absent, means several         |
-  | `keyword`     | A custom word to listen for. Up to 100, each up to 100 characters |
-  | `meeting_id`  | The app's id for the meeting, used in the usage record            |
+  | Name         | Meaning                                                                 |
+  | ------------ | ----------------------------------------------------------------------- |
+  | `language`   | A spoken language to expect, such as `en`. Repeat for several, up to 10 |
+  | `keyword`    | A name or term the meeting uses. Up to 100, each up to 100 characters   |
+  | `meeting_id` | The app's id for the meeting, used in the usage record                  |
 
-- **Response:** the speech provider's transcript messages, as text.
-- **Errors before the call starts:**
+- **Metering:** the recording's length counts against `transcribe_seconds`.
+- **Privacy:** the speech provider deletes the recording and its transcript before the API answers.
+- **Response:** a file transcript: `results.channels[0].alternatives[0]` holds `transcript` and `words`, each word with `word`, `punctuated_word`, `start` and `end` in seconds, `confidence` and `speaker` (0, 1, ...).
+- **Errors:**
 
-  | Status | When                                             |
-  | ------ | ------------------------------------------------ |
-  | 400    | The sample rate or channel count is out of range |
-  | 402    | No transcription time is left                    |
-  | 426    | The request wasn't a WebSocket upgrade           |
-  | 502    | The speech provider couldn't be reached          |
-
-- **Close codes:**
-
-  | Code | When                                                                         |
-  | ---- | ---------------------------------------------------------------------------- |
-  | 1000 | The call ended normally                                                      |
-  | 4001 | The person signed out                                                        |
-  | 4002 | The transcription limit was reached. The provider finishes what it has first |
-  | 4003 | The account was deleted                                                      |
-  | 1011 | The speech provider failed                                                   |
+  | Status | When                                                  |
+  | ------ | ----------------------------------------------------- |
+  | 400    | The body was empty                                    |
+  | 401    | The person signed out or the account was deleted      |
+  | 402    | No transcription time is left                         |
+  | 502    | The speech provider couldn't transcribe it, try again |

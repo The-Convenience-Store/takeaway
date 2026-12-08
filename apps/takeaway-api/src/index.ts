@@ -1,10 +1,9 @@
 // Takeaway's Worker. The shapes it shares with the account service are in src/platform.ts.
-// It checks tokens itself, keeps sign-outs and the plan in each user's Durable Object, relays
-// live audio to Deepgram, and puts usage and events on the platform's ledger queue.
-// Logs carry failures only: never audio, transcripts, a call's settings or anything a person said.
+// It checks tokens itself, keeps sign-outs and the plan in each user's Durable Object, sends
+// finished recordings to Soniox, and puts usage and events on the platform's ledger queue.
+// Logs carry failures only: never audio, transcripts, custom words or anything a person said.
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 
-import { Meter } from "./meter";
 import {
   REVOCATION_TTL_SECONDS,
   isRevoked,
@@ -18,74 +17,27 @@ import {
   type Revocation,
 } from "./platform";
 
-const DEEPGRAM_LISTEN = "https://api.deepgram.com/v1/listen";
-/** What a client may pass to Deepgram. Encoding, rate, channels and the training opt-out are set here. */
-const PASS_THROUGH = new Set([
-  "model",
-  "language",
-  "detect_language",
-  "multichannel",
-  "diarize",
-  "punctuate",
-  "smart_format",
-  "interim_results",
-  "endpointing",
-  "utterance_end_ms",
-  "vad_events",
-  "keyterm",
-  "keywords",
-  "numerals",
-  "filler_words",
-  "profanity_filter",
-]);
-/**
- * The Takeaway apps ask in their own words: `model=cloud`, one `language` per spoken language
- * and `keyword` for custom words. This turns that into Deepgram's settings.
- */
-function appSettings(
-  from: URLSearchParams,
-  to: URLSearchParams,
-  channels: number,
-): void {
-  const model = to.get("model");
-  if (!model || model === "cloud" || !/^[a-z0-9-]{1,40}$/.test(model))
-    to.set("model", "nova-3");
-  const languages = to.getAll("language");
-  if (languages.length !== 1) to.set("language", "multi");
-  for (const word of from.getAll("keyword").slice(0, 100))
-    if (word.length <= 100) to.append("keyterm", word);
-  if (channels === 2) to.set("multichannel", "true");
-  for (const key of ["interim_results", "smart_format", "punctuate"])
-    if (!to.has(key)) to.set(key, "true");
-  if (channels === 1 && !to.has("diarize")) to.set("diarize", "true");
-}
+const SONIOX = "https://api.soniox.com/v1";
+/** Soniox's file model, unless the deployment names another in SONIOX_MODEL. */
+const SONIOX_MODEL = "stt-async-v6";
+/** A recording Soniox hasn't finished by then is reported as failed, so the app can retry. */
+const TRANSCRIBE_TIMEOUT_MS = 15 * 60_000;
+const POLL_MS = 1_000;
 
 const ALLOWANCE_CACHE_MS = 5 * 60_000;
-/** Ask the platform again this close to the limit, so an upgrade mid-call doesn't cut the audio. */
-const REASK_BEFORE_SECONDS = 60;
-/** The verified claims, passed from the Worker to the user's Durable Object. Clients can't reach it directly. */
-const CLAIMS = "cs-claims";
 
 const platform = (env: Env) => env.PLATFORM as unknown as AppApiRpc;
 const user = (env: Env, userId: string) =>
   env.USERS.get(env.USERS.idFromName(userId));
 
-interface Call {
-  claims: AccessClaims;
-  end(code: number, reason: string): void;
-}
-
-/** One per user. Holds what the platform pushes (sign-outs), caches the plan, and runs live calls. */
+/** One per user. Holds what the platform pushes (sign-outs) and caches the plan. */
 export class UserState extends DurableObject<Env> {
-  private calls = new Set<Call>();
   private cached?: { allowance: Allowance; at: number };
 
   async setRevocation(r: Revocation) {
     await this.ctx.storage.put("revocation", r);
     // Last call wins. Tokens live 10 minutes, so after 15 the record has nothing left to refuse.
     await this.ctx.storage.setAlarm(Date.now() + REVOCATION_TTL_SECONDS * 1000);
-    for (const call of this.calls)
-      if (isRevoked(call.claims, r)) call.end(4001, "signed out");
   }
 
   async alarm() {
@@ -114,8 +66,13 @@ export class UserState extends DurableObject<Env> {
   }
 
   /** Null when this token was signed out. */
-  async allowanceFor(claims: AccessClaims): Promise<Allowance | null> {
-    return (await this.revoked(claims)) ? null : this.allowance(claims.sub);
+  async allowanceFor(
+    claims: AccessClaims,
+    fresh = false,
+  ): Promise<Allowance | null> {
+    return (await this.revoked(claims))
+      ? null
+      : this.allowance(claims.sub, fresh);
   }
 
   /** Null when this token was signed out or the account is deleted. */
@@ -129,172 +86,220 @@ export class UserState extends DurableObject<Env> {
   /** deleteUser: leave the tombstone first, so nothing for this user is served or written again. */
   async forget() {
     await this.ctx.storage.put("deleted", true);
-    for (const call of this.calls) call.end(4003, "account deleted");
     this.cached = undefined;
   }
+}
 
-  /** A live call, as a WebSocket. Binary messages are linear16 audio; text goes to Deepgram as is. */
-  async fetch(req: Request): Promise<Response> {
-    const claims: AccessClaims = JSON.parse(req.headers.get(CLAIMS)!);
-    if (await this.revoked(claims))
-      return new Response("signed out", { status: 401 });
-    const query = new URL(req.url).searchParams;
-    const sampleRate = Number(query.get("sample_rate") ?? 16000);
-    const channels = Number(query.get("channels") ?? 1);
-    if (
-      !Number.isInteger(sampleRate) ||
-      sampleRate < 8000 ||
-      sampleRate > 48000 ||
-      (channels !== 1 && channels !== 2)
-    ) {
-      return new Response(
-        "send linear16 audio at 8 to 48 kHz, in one or two channels",
-        { status: 400 },
-      );
+interface SonioxToken {
+  text: string;
+  start_ms: number;
+  end_ms: number;
+  confidence: number;
+  speaker?: string | null;
+}
+
+/** A word as the apps read a file transcript, the shape Deepgram's file API made common. */
+export interface Word {
+  word: string;
+  punctuated_word: string;
+  start: number;
+  end: number;
+  confidence: number;
+  channel: number;
+  speaker: number | null;
+}
+
+/** Soniox sends word pieces; a piece that starts with a space starts a new word. Speakers "1".. become 0.. */
+export function toWords(tokens: SonioxToken[]): Word[] {
+  const words: (Word & { pieces: number })[] = [];
+  for (const token of tokens) {
+    const text = token.text.trim();
+    if (!text) continue;
+    const last = words[words.length - 1];
+    if (last && !token.text.startsWith(" ")) {
+      last.punctuated_word += text;
+      last.end = token.end_ms / 1000;
+      last.confidence =
+        (last.confidence * last.pieces + token.confidence) / (last.pieces + 1);
+      last.pieces += 1;
+      continue;
     }
+    const speaker = Number(token.speaker);
+    words.push({
+      word: "",
+      punctuated_word: text,
+      start: token.start_ms / 1000,
+      end: token.end_ms / 1000,
+      confidence: token.confidence,
+      channel: 0,
+      speaker: Number.isInteger(speaker) && speaker > 0 ? speaker - 1 : null,
+      pieces: 1,
+    });
+  }
+  return words.map(({ pieces: _, ...word }) => ({
+    ...word,
+    word:
+      word.punctuated_word.toLowerCase().replace(/[^\p{L}\p{N}'-]/gu, "") ||
+      word.punctuated_word,
+  }));
+}
+
+/**
+ * A finished recording, sent as the request body. Soniox transcribes it with speaker labels and the
+ * meeting's own words, and both the uploaded file and the job are deleted on Soniox before we answer.
+ */
+async function transcribe(
+  req: Request,
+  env: Env,
+  ctx: ExecutionContext,
+  userId: string,
+): Promise<Response> {
+  const audio = await req.arrayBuffer();
+  if (!audio.byteLength)
+    return new Response("send the recording as the request body", {
+      status: 400,
+    });
+  const query = new URL(req.url).searchParams;
+  const auth = { authorization: `Bearer ${env.SONIOX_API_KEY}` };
+  const unavailable = () =>
+    new Response("transcription is unavailable, try again", { status: 502 });
+
+  const form = new FormData();
+  form.append(
+    "file",
+    new File([audio], "recording", {
+      type: req.headers.get("content-type") || "application/octet-stream",
+    }),
+  );
+  const uploaded = await fetch(`${SONIOX}/files`, {
+    method: "POST",
+    headers: auth,
+    body: form,
+  });
+  if (!uploaded.ok) {
+    console.error("soniox upload failed", uploaded.status);
+    return unavailable();
+  }
+  const fileId = (await uploaded.json<{ id: string }>()).id;
+  let jobId: string | undefined;
+  try {
+    const languages = [
+      ...new Set(query.getAll("language").map((tag) => tag.split(/[-_]/)[0])),
+    ]
+      .filter((code) => /^[a-z]{2,3}$/.test(code))
+      .slice(0, 10);
+    const terms = query
+      .getAll("keyword")
+      .filter((term) => term.length <= 100)
+      .slice(0, 100);
+    const created = await fetch(`${SONIOX}/transcriptions`, {
+      method: "POST",
+      headers: { ...auth, "content-type": "application/json" },
+      body: JSON.stringify({
+        model: env.SONIOX_MODEL || SONIOX_MODEL,
+        file_id: fileId,
+        enable_speaker_diarization: true,
+        ...(languages.length ? { language_hints: languages } : {}),
+        ...(terms.length ? { context: { terms } } : {}),
+      }),
+    });
+    if (!created.ok) {
+      console.error("soniox transcription refused", created.status);
+      return unavailable();
+    }
+    jobId = (await created.json<{ id: string }>()).id;
+
+    const until = Date.now() + TRANSCRIBE_TIMEOUT_MS;
+    let job: { status: string; audio_duration_ms?: number };
+    for (;;) {
+      job = await (
+        await fetch(`${SONIOX}/transcriptions/${jobId}`, { headers: auth })
+      ).json();
+      if (job.status === "completed" || job.status === "error") break;
+      if (Date.now() > until) return unavailable();
+      await new Promise((done) => setTimeout(done, POLL_MS));
+    }
+    if (job.status !== "completed") {
+      console.error("soniox transcription failed");
+      return unavailable();
+    }
+    const { tokens } = await (
+      await fetch(`${SONIOX}/transcriptions/${jobId}/transcript`, {
+        headers: auth,
+      })
+    ).json<{ tokens: SonioxToken[] }>();
+
+    const seconds = Math.ceil((job.audio_duration_ms ?? 0) / 1000);
     const meeting = query.get("meeting_id") ?? "";
     const ref = /^[\w-]{1,64}$/.test(meeting)
       ? meeting
       : `mtg_${crypto.randomUUID()}`;
-
-    // shortcut: each call is metered against the allowance read when it starts, upgrade to a
-    // count shared by the live calls in this object when use is reported per call.
-    const start = await this.allowance(claims.sub, true);
-    const meter = new Meter(
-      sampleRate * channels * 2,
-      start.remaining.transcribe_seconds ?? 0,
-    );
-    if (meter.over)
-      return new Response("no transcription time left", { status: 402 });
-
-    const url = new URL(DEEPGRAM_LISTEN);
-    for (const [key, value] of query)
-      if (PASS_THROUGH.has(key)) url.searchParams.append(key, value);
-    appSettings(query, url.searchParams, channels);
-    url.searchParams.set("encoding", "linear16");
-    url.searchParams.set("sample_rate", String(sampleRate));
-    url.searchParams.set("channels", String(channels));
-    url.searchParams.set("mip_opt_out", "true"); // keeps the audio out of Deepgram's model training
-    const upstream = (
-      await fetch(url, {
-        headers: {
-          Upgrade: "websocket",
-          Authorization: `Token ${this.env.DEEPGRAM_API_KEY}`,
-        },
-      })
-    ).webSocket;
-    if (!upstream)
-      return new Response("transcription is unavailable, try again", {
-        status: 502,
-      });
-
-    const [client, server] = Object.values(new WebSocketPair());
-    // The standard default is Blob, which has no byteLength to meter.
-    server.binaryType = "arraybuffer";
-    upstream.accept();
-    server.accept();
-
-    const at = () => new Date().toISOString();
-    const usage = (quantity: number): LedgerMessage => ({
-      v: 1,
-      kind: "usage",
-      id: crypto.randomUUID(),
-      app: "takeaway",
-      userId: claims.sub,
-      metric: "transcribe_live_seconds",
-      quantity,
-      at: at(),
-      ref,
-    });
-    let ended = false;
-    let asked = false;
-    let stopping: [number, string] | undefined;
-    const call: Call = {
-      claims,
-      end: (code, reason) => {
-        if (ended) return;
-        ended = true;
-        this.calls.delete(call);
-        const rest = meter.flush();
-        const messages = rest > 0 ? [usage(rest)] : [];
-        if (meter.counted > 0) {
-          messages.push({
-            v: 1,
-            kind: "event",
-            id: crypto.randomUUID(),
-            app: "takeaway",
-            userId: claims.sub,
-            type: "meeting.recorded",
-            at: at(),
-            subject: { type: "meeting", id: ref },
-          });
-        }
-        this.ledger(messages);
-        for (const ws of [server, upstream]) {
-          try {
-            ws.close(code, reason);
-          } catch {
-            // already closed
-          }
-        }
+    const at = new Date().toISOString();
+    const messages: LedgerMessage[] = [
+      {
+        v: 1,
+        kind: "usage",
+        id: crypto.randomUUID(),
+        app: "takeaway",
+        userId,
+        metric: "transcribe_batch_seconds",
+        quantity: seconds,
+        at,
+        ref,
       },
-    };
-    this.calls.add(call);
-
-    server.addEventListener("message", ({ data }) => {
-      if (ended) return;
-      if (typeof data === "string") return upstream.send(data); // KeepAlive, Finalize, CloseStream
-      if (stopping) return;
-      const due = meter.add((data as ArrayBuffer).byteLength);
-      upstream.send(data);
-      this.ledger(due.map(usage));
-      if (!asked && meter.counted >= meter.left - REASK_BEFORE_SECONDS) {
-        asked = true;
-        // Counts an upgrade (a bigger limit). If the ask fails, the call stops at the first limit.
-        const reask = this.allowance(claims.sub, true).then((now) => {
-          meter.left += Math.max(
-            0,
-            (now.limits.transcribe_seconds ?? 0) -
-              (start.limits.transcribe_seconds ?? 0),
-          );
-        });
-        this.ctx.waitUntil(
-          reask.catch((e) => console.error("allowance re-ask failed", e)),
-        );
-      }
-      if (meter.over) {
-        // Let Deepgram finish what it has, then close the call with the reason.
-        stopping = [4002, "transcription limit reached"];
-        upstream.send(JSON.stringify({ type: "CloseStream" }));
-      }
-    });
-    upstream.addEventListener("message", ({ data }) => {
-      try {
-        server.send(data);
-      } catch {
-        // the client is gone; its close event ends the call
-      }
-    });
-    server.addEventListener("close", () => call.end(1000, "done"));
-    server.addEventListener("error", () => call.end(1011, "client error"));
-    upstream.addEventListener("close", () =>
-      call.end(...(stopping ?? [1000, "done"])),
-    );
-    upstream.addEventListener("error", () =>
-      call.end(1011, "transcription failed"),
-    );
-
-    return new Response(null, { status: 101, webSocket: client });
-  }
-
-  private ledger(messages: LedgerMessage[]) {
-    if (!messages.length) return;
+      {
+        v: 1,
+        kind: "event",
+        id: crypto.randomUUID(),
+        app: "takeaway",
+        userId,
+        type: "meeting.recorded",
+        at,
+        subject: { type: "meeting", id: ref },
+      },
+    ];
     // At-least-once is fine: the platform drops repeats by id.
-    const send = this.env.PLATFORM_LEDGER.sendBatch(
-      messages.map((body) => ({ body })),
+    ctx.waitUntil(
+      env.PLATFORM_LEDGER.sendBatch(messages.map((body) => ({ body }))).catch(
+        (e) => console.error("ledger send failed", e),
+      ),
     );
-    this.ctx.waitUntil(
-      send.catch((e) => console.error("ledger send failed", e)),
+
+    const words = toWords(tokens);
+    const confidence = words.length
+      ? words.reduce((sum, word) => sum + word.confidence, 0) / words.length
+      : 0;
+    return Response.json({
+      metadata: { duration: seconds, channels: 1 },
+      results: {
+        channels: [
+          {
+            alternatives: [
+              {
+                transcript: words.map((word) => word.punctuated_word).join(" "),
+                confidence,
+                words,
+              },
+            ],
+          },
+        ],
+      },
+    });
+  } finally {
+    // The recording leaves Soniox as soon as we have the words, whatever happened.
+    const remove = async () => {
+      if (jobId)
+        await fetch(`${SONIOX}/transcriptions/${jobId}`, {
+          method: "DELETE",
+          headers: auth,
+        });
+      await fetch(`${SONIOX}/files/${fileId}`, {
+        method: "DELETE",
+        headers: auth,
+      });
+    };
+    ctx.waitUntil(
+      remove().catch((e) => console.error("soniox cleanup failed", e)),
     );
   }
 }
@@ -318,9 +323,10 @@ export class PlatformHooks extends WorkerEntrypoint<Env> implements Hooks {
 
 /** Each route and the scope it needs. */
 const ROUTES: Record<string, string> = {
-  "GET /listen": "takeaway:record",
+  // A finished recording, transcribed after the meeting.
+  "POST /listen": "takeaway:record",
   // The path the Takeaway apps use for hosted speech.
-  "GET /stt/listen": "takeaway:record",
+  "POST /stt/listen": "takeaway:record",
   "GET /allowance": "takeaway:read",
   "GET /me": "takeaway:read",
   "POST /trial": "takeaway:write",
@@ -506,14 +512,14 @@ export default {
     const me = user(env, claims.sub);
 
     // Through the user's Durable Object, which hears a sign-out within seconds.
-    if (route === "GET /listen" || route === "GET /stt/listen") {
-      if (req.headers.get("Upgrade")?.toLowerCase() !== "websocket")
-        return new Response("expected a WebSocket", { status: 426 });
-      return me.fetch(
-        new Request(req.url, {
-          headers: { Upgrade: "websocket", [CLAIMS]: JSON.stringify(claims) },
-        }),
-      );
+    if (route === "POST /listen" || route === "POST /stt/listen") {
+      const allowance = await me.allowanceFor(claims, true);
+      if (!allowance) return signIn();
+      // shortcut: a recording is allowed while any time is left and counted in full, upgrade to a
+      // reservation if long recordings near the limit start to matter.
+      if ((allowance.remaining.transcribe_seconds ?? 0) <= 0)
+        return new Response("no transcription time left", { status: 402 });
+      return transcribe(req, env, ctx, claims.sub);
     }
     if (route === "GET /allowance" || route === "POST /llm/messages") {
       const allowance = await me.allowanceFor(claims);

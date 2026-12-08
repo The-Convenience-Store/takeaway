@@ -52,7 +52,7 @@ export default defineConfig({
             keys: [{ kty, crv, x, y, kid: "test1" }],
           }),
           TEST_SIGNING_KEY: JSON.stringify({ kty, crv, x, y, d, kid: "test1" }),
-          DEEPGRAM_API_KEY: "dg_test",
+          SONIOX_API_KEY: "sx_test",
           LLM_API_KEY: "ant_test",
           LLM_MODEL: "claude-haiku-5-5",
         },
