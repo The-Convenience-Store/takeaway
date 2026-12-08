@@ -134,9 +134,6 @@ msgstr "Admin"
 msgid "Advanced"
 msgstr "Advanced"
 
-msgid "After recording"
-msgstr "After recording"
-
 msgid "Agent skills"
 msgstr "Agent skills"
 
