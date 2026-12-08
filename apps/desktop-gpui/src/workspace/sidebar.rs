@@ -6,6 +6,7 @@ use gpui::{
 };
 
 use super::{
+    navigation::Route,
     shell::WorkspaceView,
     timeline::{Grouping, Ordering, View},
 };
@@ -209,6 +210,17 @@ const FOOTER: [(&str, &str, &str); 2] = [
     ("app", "Settings", "product/Settings02Icon.svg"),
 ];
 
+fn nav_route(section: &str) -> Route {
+    match section {
+        "calendar" => Route::Calendar,
+        "folders" => Route::Folders,
+        "templates" => Route::Templates,
+        "contacts" => Route::Contacts,
+        "automations" => Route::Automations,
+        other => Route::settings(other),
+    }
+}
+
 fn nav_row(id: String, icon: &'static str, colors: Theme) -> gpui::Stateful<gpui::Div> {
     div()
         .id(gpui::ElementId::Name(id.into()))
@@ -252,12 +264,7 @@ impl WorkspaceView {
                     .a11y_language(label.locale)
                     .child(label.text)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        let route = if section == "contacts" {
-                            super::navigation::Route::Contacts
-                        } else {
-                            super::navigation::Route::settings(section)
-                        };
-                        this.open_route(route, false, cx)
+                        this.open_route(nav_route(section), false, cx)
                     }))
             }))
     }
@@ -347,13 +354,12 @@ impl WorkspaceView {
                             cx.notify();
                         }))
                         .when_some(self.sort_menu, |button, menu| {
-                            button.child(
-                                div().absolute().top(px(32.)).left_0().child(deferred(
-                                    anchored()
-                                        .snap_to_window()
-                                        .child(self.sort_menu(menu, view, colors, cx)),
+                            button.child(div().absolute().top(px(32.)).left_0().child(deferred(
+                                anchored().snap_to_window().child(crate::ui::motion::fade(
+                                    "sort-menu-fade",
+                                    div().child(self.sort_menu(menu, view, colors, cx)),
                                 )),
-                            )
+                            )))
                         }),
                     ),
             )
@@ -579,6 +585,18 @@ impl WorkspaceView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_sidebar_row_opens_the_section_it_names() {
+        for (section, label, _) in NAV.iter().chain(FOOTER.iter()) {
+            let route = nav_route(section);
+            match *section {
+                "developers" => assert_eq!(route, Route::Settings("developers".into())),
+                "app" => assert_eq!(route, Route::Settings("app".into())),
+                _ => assert_eq!(route.label(), *label),
+            }
+        }
+    }
 
     #[test]
     fn sort_menu_keys_open_submenus_choose_options_and_close() {
