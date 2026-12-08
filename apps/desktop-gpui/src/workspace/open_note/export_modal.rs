@@ -753,7 +753,7 @@ impl Render for ExportModal {
                                     ))
                                     .child(self.checkbox(
                                         "export-summary",
-                                        crate::i18n::t_resolved("Summary", cx),
+                                        crate::i18n::t_resolved("Clean notes", cx),
                                         self.form.summary,
                                         Self::toggle_summary,
                                         colors,
@@ -1092,7 +1092,7 @@ mod tests {
                     tree.find(Role::Group, include.text).effective_language(),
                     Some(include.locale)
                 );
-                for msgid in ["Memo", "Summary", "Transcript"] {
+                for msgid in ["Memo", "Clean notes", "Transcript"] {
                     let item = crate::i18n::t_resolved_for(locale, msgid);
                     assert_eq!(
                         tree.find(Role::CheckBox, item.text).effective_language(),
@@ -1125,7 +1125,7 @@ mod tests {
 
         // Unchecking the sole selected section through its AccessKit Click action disables Export
         // while keeping the button's resolved language through `locale_scope`.
-        let summary = crate::i18n::t_resolved_for("ko", "Summary");
+        let summary = crate::i18n::t_resolved_for("ko", "Clean notes");
         window.press(ko_tree.find(Role::CheckBox, summary.text).id);
         let disabled_tree = window.draw_tree();
         assert_controls(&disabled_tree, "ko", true);
@@ -1185,7 +1185,7 @@ mod tests {
             }
             for (label, expected) in [
                 ("Memo", memo),
-                ("Summary", summary),
+                ("Clean notes", summary),
                 ("Transcript", transcript),
             ] {
                 assert_eq!(
@@ -1274,7 +1274,7 @@ mod tests {
         for (_, label) in FORMATS {
             assert!(exporting_tree.find(Role::RadioButton, label).disabled());
         }
-        for label in ["Memo", "Summary", "Transcript"] {
+        for label in ["Memo", "Clean notes", "Transcript"] {
             let checkbox = exporting_tree.find(Role::CheckBox, label);
             assert!(checkbox.disabled());
             assert_eq!(checkbox.effective_language(), Some("en"));
@@ -1282,7 +1282,7 @@ mod tests {
         assert_selections(&exporting_tree, "Markdown", true, true, false);
         window.press(exporting_tree.find(Role::RadioButton, "Org").id);
         window.press(exporting_tree.find(Role::CheckBox, "Memo").id);
-        window.press(exporting_tree.find(Role::CheckBox, "Summary").id);
+        window.press(exporting_tree.find(Role::CheckBox, "Clean notes").id);
         window.press(exporting_tree.find(Role::CheckBox, "Transcript").id);
         let after_press_tree = window.draw_tree();
         assert!(
@@ -1293,7 +1293,7 @@ mod tests {
         for (_, label) in FORMATS {
             assert!(after_press_tree.find(Role::RadioButton, label).disabled());
         }
-        for label in ["Memo", "Summary", "Transcript"] {
+        for label in ["Memo", "Clean notes", "Transcript"] {
             assert!(after_press_tree.find(Role::CheckBox, label).disabled());
         }
         assert_selections(&after_press_tree, "Markdown", true, true, false);

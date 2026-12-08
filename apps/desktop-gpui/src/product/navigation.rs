@@ -91,7 +91,7 @@ pub const PAGES: &[Page] = &[
         "product/BellIcon.svg",
         &[
             "Disable all notifications",
-            "Summary complete",
+            "Notes ready",
             "Event notifications",
             "Recording status prompts",
             "Completion sound",
@@ -150,7 +150,7 @@ pub const PAGES: &[Page] = &[
             "Post recording disclosure in meeting chat",
             "Capture meeting chat in Memos",
             "Capture shared screens in Memos",
-            "Show floating bar",
+            "Show the recording bar",
             "Recording shortcut",
             "Microphone",
             "Audio file retention",

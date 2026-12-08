@@ -1,5 +1,5 @@
 -- Note-depth fixtures: a finished meeting with a transcript but no summary yet (the
--- "Generate summary" screen and a long, multi-speaker transcript to edit and scroll), and a
+-- "Write my notes" screen and a long, multi-speaker transcript to edit and scroll), and a
 -- note with no memo document (the empty editor with suggested templates).
 INSERT INTO
   sessions (

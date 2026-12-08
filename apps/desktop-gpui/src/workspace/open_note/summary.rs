@@ -242,7 +242,7 @@ pub(super) fn tab_title_for_locale(
         || uuid::Uuid::parse_str(title).is_ok()
         || chrono::DateTime::parse_from_rfc3339(title).is_ok();
     if generated {
-        crate::i18n::t_for_shared(locale, "Summary")
+        crate::i18n::t_for_shared(locale, "Clean notes")
     } else {
         title.to_owned().into()
     }
@@ -895,7 +895,7 @@ impl NoteView {
     }
 
     fn generate_screen(&self, colors: Theme, cx: &mut Context<Self>) -> AnyElement {
-        let label = crate::i18n::t_resolved("Generate summary", cx);
+        let label = crate::i18n::t_resolved("Write my notes", cx);
         centered()
             .flex()
             .flex_col()
@@ -912,7 +912,7 @@ impl NoteView {
     }
 
     fn config_error(&self, colors: Theme, cx: &mut Context<Self>) -> AnyElement {
-        let heading = crate::i18n::t_resolved("Set up AI summaries", cx);
+        let heading = crate::i18n::t_resolved("Turn on AI notes", cx);
         let trial = crate::product::account::current(cx)
             .claims
             .and_then(|claims| claims.offer())
@@ -991,7 +991,7 @@ impl NoteView {
     }
 
     fn enhance_error(&self, error: String, colors: Theme, cx: &mut Context<Self>) -> AnyElement {
-        let failed = crate::i18n::t_resolved("Summary generation failed", cx);
+        let failed = crate::i18n::t_resolved("Couldn't write your notes", cx);
         let retry = crate::i18n::t_resolved("Retry", cx);
         centered()
             // 400px plus the scroll box's padding.
@@ -1539,9 +1539,9 @@ mod tests {
 
     #[test]
     fn summary_tab_titles_hide_generated_names() {
-        assert_eq!(tab_title("Summary", None, "").as_ref(), "Summary");
-        assert_eq!(tab_title("", None, "").as_ref(), "Summary");
-        assert_eq!(tab_title("t-1", None, "t-1").as_ref(), "Summary");
+        assert_eq!(tab_title("Summary", None, "").as_ref(), "Clean notes");
+        assert_eq!(tab_title("", None, "").as_ref(), "Clean notes");
+        assert_eq!(tab_title("t-1", None, "t-1").as_ref(), "Clean notes");
         assert_eq!(tab_title("Board recap", None, "").as_ref(), "Board recap");
         let sync = template("t-1", "Weekly team sync", true, Some(1));
         assert_eq!(

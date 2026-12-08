@@ -179,9 +179,9 @@ pub enum NoteEvent {
     OpenTemplates,
     /// A route opened in a new tab, like a participant's contact or "See all folders".
     Open(Route),
-    /// "Open floating panel" brings the live meeting's floating bar forward.
+    /// "Open the recording bar" brings the live meeting's floating bar forward.
     OpenFloatingPanel,
-    /// The pending-edits banner's "Review memo" / "Review summary".
+    /// The pending-edits banner's "Review memo" / "Review clean notes".
     OpenReview(Arc<str>),
 }
 
@@ -1455,7 +1455,7 @@ impl NoteView {
                     MenuItem::new(
                         FloatingPanel,
                         "chat/PictureInPictureIcon.svg",
-                        crate::i18n::t("Open floating panel", cx),
+                        crate::i18n::t("Open the recording bar", cx),
                     )
                 }),
                 Some(always_on_top),

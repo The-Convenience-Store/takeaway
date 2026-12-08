@@ -160,9 +160,9 @@ pub fn summary_ready_for_locale(
     let title = title.trim();
     Notification::builder()
         .key(format!("summary-ready:{}:{nonce}", session.0))
-        .title(crate::i18n::t_static(locale, "Summary ready"))
+        .title(crate::i18n::t_static(locale, "Your notes are ready"))
         .message(if title.is_empty() {
-            crate::i18n::t_static(locale, "Your summary is ready.").to_owned()
+            crate::i18n::t_static(locale, "Ready to read in Takeaway.").to_owned()
         } else {
             crate::i18n::tf_for(locale, "\"{title}\" is ready to read.", &[("title", title)])
         })
@@ -217,7 +217,7 @@ impl Reminders {
             let mut notification = Notification::builder()
                 .key(key)
                 .title(if event.title.is_empty() {
-                    crate::i18n::t_static(locale, "Upcoming event")
+                    crate::i18n::t_static(locale, "Up next")
                 } else {
                     event.title.as_str()
                 })

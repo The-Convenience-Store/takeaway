@@ -308,7 +308,7 @@ impl Render for EditReview {
         } else {
             self.summary_title
                 .clone()
-                .unwrap_or_else(|| crate::i18n::t("Summary", cx).to_owned())
+                .unwrap_or_else(|| crate::i18n::t("Clean notes", cx).to_owned())
         };
         let decline_label = crate::i18n::t("Decline", cx);
         let apply_label = if edit.memo {
@@ -914,7 +914,7 @@ impl Render for PendingEdits {
                             if proposal.memo() {
                                 crate::i18n::t("Review memo", cx)
                             } else {
-                                crate::i18n::t("Review summary", cx)
+                                crate::i18n::t("Review clean notes", cx)
                             },
                             false,
                             true,

@@ -894,7 +894,7 @@ impl PreferencesView {
                     ))
                     .child(self.switch_row(
                         "notification_summary_complete",
-                        i18n::t_resolved("Summary complete", cx),
+                        i18n::t_resolved("Notes ready", cx),
                         None,
                         enabled,
                         &colors,
@@ -1482,7 +1482,7 @@ impl PreferencesView {
                     })
                     .child(self.switch_row(
                         "floating_bar_enabled",
-                        i18n::t_resolved("Show floating bar", cx),
+                        i18n::t_resolved("Show the recording bar", cx),
                         None,
                         true,
                         &colors,

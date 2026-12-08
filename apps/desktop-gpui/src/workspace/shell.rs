@@ -37,7 +37,7 @@ pub enum WorkspaceAction {
     NewNoteWindow,
     OpenNoteWindow(SessionId),
     PinnedChanged(Arc<[Route]>),
-    /// The note menu's "Open floating panel".
+    /// The note menu's "Open the recording bar".
     OpenFloatingPanel,
 }
 
