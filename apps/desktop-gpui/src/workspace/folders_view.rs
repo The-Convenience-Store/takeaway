@@ -1055,12 +1055,20 @@ impl Render for FoldersView {
                 .flex()
                 .items_center()
                 .justify_center()
+                .flex_col()
+                .gap_4()
                 .text_sm()
                 .text_color(colors.muted_foreground)
-                .child(crate::i18n::t(
-                    "No folders yet. Create one to group notes and materials.",
-                    cx,
-                ))
+                .child(crate::i18n::t("Group notes and materials in folders.", cx))
+                .child(
+                    super::resource_list::dialog_button(
+                        "folders-empty-new",
+                        "New folder",
+                        false,
+                        colors,
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| this.open_create(window, cx))),
+                )
                 .into_any_element(),
         };
         div()

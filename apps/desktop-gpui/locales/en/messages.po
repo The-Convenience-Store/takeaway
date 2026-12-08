@@ -1364,8 +1364,8 @@ msgstr "No folders yet"
 msgid "No folders yet."
 msgstr "No folders yet."
 
-msgid "No folders yet. Create one to group notes and materials."
-msgstr "No folders yet. Create one to group notes and materials."
+msgid "Group notes and materials in folders."
+msgstr "Group notes and materials in folders."
 
 msgid "No icons found"
 msgstr "No icons found"
