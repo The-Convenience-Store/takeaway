@@ -132,7 +132,7 @@ fn convert_apple_event(event: AppleEvent) -> CalendarEvent {
 }
 
 #[derive(Clone, Copy)]
-enum AttendanceResponse {
+pub(crate) enum AttendanceResponse {
     Accepted,
     Tentative,
     Pending,
@@ -141,7 +141,7 @@ enum AttendanceResponse {
 }
 
 impl AttendanceResponse {
-    fn add_to(self, counts: &mut AttendanceResponseCounts) {
+    pub(crate) fn add_to(self, counts: &mut AttendanceResponseCounts) {
         match self {
             Self::Accepted => counts.accepted += 1,
             Self::Tentative => counts.tentative += 1,
@@ -153,13 +153,13 @@ impl AttendanceResponse {
 }
 
 #[derive(Default)]
-struct SeenAttendees {
+pub(crate) struct SeenAttendees {
     ids: HashSet<String>,
     emails: HashSet<String>,
 }
 
 impl SeenAttendees {
-    fn insert(&mut self, id: Option<&str>, email: Option<&str>) -> bool {
+    pub(crate) fn insert(&mut self, id: Option<&str>, email: Option<&str>) -> bool {
         let id = normalized_identity(id);
         let email = normalized_identity(email);
         if id.as_ref().is_some_and(|id| self.ids.contains(id))
@@ -356,7 +356,7 @@ pub(super) fn local_date_string(
 // Provider-native links win; otherwise fall back to a link parsed from the
 // location, then from the description, so every event leaves this crate
 // with its final meeting link already resolved.
-fn resolve_meeting_link(
+pub(crate) fn resolve_meeting_link(
     provider_link: Option<String>,
     location: Option<&str>,
     description: Option<&str>,

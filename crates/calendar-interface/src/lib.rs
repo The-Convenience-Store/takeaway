@@ -6,6 +6,7 @@ use chrono::{DateTime, Utc};
 #[serde(rename_all = "lowercase")]
 pub enum CalendarProviderType {
     Apple,
+    Google,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

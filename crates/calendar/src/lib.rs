@@ -1,6 +1,7 @@
 mod apple_identity;
 mod convert;
 mod error;
+pub mod google;
 pub mod runtime;
 
 pub use error::Error;
@@ -61,6 +62,7 @@ pub fn list_calendars(provider: CalendarProviderType) -> Result<Vec<CalendarList
             let calendars = list_apple_calendars()?;
             Ok(convert::convert_apple_calendars(calendars))
         }
+        CalendarProviderType::Google => Err(Error::ProviderUnavailable { provider }),
     }
 }
 
@@ -73,12 +75,14 @@ pub fn list_events(
             let events = list_apple_events(filter)?;
             Ok(convert::convert_apple_events(events))
         }
+        CalendarProviderType::Google => Err(Error::ProviderUnavailable { provider }),
     }
 }
 
 pub fn open_calendar(provider: CalendarProviderType) -> Result<(), Error> {
     match provider {
         CalendarProviderType::Apple => open_apple_calendar(),
+        CalendarProviderType::Google => Err(Error::ProviderUnavailable { provider }),
     }
 }
 
@@ -88,6 +92,7 @@ pub fn create_event(
 ) -> Result<String, Error> {
     match provider {
         CalendarProviderType::Apple => create_apple_event(input),
+        CalendarProviderType::Google => Err(Error::ProviderUnavailable { provider }),
     }
 }
 
