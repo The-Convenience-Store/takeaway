@@ -27,11 +27,11 @@ These are the main modules inside the Mac app.
 **A recording, with no account.**
 
 1. `crates/audio` captures the microphone and the system audio.
-2. `crates/listener-core` streams 16 kHz PCM to the speech provider the person picked. That is an on-device model, or their own key at a provider.
+2. `crates/listener-core` records the meeting. When it ends, the recording goes to the speech provider the person picked. That is an on-device model, or their own key at a provider.
 3. Words come back and are written to the local SQLite database (`crates/db-app` owns the schema).
 4. When the meeting ends, the chosen language model writes the summary. The clean copy is made locally from the transcript by dropping filler words and joining each speaker's turn.
 
-Nothing leaves the Mac except what goes to the providers the person chose.
+Meeting content leaves the Mac only for the providers the person chose. The app also checks for updates, reads release notes from GitHub, downloads models from Hugging Face on request, reads Google Calendar after Google sign-in, and sends usage data and error reports only when they are switched on.
 
 **A recording, signed in.**
 

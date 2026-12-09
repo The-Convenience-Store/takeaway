@@ -1456,7 +1456,7 @@ impl PreferencesView {
                         view.child(self.switch_row(
                             "consent_auto_send_chat",
                             i18n::t_resolved("Post recording disclosure in meeting chat", cx),
-                            None,
+                            Some("Many places need everyone's permission before you record"),
                             true,
                             &colors,
                             cx,

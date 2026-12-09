@@ -8,6 +8,12 @@ summary: Start and stop a recording, get the transcript when the meeting ends, a
 
 Takeaway records your microphone and the sound your Mac plays. That covers your voice and everyone else on the call. Allow the microphone and system audio when asked.
 
+## Ask before you record
+
+Recording laws differ by place. In many places, including several US states and the EU, you need everyone's permission before you record a call. Tell everyone on the call before you start, and stop if anyone says no.
+
+Takeaway helps by posting a short note in the meeting chat when it starts recording. It reads _I'm using Takeaway to record and transcribe this meeting._ It is on unless you turn off **Post recording disclosure in meeting chat** in **Settings**, under **Meetings**. Capturing the meeting chat or shared screens records other people's content too, so the same care applies.
+
 ## Start a recording
 
 1. When no note is open, choose **Start recording**. Takeaway creates a note and starts listening.

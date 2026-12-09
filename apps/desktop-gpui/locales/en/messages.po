@@ -1364,6 +1364,9 @@ msgstr "Phone"
 msgid "Post recording disclosure in meeting chat"
 msgstr "Post recording disclosure in meeting chat"
 
+msgid "Many places need everyone's permission before you record"
+msgstr "Many places need everyone's permission before you record"
+
 msgid "Press Record when a meeting starts. Takeaway writes the full transcript, a clean copy and a summary."
 msgstr "Press Record when a meeting starts. Takeaway writes the full transcript, a clean copy and a summary."
 

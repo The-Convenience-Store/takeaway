@@ -26,7 +26,7 @@ Both are off until you turn them on.
 2. Choose **Privacy**.
 3. Turn on **Share usage data**, **Share error reports**, or both.
 
-Usage data covers actions in the app, such as opening it or finishing a recording. Error reports are cleaned before they are sent. Email addresses, IP addresses, IDs, secrets and the path of your home folder are removed.
+Usage data covers actions in the app, such as opening it or finishing a recording. Error reports are cleaned before they are sent. Email addresses, IP addresses, IDs, secrets and the path of your home folder are removed from the report. The error service still sees the internet address the report comes from, as any web service does.
 
 You can turn either switch off again at any time.
 
@@ -55,6 +55,18 @@ That depends on how you transcribe and summarise. See [models.md](models.md) for
 
 - With an on-device model, audio stays on your Mac.
 - With your own provider key, Takeaway works with that provider and does not need our servers.
-- When you sign in, we run the transcripts and summaries for you. Your audio and transcripts go to our servers and to the speech and AI providers we use.
+- When you sign in, we run the transcripts and summaries for you. After the meeting, the recording and the names of the people in it go through our servers on Cloudflare to Soniox, which writes the transcript. Soniox deletes the recording and the transcript before our servers answer. The transcript then goes through OpenRouter to Anthropic's Claude, which writes the summary.
+
+Takeaway also connects to a few services whatever you choose.
+
+- It checks our website for updates.
+- It reads release notes from GitHub.
+- When you download an on-device model, it comes from Hugging Face, which sees your internet address.
+- When you sign in with Google, it reads your calendar from Google.
+- Usage data goes to PostHog and error reports to Sentry, only when you turn them on.
+
+## Deleting a meeting
+
+Deleting a meeting removes it, its recording and its transcript from Takeaway. Copies can remain in your Mac's backups, such as Time Machine, until those expire.
 
 Signing in is your choice. You can skip it and pick a provider in **Settings** instead.

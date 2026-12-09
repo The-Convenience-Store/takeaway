@@ -262,7 +262,7 @@ impl ApplicationView {
             .set_account(viewer.map(|account| account.to_string()));
 
         let notices = NoticeCoordinator::new(self.runtime.clone());
-        notices.set_enabled(self.schedule.flag("consent_auto_send_chat", false));
+        notices.set_enabled(self.schedule.flag("consent_auto_send_chat", true));
         self.schedule.notices = Some(notices.clone());
 
         let (bridge, start_rx) = MeetingBrowserBridge::new(services.capture.clone(), notices);
@@ -477,7 +477,7 @@ impl ApplicationView {
     pub(super) fn schedule_preferences(&mut self, snapshot: Arc<Snapshot>, cx: &mut Context<Self>) {
         self.schedule.preferences = Some(snapshot);
         if let Some(notices) = &self.schedule.notices {
-            notices.set_enabled(self.schedule.flag("consent_auto_send_chat", false));
+            notices.set_enabled(self.schedule.flag("consent_auto_send_chat", true));
         }
         // Turning automatic stop off withdraws a stop it already has under way.
         if !self.schedule.flag("auto_stop_meetings", true) {
@@ -851,7 +851,7 @@ impl ApplicationView {
             self.capture_screens(session.clone(), apps.clone(), cx),
         ];
         self.schedule.capture = Some((session.clone(), tasks));
-        if self.schedule.flag("consent_auto_send_chat", false)
+        if self.schedule.flag("consent_auto_send_chat", true)
             && !self.schedule.disclosed.contains(&session)
         {
             self.schedule.disclosure = Some(self.post_disclosure(session, apps, cx));

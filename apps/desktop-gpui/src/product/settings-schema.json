@@ -189,7 +189,7 @@
   },
   "consent_auto_send_chat": {
     "type": "boolean",
-    "default": false
+    "default": true
   },
   "capture_meeting_chat": {
     "type": "boolean",

@@ -29,7 +29,7 @@ The app opens on a short setup. You can skip the account step and use it with no
 3. In Settings → Transcription, pick an on-device model or add your own speech provider key.
 4. Press Start recording.
 
-Your notes, audio and transcripts stay in a local SQLite database on your Mac.
+Your notes, audio and transcripts stay in a local SQLite database on your Mac. If you sign in, recordings go to our servers for transcription and are deleted there once transcribed. See [Your data and privacy](docs/guides/privacy.md).
 
 ## What works without an account
 

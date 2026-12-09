@@ -266,7 +266,7 @@ pub async fn run(args: &Args, id: &str, expected: &str, json: bool) -> Result<()
             None,
         )?
     } else {
-        "Meeting permanently deleted.".to_string()
+        "Meeting deleted from Takeaway. Copies can remain in backups.".to_string()
     };
     output::emit(&rendered);
     Ok(())
