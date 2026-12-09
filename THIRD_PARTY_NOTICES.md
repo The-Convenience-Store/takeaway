@@ -90,7 +90,7 @@ ported, from where and on what terms. Each part also has a pointer file in [`lic
 | License   | GNU General Public License v3.0 or later (upstream `LICENSE`)                                                                 |
 | Copyright | "Char Copyright (C) 2023-present Fastrepl, Inc."                                                                              |
 | How used  | Source copied and modified (Anarlog crate versions, names, and exact-process targeting); see Files                            |
-| Status    | Used under GPL-3.0-or-later. GPL-3.0 section 13 allows combining it with the rest of Takeaway under AGPL-3.0-only. |
+| Status    | Used under GPL-3.0-or-later. GPL-3.0 section 13 allows combining it with the rest of Takeaway under AGPL-3.0-only. This code stays under GPL-3.0-or-later and is not covered by Jino Labs' commercial terms. |
 
 #### Files
 
@@ -113,11 +113,11 @@ The durable claim, cancellation registry and dispatch rules in `crates/detect/sr
 
 The upstream repository is `fastrepl/char` at `d4608723d8ac328ab91091803a08c4585a0dc244`. Char's copyright notice names Fastrepl, Inc. (2023–present) and specifies GPL-3.0-or-later. [Upstream source](https://github.com/fastrepl/char/blob/d4608723d8ac328ab91091803a08c4585a0dc244/char/apps/desktop/src/main/native-meeting/audio-timeline.ts) · [Upstream license](https://github.com/fastrepl/char/blob/d4608723d8ac328ab91091803a08c4585a0dc244/LICENSE)
 
-Used under GPL-3.0-or-later. GPL-3.0 section 13 allows combining it with the rest of Takeaway under AGPL-3.0-only.
+Used under GPL-3.0-or-later. GPL-3.0 section 13 allows combining it with the rest of Takeaway under AGPL-3.0-only. This code stays under GPL-3.0-or-later and is not covered by Jino Labs' commercial terms.
 
 ### Provenance: browser Meet bridge (`crates/transcription-core/src/browser_meeting`)
 
-Upstream: Char, Fastrepl, Inc. Frozen export of commit `d4608723d8ac328ab91091803a08c4585a0dc244`, which contains the reviewed Meet attachment head `12bf21bcbd3ceb763a9f3495b803135574037ec0`. The export's `LICENSE` is GPL-3.0-or-later. Used under GPL-3.0-or-later. GPL-3.0 section 13 allows combining it with the rest of Takeaway under AGPL-3.0-only.
+Upstream: Char, Fastrepl, Inc. Frozen export of commit `d4608723d8ac328ab91091803a08c4585a0dc244`, which contains the reviewed Meet attachment head `12bf21bcbd3ceb763a9f3495b803135574037ec0`. The export's `LICENSE` is GPL-3.0-or-later. Used under GPL-3.0-or-later. GPL-3.0 section 13 allows combining it with the rest of Takeaway under AGPL-3.0-only. This code stays under GPL-3.0-or-later and is not covered by Jino Labs' commercial terms.
 
 | Anarlog file | Char source | Use |
 | --- | --- | --- |
@@ -142,7 +142,7 @@ Ported from Char (Fastrepl, Inc.) commit `d4608723d8ac328ab91091803a08c4585a0dc2
   for this protocol). New: `CaptureCore/Wire.swift` and `LiveOutputTests.swift`.
 - Not ported: Char's speech, diarization (FluidAudio), playback mixdown, and manual speaker cues.
 
-Char's upstream source is distributed under GPL-3.0-or-later. Used under GPL-3.0-or-later. GPL-3.0 section 13 allows combining it with the rest of Takeaway under AGPL-3.0-only.
+Char's upstream source is distributed under GPL-3.0-or-later. Used under GPL-3.0-or-later. GPL-3.0 section 13 allows combining it with the rest of Takeaway under AGPL-3.0-only. This code stays under GPL-3.0-or-later and is not covered by Jino Labs' commercial terms.
 
 ### Meeting speaker naming (`crates/transcript/src/meeting_speakers.rs`)
 

@@ -90,7 +90,7 @@ Copyright (C) 2026 Jino Labs. Licensed under the GNU Affero General Public Licen
 
 - Run it, change it and host it yourself for free. If you let others use a changed version,
   including over a network, the AGPL requires you to publish your changes under the same licence.
-- Jino Labs can also license Takeaway on other terms. See [COMMERCIAL.md](COMMERCIAL.md).
+- Jino Labs can also license its own code in Takeaway on other terms. Code used under another licence, such as the GPL code listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), keeps that licence. See [COMMERCIAL.md](COMMERCIAL.md).
 - Contributors sign our [Contributor License Agreement](CLA.md) on their first pull request.
 - Code first released under the MIT licence keeps its notice in [LICENSE-MIT](LICENSE-MIT).
 - Bundled third-party code and fonts keep their own licences: the Pretendard font (SIL OFL 1.1,
