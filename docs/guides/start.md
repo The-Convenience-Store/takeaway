@@ -46,7 +46,7 @@ Click **Open Takeaway**. The app opens a note called **Welcome to Takeaway**.
 3. Type your own notes while the meeting runs if you like.
 4. Click **Stop** when the meeting ends.
 
-Takeaway then writes the full transcript, a clean copy and a summary. You find them in the tabs of the note, such as **Full transcript** and **Clean copy**. A summary needs a trial or your own LLM API key. See [Models and keys](models.md).
+When you stop, Takeaway transcribes the recording with who said what, then writes a clean copy and your clean notes. You find them in the tabs of the note, such as **Full transcript**, **Clean copy** and **Clean notes**. Signed in, the transcript and clean notes come with your plan. Without an account, use an on-device model or your own key. See [Models and keys](models.md).
 
 ## Where to go next
 
