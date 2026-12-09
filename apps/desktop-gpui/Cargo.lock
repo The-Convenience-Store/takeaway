@@ -7106,12 +7106,10 @@ name = "meeting-import"
 version = "0.1.0"
 dependencies = [
  "chrono",
- "dirs",
  "serde",
  "serde_json",
  "takeaway-http-utils",
  "thiserror 2.0.18",
- "tokio",
  "url",
  "urlencoding",
  "zoom",
