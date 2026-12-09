@@ -1,8 +1,5 @@
 # Contributor License Agreement
 
-Status: draft. Have a lawyer review it, and put Jino Labs' registered legal name in it, before
-we accept outside contributions.
-
 This agreement is between you and Jino Labs ("we", "us"). It covers every contribution you submit
 to Takeaway, the project in this repository.
 

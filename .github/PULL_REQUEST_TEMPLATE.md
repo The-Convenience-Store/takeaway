@@ -22,4 +22,4 @@ Do not paste a commit log or file-by-file recap; each commit records its actions
 
 <!-- List checks actually run and meaningful gaps. Distinguish local checks, CI, hosted behavior, and release status. -->
 
-<!-- First pull request? The CLA Assistant bot will comment with a link to sign the Contributor License Agreement (CLA.md). -->
+<!-- First pull request? We will post a link on it to sign the Contributor License Agreement (CLA.md). -->
