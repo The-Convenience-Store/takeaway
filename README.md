@@ -42,7 +42,7 @@ Everything in the app runs on your Mac with an on-device model or your own provi
 | Clean copy | Yes, made on your Mac | Yes |
 | Summary and chat about a meeting | On-device model or your own key | Hosted, within your plan |
 | Search, folders, templates, dictation | Yes | Yes |
-| Export to Markdown, PDF and Word | Yes | Yes |
+| Export to Markdown, PDF, plain text and Org | Yes | Yes |
 | Apple Calendar | Yes | Yes |
 | CLI and MCP server for your AI agent | Yes | Yes |
 
