@@ -1,0 +1,33 @@
+name: Bug report
+description: Something in Takeaway doesn't work as it should.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a note
+        2. Press Record
+        3. ...
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: From Takeaway › About Takeaway.
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+  - type: markdown
+    attributes:
+      value: Please leave out meeting content, names and anything private. For a security problem, use the security advisory link in SECURITY.md instead.
