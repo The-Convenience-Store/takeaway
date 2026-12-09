@@ -1,0 +1,51 @@
+<!doctype html>
+<!-- Source of dmg-background-*.png. Render at 660x400, scale 2, with Chrome headless; add ?staging for the staging label. -->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: Newsreader; src: url(../../../../packages/design-system/fonts/Newsreader-340.ttf); }
+  @font-face { font-family: "Inter Tight"; src: url(../../../../packages/design-system/fonts/InterTight-Regular.ttf); }
+  @font-face { font-family: "Inter Tight"; font-weight: 500; src: url(../../../../packages/design-system/fonts/InterTight-Medium.ttf); }
+  html, body { margin: 0; width: 660px; height: 400px; overflow: hidden; }
+  body { position: relative; background: #FFFDF8; color: #17130F; font-family: "Inter Tight", sans-serif; }
+  svg.lines { position: absolute; inset: 0; }
+  h1 {
+    position: absolute; top: 46px; left: 0; right: 0; margin: 0; text-align: center;
+    font: 34px/1.1 Newsreader, serif; letter-spacing: -0.4px;
+  }
+  h1 span { color: #756D64; }
+  .arrow { position: absolute; left: 0; top: 0; }
+  footer {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 44px;
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+    border-top: 1px solid #ECE6DC; background: #F8F4EC;
+    font-size: 12.5px; color: #756D64;
+  }
+  footer b { font-weight: 500; color: #17130F; }
+  .stage {
+    display: none; position: absolute; top: 16px; right: 16px; padding: 3px 9px;
+    border-radius: 999px; background: #1F4FB8; color: #fff; font: 500 11px "Inter Tight";
+  }
+  .staging .stage { display: block; }
+</style>
+</head>
+<body>
+  <svg class="lines" width="660" height="400" fill="none" stroke="#ECE6DC" stroke-width="1">
+    <circle cx="40" cy="440" r="250"/>
+    <circle cx="660" cy="-60" r="210"/>
+    <path d="M-20 290 L700 240"/>
+  </svg>
+  <h1>Drag to Applications <span>to get started.</span></h1>
+  <svg class="arrow" width="660" height="400" fill="none" stroke="#1F4FB8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M262 196 C 300 178, 360 178, 398 196"/>
+    <path d="M388 186 L399 197 L384 200"/>
+  </svg>
+  <footer>
+    <svg width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2" fill="none" stroke="#1F4FB8" stroke-width="1.6"/><circle cx="8" cy="8" r="2" fill="#1F4FB8"/></svg>
+    <b>Takeaway</b> by The Convenience Store
+  </footer>
+  <div class="stage">Staging</div>
+  <script>if (location.search.includes("staging")) document.body.classList.add("staging");</script>
+</body>
+</html>
