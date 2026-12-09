@@ -3691,13 +3691,11 @@ mod tests {
         );
         assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
         assert!(
-            captured_prompts.lock().unwrap().iter().any(|prompt| {
-                prompt
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" ")
-                    .contains("enterprise billing clause across all regions")
-            }),
+            captured_prompts
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|prompt| prompt.contains("enterprise billing clause across all regions")),
             "auto-summary must read the final transcript persisted during capture stop finalization"
         );
         let ended_rows = futures::executor::block_on(

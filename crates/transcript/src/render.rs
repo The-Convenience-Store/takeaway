@@ -315,6 +315,12 @@ pub fn stable_segment_id(key: &SegmentKey, words: &[SegmentWord]) -> String {
 }
 
 fn normalized_rendered_word_text(text: &str, is_first_word: bool) -> String {
+    // Spacing rides on the start of each word; file transcripts can also end words with a
+    // space, which would double it.
+    let text = match text.trim_end() {
+        "" => text,
+        trimmed => trimmed,
+    };
     let trimmed_start = text.trim_start();
     if trimmed_start.is_empty() {
         return text.to_string();
@@ -614,6 +620,26 @@ mod tests {
         assert_eq!(words[0].text, "What");
         assert_eq!(words[1].text, " do");
         assert_eq!(words[2].text, "'s");
+    }
+
+    #[test]
+    fn file_transcript_words_join_with_single_spaces() {
+        let word = |text: &str, id: &str| SegmentWord {
+            text: text.to_string(),
+            start_ms: 0,
+            end_ms: 100,
+            channel: crate::ChannelProfile::DirectMic,
+            is_final: true,
+            id: Some(id.to_string()),
+        };
+        let words = normalize_rendered_segment_words(vec![
+            word("We ", "w1"),
+            word(" agreed ", "w2"),
+            word("to ", "w3"),
+            word(" ", "w4"),
+        ]);
+        let text: String = words.iter().map(|word| word.text.as_str()).collect();
+        assert_eq!(text.trim(), "We agreed to");
     }
 
     #[test]
