@@ -15,7 +15,7 @@ Everything below is read in `src/index.ts` and typed in `src/env.d.ts`. `wrangle
 | `PLATFORM` | Service binding to `platform-metering`, entrypoint `AppApi`, props `{ "app": "takeaway" }` | Asks the account service for a person's allowance, their profile, a trial, a session check, sign-out everywhere and account deletion |
 | `PLATFORM_LEDGER` | Queue producer, queue `platform-ledger-takeaway` | Sends usage and event messages to the account service |
 | `PLATFORM_REVOCATIONS` | KV namespace | A read-only copy of recent sign-outs, kept by the account service |
-| `USERS` | Durable Object namespace, class `UserState`, SQLite-backed | One object per person. Holds their sign-out record, caches their allowance for 5 minutes and runs their live calls |
+| `USERS` | Durable Object namespace, class `UserState`, SQLite-backed | One object per person. Holds their sign-out record and caches their allowance for 5 minutes |
 
 ### Variables
 

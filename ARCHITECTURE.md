@@ -17,7 +17,7 @@ These are the main modules inside the Mac app.
 
 - `product/`: Settings, onboarding, the account and plan, providers. `product/platform.rs` is the hosted sign-in.
 - `workspace/`: the note list, an open note with its tabs (Summary, Clean copy, Full transcript, My notes), search and the calendar.
-- `meeting/`: recording, live transcription and summaries.
+- `meeting/`: recording, transcription after the meeting, and clean notes.
 - `editor/`: the note editor and the transcript view.
 - `chat/`: questions about a meeting, answered by the AI the person chose.
 - `telemetry/`: usage data and error reports. Both are off until the person turns them on.
@@ -35,11 +35,11 @@ Nothing leaves the Mac except what goes to the providers the person chose.
 
 **A recording, signed in.**
 
-1. The app opens a WebSocket to the Takeaway API at `/stt/listen` with the person's access token.
-2. The Worker checks the token, asks the account service how much transcription time is left, and opens a second WebSocket to Deepgram. It always sets linear16 audio and opts the audio out of model training.
-3. Audio is relayed and counted by its length. Every 5 minutes of audio, and at the end, the Worker puts a usage message on the account service's queue. At the limit it lets the provider finish and closes the call.
-4. The Worker stores no audio and no transcript. The words go back to the app, which saves them locally as before.
-5. For the summary and for chat, the app posts to `/llm/messages`. The Worker sets the model, relays the request with the operator's key and counts the tokens the same way.
+1. The app records during the call. When it stops, it posts the recording to the Takeaway API at `/stt/listen` with the person's access token.
+2. The Worker checks the token and asks the account service how much transcription time is left. It sends the recording to Soniox with speaker labels, the meeting's languages and its own words.
+3. The Worker deletes the file and the job at Soniox before it answers, and puts a usage message for the recording's length on the account service's queue.
+4. The Worker stores no audio and no transcript. The words go back to the app, which saves them locally.
+5. For clean notes and for chat, the app posts to `/llm/messages`. The Worker sets the model, relays the request with the operator's key and counts the tokens.
 
 **Sign-in.** OAuth 2.1 authorization code with PKCE. The app opens the browser at the account service, the person signs in and presses Allow, and the browser returns a one-time code to a listener on `127.0.0.1`. The app swaps the code for tokens.
 
@@ -52,7 +52,7 @@ Nothing leaves the Mac except what goes to the providers the person chose.
 | Browser to app (sign-in) | A one-time code | PKCE, a random `state`, loopback only, one request accepted, 15-minute window |
 | App to Takeaway API | Access token, audio | The Worker verifies the token's signature (ES256), issuer, audience, expiry and scope on every request, then checks sign-outs |
 | Takeaway API to account service | User id, usage | A service binding and a queue. Neither has a public address |
-| Takeaway API to Deepgram | Audio | TLS, the operator's key, an allowlist of settings a client may pass |
+| Takeaway API to Soniox | A finished recording | TLS, the operator's key, deleted at Soniox before the API answers |
 | Agent to app (MCP) | Reads and proposals | Local only. Writes need the person's approval |
 | App to error reporting | Crash reports | Off by default. Reports are stripped of messages, paths, emails and ids before they are kept or sent |
 
@@ -66,7 +66,7 @@ Names only. No value is in this repository.
 | --- | --- |
 | The person's sign-in tokens | The macOS Keychain, through the app's secure store |
 | The person's own provider keys | The macOS Keychain |
-| `DEEPGRAM_API_KEY`, `ANTHROPIC_API_KEY` | Worker secrets (`wrangler secret put`), or `.dev.vars` locally |
+| `SONIOX_API_KEY`, `LLM_API_KEY` | Worker secrets (`wrangler secret put`), or `.dev.vars` locally |
 | `PLATFORM_JWKS` | Public signing keys. A Worker variable set at deploy |
 | Staging addresses and resource ids | `apps/takeaway-api/wrangler.staging.local.jsonc`, gitignored |
 | `SENTRY_DSN` | Set at build time for release builds. Absent in local builds, which then can't send reports |

@@ -1,6 +1,6 @@
 # Takeaway for Mac
 
-This is the Mac app. It is written in Rust on GPUI. It records a meeting, shows the live transcript and keeps the notes, the clean copy and the summary.
+This is the Mac app. It is written in Rust on GPUI. It records a meeting, transcribes it when the meeting ends and keeps your notes, the clean copy and the clean notes.
 
 The app is its own Cargo workspace, with the `desktop-gpui` package and the `runtime/` crate, its own `Cargo.lock` and its own `rust-toolchain.toml`. Run every `cargo` command below from this folder.
 
@@ -143,7 +143,7 @@ python3 -m unittest discover -s packaging -p 'test_*.py'
 | `src/main.rs`, `src/launch.rs` | Start-up, launch arguments, sandbox or channel |
 | `src/application/`, `src/workspace/` | The window, navigation, the note list and the note view |
 | `src/editor/` | The note editor |
-| `src/meeting/` | Recording, the live transcript and the recorder |
+| `src/meeting/` | Recording, transcription after the meeting and the recording bar |
 | `src/chat/` | Chat about a meeting |
 | `src/dictation/` | Dictation |
 | `src/product/` | Settings, onboarding, on-device models, providers and account |

@@ -58,7 +58,7 @@ A build signs in through the Convenience Store account service when it knows the
 | `TAKEAWAY_API_URL` | Takeaway's own API (`apps/takeaway-api`) |
 | `TAKEAWAY_AUDIENCE` | The `AUDIENCE` of that API, when you run your own |
 
-Sign-in opens your browser. You sign in there and press Allow, and the browser hands a one-time code back to the app on this computer. A signed-in account gets hosted live transcription and summaries within its plan.
+Sign-in opens your browser. You sign in there and press Allow, and the browser hands a one-time code back to the app on this computer. A signed-in account gets hosted transcription and clean notes within its plan.
 
 ## Checks
 
