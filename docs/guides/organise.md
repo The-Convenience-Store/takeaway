@@ -41,7 +41,7 @@ When you delete a folder, your notes are kept. They stay in All notes. The folde
 1. Open the note.
 2. Click **More** in the note header, then choose **Export**.
 3. Under **File format**, choose **PDF**, **TXT**, **Markdown** or **Org**.
-4. Under **Include**, tick the parts you want. The choices are **Memo**, **Summary** and **Transcript**. Tick at least one.
+4. Under **Include**, tick the parts you want. The choices are **Memo**, **Clean notes** and **Transcript**. Tick at least one.
 5. Click **Export**.
 
 Takeaway saves the file and shows it in Finder. The file name is the note's title followed by the date and time.
@@ -56,4 +56,4 @@ Exports go to your Downloads folder unless you choose somewhere else.
 
 After you choose a folder, **Reset to Downloads** appears. Click it to go back to the Downloads folder.
 
-To learn what the summary and transcript are, see [the notes guide](notes.md).
+To learn what the clean notes and transcript are, see [the notes guide](notes.md).

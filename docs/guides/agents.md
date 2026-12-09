@@ -57,7 +57,7 @@ Ask your AI something like "What did we decide in the last launch meeting?" The 
 - Read notes, summaries, participants and action items
 - Read transcripts and earlier meetings in a recurring series
 - Export a meeting
-- Suggest a replacement for a summary or a memo
+- Suggest a replacement for clean notes or a memo
 - Import a recording from your Mac while Takeaway is open
 
 An imported recording uses your speech-to-text and summary settings, so its audio can go to the provider you chose. See [models.md](models.md) and [privacy.md](privacy.md).
@@ -67,5 +67,5 @@ An imported recording uses your speech-to-text and summary settings, so its audi
 A suggested edit does not change the meeting. It waits as a pending edit until you decide.
 
 1. Open the meeting in Takeaway. A banner shows the number of pending edits.
-2. Select **Review summary** or **Review memo**.
+2. Select **Review clean notes** or **Review memo**.
 3. Choose **Apply to summary**, **Apply to memo** or **Decline**.
