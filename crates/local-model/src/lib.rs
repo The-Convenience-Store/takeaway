@@ -47,10 +47,21 @@ impl GgufLlmModel {
 
     pub fn description(&self) -> String {
         let mb = self.model_size() as f64 / (1024.0 * 1024.0);
-        if mb >= 1024.0 {
+        let size = if mb >= 1024.0 {
             format!("{:.1} GB", mb / 1024.0)
         } else {
             format!("{:.0} MB", mb)
+        };
+        // Meta's licence asks for this credit wherever the model is offered.
+        format!("{size} · Built with Llama")
+    }
+
+    /// What someone accepts before the app downloads the model. Nothing downloads without it.
+    pub fn licence_terms(&self) -> &'static str {
+        match self {
+            GgufLlmModel::Llama3p2_3bQ4 => {
+                "Llama 3.2 is licensed under the Llama 3.2 Community License, Copyright © Meta Platforms, Inc. By downloading it you agree to that license and to Meta's Acceptable Use Policy, at llama.com/llama3_2/license and llama.com/llama3_2/use-policy."
+            }
         }
     }
 }

@@ -259,6 +259,10 @@ impl LocalServices {
                             progress
                         ),
                     ));
+                    let terms = match &model {
+                        takeaway_local_model::LocalModel::GgufLlm(llm) => Some(llm.licence_terms()),
+                        _ => None,
+                    };
                     let mut available = Vec::new();
                     if state.running {
                         available.push(("stop", "Stop", Action::StopModel));
@@ -272,7 +276,15 @@ impl LocalServices {
                         }
                         available.push(("delete", "Delete", Action::DeleteModel));
                     } else {
-                        available.push(("download", "Download", Action::DownloadModel));
+                        available.push((
+                            "download",
+                            if terms.is_some() {
+                                "Agree and download"
+                            } else {
+                                "Download"
+                            },
+                            Action::DownloadModel,
+                        ));
                         if matches!(
                             state.progress,
                             Some(takeaway_model_downloader::DownloadStatus::Downloading(_))
@@ -282,6 +294,11 @@ impl LocalServices {
                     }
                     for (suffix, label, action) in available {
                         let mut op = operation(&format!("{id}:{suffix}"), label, action, Some(id));
+                        if op.action == Action::DownloadModel
+                            && let Some(terms) = terms
+                        {
+                            op.confirmation = Some(terms.into());
+                        }
                         if let Some(reason) = state.unavailable
                             && op.action != Action::DeleteModel
                         {
