@@ -461,19 +461,15 @@ def notarize_macos_app(app: Path, env: dict):
     apple_id = env.get("APPLE_ID")
     apple_password = env.get("APPLE_PASSWORD")
     apple_team_id = env.get("APPLE_TEAM_ID")
-    if not (apple_id and apple_password and apple_team_id):
+    # On a Mac, `xcrun notarytool store-credentials` keeps the password in the keychain.
+    profile = env.get("APPLE_NOTARY_PROFILE")
+    if profile:
+        auth = ["--keychain-profile", profile]
+    elif apple_id and apple_password and apple_team_id:
+        auth = ["--apple-id", apple_id, "--password", apple_password, "--team-id", apple_team_id]
+    else:
         return
-    auth = [
-        "--apple-id",
-        apple_id,
-        "--password",
-        apple_password,
-        "--team-id",
-        apple_team_id,
-        "--output-format",
-        "json",
-        "--no-progress",
-    ]
+    auth += ["--output-format", "json", "--no-progress"]
     transient_re = re.compile(
         r"NSURLErrorDomain\s+Code=-(?:1001|1005|1009)\b|"
         r"HTTPError\(statusCode:\s*(?:Optional\()?(?:429|500|502|503|504)\b|"
@@ -481,11 +477,13 @@ def notarize_macos_app(app: Path, env: dict):
         re.IGNORECASE,
     )
     with tempfile.TemporaryDirectory(prefix="takeaway-notarize-") as tmp:
-        archive = Path(tmp) / f"{app.name}.zip"
-        subprocess.run(
-            ["ditto", "-c", "-k", "--keepParent", str(app), str(archive)],
-            check=True,
-        )
+        # A disk image is submitted as it is; an app goes up zipped.
+        archive = app if app.suffix == ".dmg" else Path(tmp) / f"{app.name}.zip"
+        if archive != app:
+            subprocess.run(
+                ["ditto", "-c", "-k", "--keepParent", str(app), str(archive)],
+                check=True,
+            )
         submitted = subprocess.run(
             ["xcrun", "notarytool", "submit", str(archive), *auth, "--no-wait"],
             capture_output=True,
@@ -716,6 +714,9 @@ def create_macos_dmg(
             command.append("--timestamp")
         command.append(str(final_dmg))
         subprocess.run(command, check=True)
+        # A notarised image opens without a warning once downloaded.
+        if identity != "-":
+            notarize_macos_app(final_dmg, run_env)
     return final_dmg
 
 
