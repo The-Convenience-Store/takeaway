@@ -2,12 +2,16 @@
 name = "desktop-gpui"
 version = "0.1.0"
 edition = "2024"
+license.workspace = true
 publish = false
 
 # Upstream GPUI needs a newer toolchain than the repository workspace, so the native app
 # keeps its own workspace and lockfile. Shared crates are path dependencies.
 [workspace]
 members = [".", "runtime"]
+
+[workspace.package]
+license = "AGPL-3.0-only"
 
 [workspace.dependencies]
 anyhow = "1"

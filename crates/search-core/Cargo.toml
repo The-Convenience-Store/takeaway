@@ -2,6 +2,8 @@
 name = "search-core"
 version = "0.1.0"
 edition = "2024"
+license.workspace = true
+publish = false
 description = "Full-text search core using Tantivy"
 
 [features]

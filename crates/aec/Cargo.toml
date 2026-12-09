@@ -2,6 +2,8 @@
 name = "aec"
 version = "0.1.0"
 edition = "2024"
+license.workspace = true
+publish = false
 
 [features]
 default = ["onnx", "128"]

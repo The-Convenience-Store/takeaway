@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Modified for Takeaway, 2026. Origin and copyright are in THIRD_PARTY_NOTICES.md.
+
 use std::ptr::NonNull;
 
 use objc2_application_services::{AXError, AXUIElement};

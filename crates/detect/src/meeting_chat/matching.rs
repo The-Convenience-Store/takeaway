@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Modified for Takeaway, 2026. Origin and copyright are in THIRD_PARTY_NOTICES.md.
 //! Which Accessibility elements are a call's chat, from their labels alone, so the rules can be
 //! tested without a running call. Labels are the element's title, description, placeholder, help
 //! and DOM classes, compared lowercase. English labels only for now.

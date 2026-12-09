@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Modified for Takeaway, 2026. Origin and copyright are in THIRD_PARTY_NOTICES.md.
 //! Posts one message into the chat of a call running in a Mac app (Zoom, Microsoft Teams, Webex,
 //! Slack huddles), through Accessibility: find the call's chat input, open the chat if it is
 //! closed, put the text in, check it is exactly the message, press Return, and check it left the

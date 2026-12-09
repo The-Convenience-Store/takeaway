@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Modified for Takeaway, 2026. Origin and copyright are in THIRD_PARTY_NOTICES.md.
 //! Shared contract between the native meeting capture engine, the single meeting runtime that owns
 //! a recording's lifecycle, and the features that act on a confirmed call (speaker labels, chat
 //! notices, camera). Audio itself keeps flowing through `CaptureStream`; everything here is the

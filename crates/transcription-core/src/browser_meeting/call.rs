@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Modified for Takeaway, 2026. Origin and copyright are in THIRD_PARTY_NOTICES.md.
+
 const MEET_HOST: &str = "meet.google.com";
 
 /// The canonical address `https://meet.google.com/abc-defg-hij` of a Meet call, from a form Meet's

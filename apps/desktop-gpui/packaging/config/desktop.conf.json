@@ -47,6 +47,7 @@
       "../../../packages/design-system/fonts/InterTight-OFL.txt": "InterTight-OFL.txt",
       "../../../packages/design-system/fonts/Newsreader-OFL.txt": "Newsreader-OFL.txt",
       "../../../THIRD_PARTY_NOTICES.md": "THIRD-PARTY-NOTICES.txt",
+      "../../../THIRD_PARTY_LICENSES.md": "THIRD-PARTY-LICENSES.txt",
       "resources/dev/AppIcon.icns": "icons/dev.icns",
       "resources/dev-dark/AppIcon.icns": "icons/dev-dark.icns",
       "icons/stable/icon.icns": "icons/stable.icns",

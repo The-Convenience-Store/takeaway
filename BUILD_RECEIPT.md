@@ -4,7 +4,7 @@ How Takeaway was built, as of the first commit of this repository.
 
 ## Built on the best of open source
 
-Takeaway is built on open-source code, models, fonts and libraries. Each one is listed with its licence in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Takeaway is built on open-source code, models, fonts and libraries. Each one is listed with its licence in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 
 ## What AI agents wrote
 

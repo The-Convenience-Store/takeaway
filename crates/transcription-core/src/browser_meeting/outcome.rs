@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Modified for Takeaway, 2026. Origin and copyright are in THIRD_PARTY_NOTICES.md.
 /// What the extension's chat notice came to, as `meeting-chat.js` resolves it. Meet taking the
 /// message, never proof that anyone read it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

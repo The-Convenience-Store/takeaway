@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Modified for Takeaway, 2026. Origin and copyright are in THIRD_PARTY_NOTICES.md.
 //! The last step of posting a notice, once the call's chat input is found: put Takeaway's text in,
 //! send only exactly that text, and tell a message that can't have gone out from one that might
 //! have. The app is behind `ChatInput`, so these rules are tested without a call.

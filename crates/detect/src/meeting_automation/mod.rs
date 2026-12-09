@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Modified for Takeaway, 2026. Origin and copyright are in THIRD_PARTY_NOTICES.md.
 //! Shared pieces for driving a native meeting app over Accessibility: which app a call is in,
 //! which windows and controls only a call shows, and the one lock that every action taking the
 //! front or pressing keys holds (the chat notice and the camera switch). Licence record: licenses/provenance-detect.md.
