@@ -308,7 +308,13 @@ describe("routes", () => {
   it("refuse a recording with no time left or no audio", async () => {
     fakeSoniox();
     await platform.setLimit("usr_none", 0);
-    expect((await transcribe("usr_none")).status).toBe(402);
+    const refused = await transcribe("usr_none");
+    expect(refused.status).toBe(402);
+    expect(await refused.json()).toMatchObject({
+      error: "limit_reached",
+      ranOut: "transcribe_seconds",
+      checkoutUrl: expect.stringMatching(/\/billing\/checkout\?app=takeaway$/),
+    });
     expect(
       (
         await call("/listen", {

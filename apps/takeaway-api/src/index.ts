@@ -303,6 +303,34 @@ async function transcribe(
   }
 }
 
+/** The plan ran out: say what ran out, when it comes back, and where to buy more. */
+export function limitReached(
+  env: Env,
+  allowance: Allowance,
+  ranOut: "transcribe_seconds" | "ai_tokens",
+): Response {
+  const noPlan = !allowance.plan || allowance.plan === "none";
+  return Response.json(
+    {
+      error: "limit_reached",
+      reason: noPlan ? "no_plan" : "limit",
+      plan: allowance.plan,
+      ranOut,
+      resetsAt: allowance.period.end,
+      // Nothing higher to buy on the top plan, so no link there.
+      ...(allowance.plan === "heavy"
+        ? {}
+        : {
+            checkoutUrl: new URL(
+              "/billing/checkout?app=takeaway",
+              env.PLATFORM_ISSUER,
+            ).href,
+          }),
+    },
+    { status: 402 },
+  );
+}
+
 /** Only the platform binds to this. It has no public route. */
 export class PlatformHooks extends WorkerEntrypoint<Env> implements Hooks {
   async revoke(userId: string, r: Revocation) {
@@ -517,7 +545,7 @@ export default {
       // shortcut: a recording is allowed while any time is left and counted in full, upgrade to a
       // reservation if long recordings near the limit start to matter.
       if ((allowance.remaining.transcribe_seconds ?? 0) <= 0)
-        return new Response("no transcription time left", { status: 402 });
+        return limitReached(env, allowance, "transcribe_seconds");
       return transcribe(req, env, ctx, claims.sub);
     }
     if (route === "GET /allowance" || route === "POST /llm/messages") {
@@ -526,7 +554,7 @@ export default {
       if (route === "GET /allowance") return Response.json(allowance);
       // shortcut: the allowance is checked before the reply, not reserved, upgrade to a reservation when replies are metered as they stream.
       if ((allowance.remaining.ai_tokens ?? 0) <= 0)
-        return new Response("no AI tokens left", { status: 402 });
+        return limitReached(env, allowance, "ai_tokens");
       return llm(req, env, ctx, claims.sub);
     }
 
