@@ -1,6 +1,5 @@
-# Every push to staging deploys staging: the API from GitHub's Linux runners, then the Mac app
-# from a self-hosted Mac runner, so no paid macOS minutes are used and the update-signing key
-# stays in that Mac's keychain.
+# Every push to staging deploys staging: the API, then the Mac app, both from GitHub-hosted
+# runners. The update-signing key comes from a secret of the staging environment.
 name: Deploy staging
 
 on:
@@ -17,7 +16,7 @@ concurrency:
 
 jobs:
   api:
-    # Off until the secrets and the Mac runner exist: set the variable to "on" to start.
+    # Off until the staging secrets exist: set the variable to "on" to start.
     if: vars.TAKEAWAY_STAGING_DEPLOY == 'on'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -41,14 +40,15 @@ jobs:
 
   mac:
     needs: api
-    runs-on: [self-hosted, macOS, ARM64, takeaway-staging]
+    runs-on: macos-26
     timeout-minutes: 150
     environment: staging
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: pnpm install --frozen-lockfile
+      - uses: ./.github/actions/pnpm_install
+      - run: xcodebuild -downloadComponent MetalToolchain
       - name: Build and publish the staging Mac app
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -57,4 +57,5 @@ jobs:
           TAKEAWAY_API_URL: ${{ secrets.TAKEAWAY_STAGING_API_URL }}
           STAGING_BUCKET: ${{ vars.TAKEAWAY_STAGING_BUCKET }}
           STAGING_DOWNLOADS: ${{ vars.TAKEAWAY_STAGING_DOWNLOADS_URL }}
+          UPDATER_SIGNING_PRIVATE_KEY: ${{ secrets.TAKEAWAY_STAGING_UPDATER_KEY }}
         run: apps/desktop-gpui/packaging/publish-staging.sh

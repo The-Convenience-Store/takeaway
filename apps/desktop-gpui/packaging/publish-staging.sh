@@ -1,8 +1,8 @@
 #!/bin/zsh
 # Builds Takeaway Staging from this checkout and publishes it, one version above the live one.
-# Run by the deploy-staging workflow on a self-hosted Mac. Needs TAKEAWAY_ISSUER_URL,
-# TAKEAWAY_API_URL, STAGING_BUCKET, STAGING_DOWNLOADS and Cloudflare credentials in the
-# environment; the update archive is signed with the key in this Mac's keychain.
+# Run by the deploy-staging workflow. Needs TAKEAWAY_ISSUER_URL, TAKEAWAY_API_URL,
+# STAGING_BUCKET, STAGING_DOWNLOADS, Cloudflare credentials and UPDATER_SIGNING_PRIVATE_KEY in
+# the environment; on a Mac that holds the key in its keychain, the last can be left out.
 set -euo pipefail
 
 : "${TAKEAWAY_ISSUER_URL:?}" "${TAKEAWAY_API_URL:?}" "${STAGING_BUCKET:?}" "${STAGING_DOWNLOADS:?}"
