@@ -42,6 +42,7 @@
     "resources": {
       "../../../LICENSE": "LICENSE.txt",
       "../../../LICENSE-MIT": "LICENSE-MIT.txt",
+      "../../../LICENSE-GPL-3.0": "LICENSE-GPL-3.0.txt",
       "../../../crates/export-core/fonts/OFL.txt": "Pretendard-OFL.txt",
       "../../../packages/design-system/fonts/InterTight-OFL.txt": "InterTight-OFL.txt",
       "../../../packages/design-system/fonts/Newsreader-OFL.txt": "Newsreader-OFL.txt",

@@ -93,7 +93,7 @@ Never commit credentials, keys, tokens, customer configuration, meeting content 
 
 ## Licences
 
-Takeaway is licensed under the [GNU Affero General Public License, version 3 only](LICENSE). Jino Labs can also license it on other terms. See [COMMERCIAL.md](COMMERCIAL.md).
+Takeaway is licensed under the [GNU Affero General Public License, version 3 only](LICENSE). Jino Labs can also license its own code on other terms, but not the GPL code listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). See [COMMERCIAL.md](COMMERCIAL.md).
 
 Because of that, you sign the [Contributor License Agreement](CLA.md) before your first pull request is merged. A bot comments on the pull request with a link. Follow it, sign in with GitHub and agree. You keep the copyright in your work, and every version that ships with it stays available under the AGPL.
 

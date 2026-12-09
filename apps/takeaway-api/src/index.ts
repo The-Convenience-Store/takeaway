@@ -286,21 +286,20 @@ async function transcribe(
       },
     });
   } finally {
-    // The recording leaves Soniox as soon as we have the words, whatever happened.
-    const remove = async () => {
-      if (jobId)
-        await fetch(`${SONIOX}/transcriptions/${jobId}`, {
-          method: "DELETE",
-          headers: auth,
-        });
-      await fetch(`${SONIOX}/files/${fileId}`, {
+    // The recording leaves Soniox before we answer, whatever happened.
+    const remove = async (path: string) => {
+      const res = await fetch(`${SONIOX}/${path}`, {
         method: "DELETE",
         headers: auth,
       });
+      if (!res.ok && res.status !== 404)
+        throw new Error(`DELETE ${path.split("/")[0]} ${res.status}`);
     };
-    ctx.waitUntil(
-      remove().catch((e) => console.error("soniox cleanup failed", e)),
-    );
+    for (const path of [jobId && `transcriptions/${jobId}`, `files/${fileId}`])
+      if (path)
+        await remove(path).catch((e) =>
+          console.error("soniox cleanup failed", e),
+        );
   }
 }
 
