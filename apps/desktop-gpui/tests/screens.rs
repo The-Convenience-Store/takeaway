@@ -1341,7 +1341,9 @@ fn imports_and_ticket(
     use desktop_gpui::product::local::imports;
     cx.update(|cx| {
         cx.set_global(imports::InstalledAppsOverride(Arc::new(Apps(vec![
-            "zoom.us", "Microsoft Teams", "Slack",
+            "zoom.us",
+            "Microsoft Teams",
+            "Slack",
         ]))));
     });
     open(cx, window, Route::Settings("app".into()));
