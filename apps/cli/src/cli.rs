@@ -46,7 +46,7 @@ impl Args {
                 MeetingCommand::InitializeManaged => "meetings_initialize_managed",
                 MeetingCommand::HoldList { .. } => "meetings_hold_list",
                 MeetingCommand::HoldExport { .. } => "meetings_hold_export",
-                MeetingCommand::PilotUsage { .. } => "meetings_pilot_usage",
+                MeetingCommand::Usage { .. } => "meetings_usage",
                 MeetingCommand::Import { .. } => "meetings_import",
                 MeetingCommand::ImportStatus { .. } => "meetings_import_status",
                 MeetingCommand::List { .. } => "meetings_list",
@@ -163,7 +163,7 @@ pub enum MeetingCommand {
     /// Read durable status for a recording import
     ImportStatus { id: String },
     /// Read local capture intervals without meeting content or identifiers
-    PilotUsage {
+    Usage {
         #[arg(long)]
         from_ms: i64,
         #[arg(long)]

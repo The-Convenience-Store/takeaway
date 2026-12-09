@@ -2,8 +2,8 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 use takeaway_db_app::{
-    PILOT_METADATA_LIMIT, count_pilot_pending_sessions, list_pilot_setting_rows,
-    list_pilot_unmeasured_session_candidates,
+    USAGE_METADATA_LIMIT, count_usage_pending_sessions, list_unmeasured_session_candidates,
+    list_usage_setting_rows,
 };
 
 use crate::{Error, Result, output};
@@ -16,16 +16,12 @@ struct CaptureUsage {
     transcript_id: String,
     started_at_ms: i64,
     stopped_at_ms: i64,
-    requested_live_transcription: bool,
-    live_transcription_active_at_stop: bool,
 }
 
 #[derive(Serialize)]
 pub struct CaptureInterval {
     started_at_ms: i64,
     ended_at_ms: i64,
-    requested_live_transcription: bool,
-    live_transcription_active_at_stop: bool,
 }
 
 #[derive(Default, Serialize)]
@@ -38,7 +34,7 @@ pub struct Coverage {
 }
 
 #[derive(Serialize)]
-pub struct PilotUsage {
+pub struct Usage {
     from_ms: i64,
     until_ms: i64,
     measurement_source: &'static str,
@@ -47,31 +43,31 @@ pub struct PilotUsage {
 }
 
 fn failure() -> Error {
-    Error::operation("read pilot capture usage", "capture metadata unavailable")
+    Error::operation("read capture usage", "capture metadata unavailable")
 }
 
-pub async fn read(db: &takeaway_db_core::Db, from_ms: i64, until_ms: i64) -> Result<PilotUsage> {
+pub async fn read(db: &takeaway_db_core::Db, from_ms: i64, until_ms: i64) -> Result<Usage> {
     if from_ms < 0 || until_ms <= from_ms || until_ms - from_ms > 366 * 86_400_000 {
         return Err(Error::operation(
-            "read pilot capture usage",
+            "read capture usage",
             "invalid UTC window (maximum 366 days)",
         ));
     }
     let mut tx = db.pool().begin().await.map_err(|_| failure())?;
-    let settings = list_pilot_setting_rows(&mut tx)
+    let settings = list_usage_setting_rows(&mut tx)
         .await
         .map_err(|_| failure())?;
-    let candidates = list_pilot_unmeasured_session_candidates(&mut tx, from_ms, until_ms)
+    let candidates = list_unmeasured_session_candidates(&mut tx, from_ms, until_ms)
         .await
         .map_err(|_| failure())?;
-    if settings.len() > PILOT_METADATA_LIMIT || candidates.len() > PILOT_METADATA_LIMIT {
+    if settings.len() > USAGE_METADATA_LIMIT || candidates.len() > USAGE_METADATA_LIMIT {
         return Err(Error::operation(
-            "read pilot capture usage",
+            "read capture usage",
             "capture metadata limit exceeded",
         ));
     }
     let mut coverage = Coverage {
-        pending_sessions: count_pilot_pending_sessions(&mut tx, until_ms)
+        pending_sessions: count_usage_pending_sessions(&mut tx, until_ms)
             .await
             .map_err(|_| failure())?,
         ..Coverage::default()
@@ -94,8 +90,6 @@ pub async fn read(db: &takeaway_db_core::Db, from_ms: i64, until_ms: i64) -> Res
                         == format!("capture_usage:{}:{}", value.session_id, value.transcript_id)
                     && value.started_at_ms >= 0
                     && value.stopped_at_ms > value.started_at_ms
-                    && (!value.live_transcription_active_at_stop
-                        || value.requested_live_transcription)
             });
         let Some(value) = value else {
             coverage.invalid_metadata_records += 1;
@@ -109,8 +103,6 @@ pub async fn read(db: &takeaway_db_core::Db, from_ms: i64, until_ms: i64) -> Res
             intervals.push(CaptureInterval {
                 started_at_ms: value.started_at_ms,
                 ended_at_ms: value.stopped_at_ms,
-                requested_live_transcription: value.requested_live_transcription,
-                live_transcription_active_at_stop: value.live_transcription_active_at_stop,
             });
         }
     }
@@ -131,7 +123,7 @@ pub async fn read(db: &takeaway_db_core::Db, from_ms: i64, until_ms: i64) -> Res
     intervals.sort_by_key(|value| (value.started_at_ms, value.ended_at_ms));
     coverage.measured_captures = intervals.len();
     tx.rollback().await.map_err(|_| failure())?;
-    Ok(PilotUsage {
+    Ok(Usage {
         from_ms,
         until_ms,
         measurement_source: "native_stop_registry",
@@ -142,7 +134,7 @@ pub async fn read(db: &takeaway_db_core::Db, from_ms: i64, until_ms: i64) -> Res
 
 pub async fn run(db: &takeaway_db_core::Db, from_ms: i64, until_ms: i64) -> Result<()> {
     output::emit(&output::json(
-        "meetings.pilot-usage",
+        "meetings.usage",
         &read(db, from_ms, until_ms).await?,
         None,
     )?);
@@ -154,8 +146,7 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn pilot_usage_reads_capture_clocks_without_exporting_private_meeting_or_account_fields()
-    {
+    async fn usage_reads_capture_clocks_without_exporting_private_meeting_or_account_fields() {
         let db = takeaway_db_core::Db::connect_memory_plain().await.unwrap();
         takeaway_db_app::prepare_schema(&db).await.unwrap();
         let from = 1_790_812_800_000_i64;
@@ -167,7 +158,7 @@ mod tests {
         sqlx::query("INSERT INTO transcripts(id,session_id,source,started_at_ms,words_json) VALUES('unmeasured-transcript','unmeasured-id','live_capture',?,'[\"Private transcript\"]')")
             .bind(from + 1000).execute(db.pool()).await.unwrap();
         for (id, value) in [
-            ("capture_usage:private-meeting-id:first", serde_json::json!({"version":1,"sessionId":"private-meeting-id","transcriptId":"first","startedAtMs":from-60000,"stoppedAtMs":from+60000,"requestedLiveTranscription":true,"liveTranscriptionActiveAtStop":false}).to_string()),
+            ("capture_usage:private-meeting-id:first", serde_json::json!({"version":1,"sessionId":"private-meeting-id","transcriptId":"first","startedAtMs":from-60000,"stoppedAtMs":from+60000}).to_string()),
             ("capture_stop:private-meeting-id:first", (from+60000).to_string()),
             ("capture_stop:missing:second", (from+120000).to_string()),
             ("capture_usage:malformed:third", "{}".into()),
@@ -206,7 +197,7 @@ mod tests {
             .unwrap();
         sqlx::query("INSERT INTO transcripts(id,session_id,source,started_at_ms,words_json) VALUES('measured','meeting','live_capture',?1,'[]'),('unmeasured','meeting','live_capture',?1,'[]')")
             .bind(from + 1000).execute(db.pool()).await.unwrap();
-        let usage = serde_json::json!({"version":1,"sessionId":"meeting","transcriptId":"measured","startedAtMs":from+1000,"stoppedAtMs":from+60000,"requestedLiveTranscription":true,"liveTranscriptionActiveAtStop":false});
+        let usage = serde_json::json!({"version":1,"sessionId":"meeting","transcriptId":"measured","startedAtMs":from+1000,"stoppedAtMs":from+60000});
         sqlx::query(
             "INSERT INTO app_settings(id,value_json) VALUES('capture_usage:meeting:measured',?)",
         )

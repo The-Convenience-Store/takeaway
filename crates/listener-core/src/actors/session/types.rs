@@ -154,8 +154,16 @@ mod tests {
                 "gpt-live-transcribe",
                 TranscriptionMode::Live,
             ),
-            ("https://api.deepgram.com/v1", "nova-3", TranscriptionMode::Live),
-            ("https://api.soniox.com", "stt-rt-v6", TranscriptionMode::Batch),
+            (
+                "https://api.deepgram.com/v1",
+                "nova-3",
+                TranscriptionMode::Live,
+            ),
+            (
+                "https://api.soniox.com",
+                "stt-rt-v6",
+                TranscriptionMode::Batch,
+            ),
         ] {
             assert_eq!(
                 resolve_transcription_mode(requested, base_url, model, &[]),

@@ -10,11 +10,11 @@ pub async fn run(db: &takeaway_db_core::Db, command: MeetingCommand, json: bool)
         MeetingCommand::Import { .. } | MeetingCommand::ImportStatus { .. } => {
             unreachable!("handled before opening read-only source")
         }
-        MeetingCommand::PilotUsage { from_ms, until_ms } => {
+        MeetingCommand::Usage { from_ms, until_ms } => {
             if !json {
-                return Err(json_only("read pilot capture usage"));
+                return Err(json_only("read capture usage"));
             }
-            super::meeting_pilot::run(db, from_ms, until_ms).await
+            super::meeting_usage::run(db, from_ms, until_ms).await
         }
         MeetingCommand::HoldList {
             after,

@@ -134,7 +134,7 @@ expression: canonicalize_json(contract)
         },
         {
           "about": "Read local capture intervals without meeting content or identifiers",
-          "name": "takeaway meetings pilot-usage",
+          "name": "takeaway meetings usage",
           "options": [
             {
               "flags": "--from-ms",
@@ -155,7 +155,7 @@ expression: canonicalize_json(contract)
               "required": false
             }
           ],
-          "synopsis": "takeaway meetings pilot-usage <--from-ms> <--until-ms> [-h]"
+          "synopsis": "takeaway meetings usage <--from-ms> <--until-ms> [-h]"
         },
         {
           "about": "List all persisted local meetings for preservation, including deleted rows",

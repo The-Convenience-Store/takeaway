@@ -5,4 +5,4 @@ pub mod recording_import;
 
 pub mod meeting_delete;
 pub mod meeting_hold;
-pub mod meeting_pilot;
+pub mod meeting_usage;

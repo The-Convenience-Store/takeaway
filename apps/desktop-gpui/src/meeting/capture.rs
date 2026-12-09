@@ -5967,7 +5967,7 @@ async fn finish_inner(
             "UPDATE transcripts SET ended_at_ms = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE id = ?",
             vec![json!(transcript)],
             Some(1),
-        )];
+        ), statement(takeaway_db_app::RECORD_CAPTURE_USAGE_SQL, vec![json!(transcript)], None)];
         if !unresolved {
             statements.push(statement(
                 "DELETE FROM app_settings WHERE id = ? AND json_valid(value_json) AND json_extract(value_json, '$.transcriptId') = ?",
