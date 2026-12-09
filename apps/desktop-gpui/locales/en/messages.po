@@ -2350,3 +2350,9 @@ msgstr "Takeaway is updated to {0}"
 
 msgid "Clean notes"
 msgstr "Clean notes"
+
+msgid "Start now"
+msgstr "Start now"
+
+msgid "Meetings from your calendar show up here."
+msgstr "Meetings from your calendar show up here."

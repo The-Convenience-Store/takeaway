@@ -196,6 +196,12 @@ impl Render for WorkspaceView {
             .sidebar
             .width()
             .max(f32::from(crate::zoom::sidebar_min_width(cx)));
+        // Home lists what's coming up, and keeps the painting for when nothing is.
+        let quiet = {
+            let (events, _, timezone) = self.library.read(cx).upcoming_events();
+            super::home::up_next(&events, chrono::Utc::now(), timezone).is_empty()
+        };
+        let up_next = self.up_next(window, cx);
         let sidebar = if route == Route::Calendar {
             div()
                 .w(px(sidebar_width))
@@ -283,16 +289,19 @@ impl Render for WorkspaceView {
                                 .flex_col()
                                 // A painting as a full-bleed band above the launcher. Notes,
                                 // transcripts and the list stay flat.
-                                .when_some(crate::product::art::EMPTY.as_ref(), |column, art| {
-                                    column.child(
-                                        div()
-                                            .w_full()
-                                            .h(gpui::relative(0.42))
-                                            .flex_none()
-                                            .overflow_hidden()
-                                            .child(crate::product::art::panel(art)),
-                                    )
-                                })
+                                .when_some(
+                                    crate::product::art::EMPTY.as_ref().filter(|_| quiet),
+                                    |column, art| {
+                                        column.child(
+                                            div()
+                                                .w_full()
+                                                .h(gpui::relative(0.42))
+                                                .flex_none()
+                                                .overflow_hidden()
+                                                .child(crate::product::art::panel(art)),
+                                        )
+                                    },
+                                )
                                 .child(
                                     div()
                                         .flex_1()
@@ -301,6 +310,9 @@ impl Render for WorkspaceView {
                                         .flex_col()
                                         .items_center()
                                         .justify_center()
+                                        .gap_8()
+                                        .px_6()
+                                        .child(up_next)
                                         .child(
                                             div()
                                                 .min_w(px(280.))

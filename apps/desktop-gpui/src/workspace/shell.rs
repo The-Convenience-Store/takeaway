@@ -408,39 +408,44 @@ impl WorkspaceView {
         .detach();
     }
 
+    /// Opens the event's note, and starts recording in it when `listen` holds.
+    pub(super) fn open_event(&mut self, event: Arc<str>, listen: bool, cx: &mut Context<Self>) {
+        if !self.can_navigate(cx) || self.library.read(cx).opening() {
+            return;
+        }
+        let reply = super::calendar::open_event(&self.runtime, event.clone(), self.viewer.clone());
+        // The event shows a spinner until its note opens.
+        self.library.update(cx, |library, cx| {
+            library.set_opening(Some(event.clone()), cx)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = match reply {
+                Ok(reply) => reply.receive().await,
+                Err(error) => Err(error),
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.library
+                    .update(cx, |library, cx| library.set_opening(None, cx));
+                match result {
+                    Ok(id) => {
+                        if listen {
+                            this.auto_start = Some(id.clone());
+                        }
+                        this.open_session(id, cx)
+                    }
+                    Err(error) => this.set_status(format!("Could not open event: {error}"), cx),
+                }
+            });
+        })
+        .detach();
+    }
+
     fn handle_unlocked_note(&mut self, event: &OpenNote, cx: &mut Context<Self>) {
         match event {
             OpenNote::Current(id) => self.open_session(id.clone(), cx),
             OpenNote::Calendar => self.navigate(Navigate::Open(Route::Calendar, true), cx),
             OpenNote::StopListening => cx.emit(WorkspaceEvent::Meeting(MeetingIntent::Stop)),
-            OpenNote::Event(event) => {
-                if !self.can_navigate(cx) || self.library.read(cx).opening() {
-                    return;
-                }
-                let reply =
-                    super::calendar::open_event(&self.runtime, event.clone(), self.viewer.clone());
-                // The event shows a spinner until its note opens.
-                self.library.update(cx, |library, cx| {
-                    library.set_opening(Some(event.clone()), cx)
-                });
-                cx.spawn(async move |this, cx| {
-                    let result = match reply {
-                        Ok(reply) => reply.receive().await,
-                        Err(error) => Err(error),
-                    };
-                    let _ = this.update(cx, |this, cx| {
-                        this.library
-                            .update(cx, |library, cx| library.set_opening(None, cx));
-                        match result {
-                            Ok(id) => this.open_session(id, cx),
-                            Err(error) => {
-                                this.set_status(format!("Could not open event: {error}"), cx)
-                            }
-                        }
-                    });
-                })
-                .detach();
-            }
+            OpenNote::Event(event) => self.open_event(event.clone(), false, cx),
             OpenNote::Window(id) => {
                 if self.can_navigate(cx) {
                     cx.emit(WorkspaceAction::OpenNoteWindow(id.clone()));

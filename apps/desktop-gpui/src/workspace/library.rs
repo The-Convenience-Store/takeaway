@@ -292,6 +292,15 @@ impl LibraryView {
     }
 
     /// The meeting the collapsed sidebar badge points at, unless it is the open note.
+    /// Events without a note yet, with the clock settings to show them in.
+    pub fn upcoming_events(&self) -> (Arc<[super::timeline::TimelineEvent]>, bool, Option<Tz>) {
+        (
+            self.events.events.clone(),
+            self.use_24_hour_time,
+            self.timezone,
+        )
+    }
+
     pub fn has_upcoming_meeting(&self) -> bool {
         self.timeline.upcoming.as_ref().is_some_and(|upcoming| {
             match self.timeline.items[upcoming.item].source {
