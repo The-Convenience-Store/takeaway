@@ -135,6 +135,13 @@ export interface Allowance {
   asOf: string;
   /** True only while the person has never held a plan for this app. */
   trialAvailable?: boolean;
+  /** Today's use, on plans with a daily cap. */
+  today?: {
+    limits: Record<string, number>;
+    used: Record<string, number>;
+    remaining: Record<string, number>;
+    resetsAt: string;
+  };
 }
 
 /** env.PLATFORM: service platform-metering, entrypoint AppApi, props { app: "takeaway" }. */

@@ -1,7 +1,7 @@
 import { env, exports } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { toWords } from "../src/index";
+import { toWords, limitReached, spent } from "../src/index";
 import { b64url, type AccessClaims } from "../src/platform";
 
 const ORIGIN = "https://takeaway.example.com";
@@ -468,5 +468,46 @@ describe("routes", () => {
     );
     await ledger("usr_logs", 2);
     expect(logged.join("\n")).not.toMatch(/ProjectFalcon|Hello|Falcon/);
+  });
+});
+
+describe("daily caps", () => {
+  const heavy = {
+    plan: "heavy",
+    status: "active",
+    period: { start: "2026-12-01T00:00:00Z", end: "2027-01-01T00:00:00Z" },
+    limits: { transcribe_seconds: 540000 },
+    used: { transcribe_seconds: 36000 },
+    remaining: { transcribe_seconds: 504000, ai_tokens: 1 },
+    asOf: "2026-12-10T12:00:00Z",
+    today: {
+      limits: { transcribe_seconds: 36000 },
+      used: { transcribe_seconds: 36000 },
+      remaining: { transcribe_seconds: 0 },
+      resetsAt: "2026-12-11T00:00:00Z",
+    },
+  };
+
+  it("refuse once today's cap is used, even with time left this month", async () => {
+    expect(spent(heavy, "transcribe_seconds")).toBe(true);
+    expect(spent(heavy, "ai_tokens")).toBe(false);
+    const res = limitReached(
+      { PLATFORM_ISSUER: "https://issuer.example.com" } as Env,
+      heavy,
+      "transcribe_seconds",
+    );
+    expect(res.status).toBe(402);
+    expect(await res.json()).toEqual({
+      error: "limit_reached",
+      reason: "daily_limit",
+      plan: "heavy",
+      ranOut: "transcribe_seconds",
+      resetsAt: "2026-12-11T00:00:00Z",
+    });
+  });
+
+  it("let a plan with no daily cap through while time is left", () => {
+    const { today: _, ...monthly } = heavy;
+    expect(spent(monthly, "transcribe_seconds")).toBe(false);
   });
 });

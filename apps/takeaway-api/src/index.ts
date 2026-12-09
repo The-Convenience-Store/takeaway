@@ -303,20 +303,32 @@ async function transcribe(
   }
 }
 
+type Pool = "transcribe_seconds" | "ai_tokens";
+
+/** Out for the period, or for today on a plan with a daily cap. */
+export function spent(allowance: Allowance, pool: Pool): boolean {
+  return (
+    (allowance.remaining[pool] ?? 0) <= 0 ||
+    (allowance.today?.remaining[pool] ?? 1) <= 0
+  );
+}
+
 /** The plan ran out: say what ran out, when it comes back, and where to buy more. */
 export function limitReached(
   env: Env,
   allowance: Allowance,
-  ranOut: "transcribe_seconds" | "ai_tokens",
+  ranOut: Pool,
 ): Response {
   const noPlan = !allowance.plan || allowance.plan === "none";
+  const daily =
+    (allowance.remaining[ranOut] ?? 0) > 0 && allowance.today !== undefined;
   return Response.json(
     {
       error: "limit_reached",
-      reason: noPlan ? "no_plan" : "limit",
+      reason: noPlan ? "no_plan" : daily ? "daily_limit" : "limit",
       plan: allowance.plan,
       ranOut,
-      resetsAt: allowance.period.end,
+      resetsAt: daily ? allowance.today!.resetsAt : allowance.period.end,
       // Nothing higher to buy on the top plan, so no link there.
       ...(allowance.plan === "heavy"
         ? {}
@@ -544,7 +556,7 @@ export default {
       if (!allowance) return signIn();
       // shortcut: a recording is allowed while any time is left and counted in full, upgrade to a
       // reservation if long recordings near the limit start to matter.
-      if ((allowance.remaining.transcribe_seconds ?? 0) <= 0)
+      if (spent(allowance, "transcribe_seconds"))
         return limitReached(env, allowance, "transcribe_seconds");
       return transcribe(req, env, ctx, claims.sub);
     }
@@ -553,7 +565,7 @@ export default {
       if (!allowance) return signIn();
       if (route === "GET /allowance") return Response.json(allowance);
       // shortcut: the allowance is checked before the reply, not reserved, upgrade to a reservation when replies are metered as they stream.
-      if ((allowance.remaining.ai_tokens ?? 0) <= 0)
+      if (spent(allowance, "ai_tokens"))
         return limitReached(env, allowance, "ai_tokens");
       return llm(req, env, ctx, claims.sub);
     }
