@@ -1,5 +1,5 @@
 //! A synthetic recording through the native meeting engine path: the router picks the engine,
-//! the existing listener records and transcribes its frames, and the runtime scopes the call,
+//! the existing listener records its frames for transcription after the meeting, and the runtime scopes the call,
 //! evidence and helper staging to that one capture.
 
 use std::path::PathBuf;
@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use futures_util::{FutureExt, SinkExt, StreamExt, stream};
+use futures_util::{FutureExt, stream};
 use ractor::Actor;
 use takeaway_audio::meeting::*;
 use takeaway_audio::{
@@ -15,7 +15,6 @@ use takeaway_audio::{
 };
 use tokio::sync::mpsc;
 use tokio::time::timeout;
-use tokio_tungstenite::{accept_async, tungstenite::Message};
 use transcription_core::listener::actors::{RootActor, RootArgs, RootMsg, SessionParams};
 use transcription_core::listener::{
     ListenerRuntime, SessionDataEvent, SessionErrorEvent, SessionLifecycleEvent,
@@ -212,65 +211,15 @@ impl ListenerRuntime for Runtime {
     }
 }
 
-fn deepgram_result(word: &str) -> Message {
-    let raw = serde_json::json!({
-        "type": "Results", "start": 0.0, "duration": 1.0,
-        "is_final": true, "speech_final": true, "from_finalize": false,
-        "channel_index": [0, 2],
-        "channel": {"alternatives": [{"transcript": format!("{word} speech"), "confidence": 1.0,
-            "words": [
-                {"word": word, "start": 0.0, "end": 0.5, "confidence": 1.0, "speaker": 0},
-                {"word": "speech", "start": 0.5, "end": 1.0, "confidence": 1.0, "speaker": 0}
-            ]}]},
-        "metadata": {"request_id": "test", "model_uuid": "test", "model_info": {"name": "test", "version": "1", "arch": "test"}}
-    });
-    Message::Text(raw.to_string().into())
-}
-
-async fn fake_stt() -> std::net::SocketAddr {
-    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = socket.local_addr().unwrap();
-    tokio::spawn(async move {
-        while let Ok((stream, _)) = socket.accept().await {
-            tokio::spawn(async move {
-                let Ok(mut ws) = accept_async(stream).await else {
-                    return;
-                };
-                // Answer once a full second of dual-channel 16 kHz audio has arrived, so the word's
-                // time lies inside the audio the listener sent.
-                let mut received = 0;
-                let mut answered = false;
-                while let Some(Ok(message)) = ws.next().await {
-                    match message {
-                        Message::Binary(audio) if !answered => {
-                            received += audio.len();
-                            if received >= 16_000 * 2 * 2 {
-                                answered = true;
-                                let _ = ws.send(deepgram_result("native")).await;
-                            }
-                        }
-                        Message::Text(text) if text.contains("Finalize") => {
-                            let _ = ws.close(None).await;
-                            return;
-                        }
-                        _ => {}
-                    }
-                }
-            });
-        }
-    });
-    address
-}
-
-fn params(session_id: &str, address: std::net::SocketAddr) -> SessionParams {
+fn params(session_id: &str) -> SessionParams {
     SessionParams {
         session_id: session_id.to_string(),
         retain_audio: Some(true),
         languages: vec![],
         onboarding: false,
-        transcription_mode: TranscriptionMode::Live,
+        transcription_mode: TranscriptionMode::Batch,
         model: "cloud".into(),
-        base_url: format!("http://{address}/stt"),
+        base_url: "http://127.0.0.1:9/stt".into(),
         api_key: "test".into(),
         keywords: vec![],
         mic_device: None,
@@ -286,28 +235,28 @@ async fn record(
     root: &ractor::ActorRef<RootMsg>,
     vault: &std::path::Path,
     session_id: &str,
-    address: std::net::SocketAddr,
     data: &mut mpsc::UnboundedReceiver<SessionDataEvent>,
     lifecycle: &mut mpsc::UnboundedReceiver<SessionLifecycleEvent>,
 ) {
     std::fs::create_dir_all(vault.join("sessions").join(session_id)).unwrap();
-    ractor::call!(root, RootMsg::StartSession, params(session_id, address))
+    ractor::call!(root, RootMsg::StartSession, params(session_id))
         .unwrap()
         .unwrap();
     timeout(Duration::from_secs(15), async {
+        let mut heard = 0;
         while let Some(event) = data.recv().await {
-            if let SessionDataEvent::TranscriptDelta { delta, .. } = event
-                && delta
-                    .new_words
-                    .iter()
-                    .any(|word| word.text.trim() == "native")
+            if let SessionDataEvent::AudioAmplitude { speaker, .. } = event
+                && speaker > 0
             {
-                return;
+                heard += 1;
+                if heard >= 5 {
+                    return;
+                }
             }
         }
     })
     .await
-    .expect("the native engine's audio should reach the live transcript");
+    .expect("the native engine's audio should reach the recorder");
     ractor::call!(root, RootMsg::StopSession).unwrap();
     timeout(Duration::from_secs(15), async {
         while let Some(event) = lifecycle.recv().await {
@@ -356,21 +305,12 @@ async fn a_synthetic_meeting_records_transcribes_and_scopes_its_call_per_capture
     })
     .await
     .expect("startup cleanup should finish");
-    let address = fake_stt().await;
     let session_id = uuid::Uuid::new_v4().to_string();
 
     let first = runtime
         .begin("acct", &session_id, LifecycleOwner::App)
         .unwrap();
-    record(
-        &root,
-        vault.path(),
-        &session_id,
-        address,
-        &mut data,
-        &mut lifecycle,
-    )
-    .await;
+    record(&root, vault.path(), &session_id, &mut data, &mut lifecycle).await;
 
     assert_eq!(router.engine_of(&first), Some(CaptureEngine::Helper));
     assert!(
@@ -400,15 +340,7 @@ async fn a_synthetic_meeting_records_transcribes_and_scopes_its_call_per_capture
         .unwrap();
     assert_ne!(second.capture_id, first.capture_id);
     assert!(runtime.observations(&second).is_empty());
-    record(
-        &root,
-        vault.path(),
-        &session_id,
-        address,
-        &mut data,
-        &mut lifecycle,
-    )
-    .await;
+    record(&root, vault.path(), &session_id, &mut data, &mut lifecycle).await;
     assert_eq!(
         engine.requests.lock().unwrap().as_slice(),
         [ScopeRequest::Discover, ScopeRequest::Discover]

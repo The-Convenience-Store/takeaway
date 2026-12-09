@@ -229,7 +229,6 @@ fn convert_response(response: MetaBatchResponse) -> BatchResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::adapter::BatchSttAdapter;
 
     #[test]
     fn convert_response_indexes_speakers_and_spreads_words() {
