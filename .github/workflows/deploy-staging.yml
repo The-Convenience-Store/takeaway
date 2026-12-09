@@ -1,0 +1,60 @@
+# Every push to staging deploys staging: the API from GitHub's Linux runners, then the Mac app
+# from a self-hosted Mac runner, so no paid macOS minutes are used and the update-signing key
+# stays in that Mac's keychain.
+name: Deploy staging
+
+on:
+  push:
+    branches: [staging]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+jobs:
+  api:
+    # Off until the secrets and the Mac runner exist: set the variable to "on" to start.
+    if: vars.TAKEAWAY_STAGING_DEPLOY == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: staging
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/pnpm_install
+      - run: pnpm -F @takeaway/api typecheck
+      - run: pnpm -F @takeaway/api test
+      - name: Deploy the staging API
+        working-directory: apps/takeaway-api
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_STAGING: ${{ secrets.TAKEAWAY_API_STAGING_WRANGLER }}
+        run: |
+          printf '%s' "$WRANGLER_STAGING" > wrangler.staging.local.jsonc
+          pnpm exec wrangler deploy -c wrangler.staging.local.jsonc
+
+  mac:
+    needs: api
+    runs-on: [self-hosted, macOS, ARM64, takeaway-staging]
+    timeout-minutes: 150
+    environment: staging
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: pnpm install --frozen-lockfile
+      - name: Build and publish the staging Mac app
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TAKEAWAY_ISSUER_URL: ${{ secrets.TAKEAWAY_STAGING_ISSUER_URL }}
+          TAKEAWAY_API_URL: ${{ secrets.TAKEAWAY_STAGING_API_URL }}
+          STAGING_BUCKET: ${{ vars.TAKEAWAY_STAGING_BUCKET }}
+          STAGING_DOWNLOADS: ${{ vars.TAKEAWAY_STAGING_DOWNLOADS_URL }}
+        run: apps/desktop-gpui/packaging/publish-staging.sh
