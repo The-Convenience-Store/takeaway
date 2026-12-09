@@ -11,11 +11,12 @@
   body { position: relative; background: #FFFDF8; color: #17130F; font-family: "Inter Tight", sans-serif; }
   svg.lines { position: absolute; inset: 0; }
   h1 {
-    position: absolute; top: 46px; left: 0; right: 0; margin: 0; text-align: center;
+    position: absolute; top: 70px; left: 0; right: 0; margin: 0; text-align: center;
     font: 34px/1.1 Newsreader, serif; letter-spacing: -0.4px;
   }
   h1 span { color: #756D64; }
   .arrow { position: absolute; left: 0; top: 0; }
+  .mark { position: absolute; top: 26px; left: 316px; }
   footer {
     position: absolute; left: 0; right: 0; bottom: 0; height: 44px;
     display: flex; align-items: center; justify-content: center; gap: 8px;
@@ -36,6 +37,7 @@
     <circle cx="660" cy="-60" r="210"/>
     <path d="M-20 290 L700 240"/>
   </svg>
+  <svg class="mark" width="28" height="28" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2" fill="none" stroke="#1F4FB8" stroke-width="1.6"/><circle cx="8" cy="8" r="2" fill="#1F4FB8"/></svg>
   <h1>Drag to Applications <span>to get started.</span></h1>
   <svg class="arrow" width="660" height="400" fill="none" stroke="#1F4FB8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
     <path d="M262 196 C 300 178, 360 178, 398 196"/>
@@ -43,7 +45,9 @@
   </svg>
   <footer>
     <svg width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2" fill="none" stroke="#1F4FB8" stroke-width="1.6"/><circle cx="8" cy="8" r="2" fill="#1F4FB8"/></svg>
-    <b>Takeaway</b> by The Convenience Store
+    <b>Takeaway</b> by
+    <svg width="16" height="16" viewBox="0 0 48 48"><path d="M8 4h32l5.5 14a7.17 7.17 0 0 1-14.33 0a7.17 7.17 0 0 1-14.34 0a7.17 7.17 0 0 1-14.33 0z" fill="#c2410c"/><path d="M16 30l-7 6.5 7 6.5M32 30l7 6.5-7 6.5M27.5 28l-7 17" fill="none" stroke="#c2410c" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <b>The Convenience Store</b>
   </footer>
   <div class="stage">Staging</div>
   <script>if (location.search.includes("staging")) document.body.classList.add("staging");</script>
