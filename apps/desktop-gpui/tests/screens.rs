@@ -538,6 +538,8 @@ impl desktop_gpui::meeting::upload::Files for NoFiles {
 /// Hold the fake model's brief and summary halfway until their streaming captures are taken.
 static BRIEF_GATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static SUMMARY_GATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Holds the summary's first words, so its "Writing your notes" state can be captured.
+static WRITING_GATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn gated(
     first: &'static str,
@@ -585,11 +587,21 @@ impl desktop_gpui::meeting::ai::ProviderAdapter for ScreensModel {
                     &BRIEF_GATE,
                 )
             } else {
-                gated(
-                    "## Vendor terms\n\n- Globex offered net-60 payment terms for the annual contract.\n- Support moves to a shared Slack channel next month.\n",
-                    "\n## Next steps\n\n- Send the signed order form by Friday.",
-                    &SUMMARY_GATE,
-                )
+                {
+                    use futures::StreamExt;
+                    futures::stream::once(async {
+                        while !WRITING_GATE.load(std::sync::atomic::Ordering::Acquire) {
+                            tokio::time::sleep(Duration::from_millis(10)).await;
+                        }
+                    })
+                    .filter_map(|_| async { None })
+                    .chain(gated(
+                        "## Vendor terms\n\n- Globex offered net-60 payment terms for the annual contract.\n- Support moves to a shared Slack channel next month.\n",
+                        "\n## Next steps\n\n- Send the signed order form by Friday.",
+                        &SUMMARY_GATE,
+                    ))
+                    .boxed()
+                }
             })
         })
     }
@@ -715,6 +727,10 @@ fn ai_features(
             uploads.drop_audio(runtime, upload.clone(), recording.clone(), cx)
         });
     });
+    settle(cx);
+    settle(cx);
+    capture(cx, window, out, "ai-upload-summary-writing");
+    WRITING_GATE.store(true, std::sync::atomic::Ordering::Release);
     settle(cx);
     settle(cx);
     capture(cx, window, out, "ai-upload-summary");

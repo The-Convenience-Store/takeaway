@@ -380,6 +380,55 @@ fn inline_bold(text: &str) -> StyledText {
     StyledText::new(plain).with_highlights(highlights)
 }
 
+/// The shape of a note while it is written: a heading and a few lines, with a slow, quiet wave
+/// of light running down them. Still when the Mac asks for reduced motion.
+fn writing_lines(colors: Theme) -> impl IntoElement {
+    // Fractions of the column's width: a heading, a paragraph, a gap, a shorter paragraph.
+    const LINES: [(f32, f32); 7] = [
+        (0.42, 14.),
+        (0.94, 10.),
+        (0.88, 10.),
+        (0.71, 10.),
+        (0.0, 6.),
+        (0.9, 10.),
+        (0.58, 10.),
+    ];
+    let still = crate::ui::motion::reduced();
+    div()
+        .w_full()
+        .max_w(px(560.))
+        .flex()
+        .flex_col()
+        .gap(px(9.))
+        .children(
+            LINES
+                .iter()
+                .enumerate()
+                .map(move |(index, &(width, height))| {
+                    let line = div()
+                        .h(px(height))
+                        .w(gpui::relative(width))
+                        .rounded(px(height / 2.))
+                        .bg(colors
+                            .muted_foreground
+                            .opacity(if width == 0. { 0. } else { 0.16 }));
+                    if still || width == 0. {
+                        return line.into_any_element();
+                    }
+                    let offset = index as f32 * 0.11;
+                    line.with_animation(
+                        gpui::ElementId::NamedInteger("writing-line".into(), index as u64),
+                        Animation::new(Duration::from_millis(2200)).repeat(),
+                        move |line, delta| {
+                            let wave = ((delta - offset) * std::f32::consts::TAU).cos() * 0.5 + 0.5;
+                            line.opacity(0.55 + 0.45 * wave)
+                        },
+                    )
+                    .into_any_element()
+                }),
+        )
+}
+
 fn pulse(element: impl IntoElement + 'static, id: &'static str) -> impl IntoElement {
     div().child(element).with_animation(
         id,
@@ -1073,55 +1122,44 @@ impl NoteView {
         if job.text.trim().is_empty() {
             let (status, tip) = if job.reasoning {
                 (
-                    crate::i18n::t("Model is thinking...", cx),
-                    crate::i18n::t(
+                    crate::i18n::t("Thinking it through", cx),
+                    Some(crate::i18n::t(
                         "Reasoning models think through the transcript before writing.",
                         cx,
-                    ),
+                    )),
                 )
             } else if local {
                 (
-                    crate::i18n::t("Analyzing structure...", cx),
-                    crate::i18n::t(
+                    crate::i18n::t("Writing your notes", cx),
+                    Some(crate::i18n::t(
                         "On-device models can take a few minutes to warm up before text appears.",
                         cx,
-                    ),
+                    )),
                 )
             } else {
-                (
-                    crate::i18n::t("Analyzing structure...", cx),
-                    crate::i18n::t("The Takeaway team loves our users!", cx),
-                )
+                (crate::i18n::t("Writing your notes", cx), None)
             };
             return frame
                 .flex()
                 .flex_col()
-                .gap(px(2.))
-                .text_sm()
-                .text_color(colors.muted_foreground)
-                .child(pulse(
-                    div().line_height(px(20.)).child(status),
-                    "summary-status",
-                ))
+                .gap_3()
                 .child(
                     div()
-                        .flex()
-                        .items_start()
-                        .gap(px(6.))
-                        .pl_4()
-                        .text_xs()
+                        .text_sm()
                         .line_height(px(20.))
-                        .child(
-                            div()
-                                .mt(px(5.))
-                                .size_2()
-                                .flex_shrink_0()
-                                .border_b_1()
-                                .border_l_1()
-                                .border_color(colors.muted_foreground.opacity(0.6)),
-                        )
-                        .child(tip),
+                        .text_color(colors.muted_foreground)
+                        .child(status),
                 )
+                .child(writing_lines(colors))
+                .when_some(tip, |view, tip| {
+                    view.child(
+                        div()
+                            .text_xs()
+                            .line_height(px(18.))
+                            .text_color(colors.muted_foreground.opacity(0.8))
+                            .child(tip),
+                    )
+                })
                 .into_any_element();
         }
         frame

@@ -161,8 +161,6 @@ msgstr "Always on top"
 msgid "Always send"
 msgstr "Always send"
 
-msgid "Analyzing structure..."
-msgstr "Analyzing structure..."
 
 msgid "Animals & nature"
 msgstr "Animals & nature"
@@ -1118,8 +1116,6 @@ msgstr "Minimize"
 msgid "Model being used"
 msgstr "Model being used"
 
-msgid "Model is thinking..."
-msgstr "Model is thinking..."
 
 msgid "Monday"
 msgstr "Monday"
@@ -1901,8 +1897,6 @@ msgstr "Test delivered ({0})"
 msgid "Test failed ({0})"
 msgstr "Test failed ({0})"
 
-msgid "The Takeaway team loves our users!"
-msgstr "The Takeaway team loves our users!"
 
 msgid "The update download failed"
 msgstr "The update download failed"
@@ -2356,3 +2350,9 @@ msgstr "Start now"
 
 msgid "Meetings from your calendar show up here."
 msgstr "Meetings from your calendar show up here."
+
+msgid "Writing your notes"
+msgstr "Writing your notes"
+
+msgid "Thinking it through"
+msgstr "Thinking it through"
