@@ -49,8 +49,30 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/pnpm_install
       - run: xcodebuild -downloadComponent MetalToolchain
+      # The Developer ID certificate lives in a throwaway keychain for this run only, so
+      # updates keep the app's permissions and keychain access.
+      - name: Import the Developer ID certificate
+        env:
+          APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password="$(uuidgen)"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          printf '%s' "$APPLE_CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/developer-id.p12"
+          security import "$RUNNER_TEMP/developer-id.p12" -k "$keychain" \
+            -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/developer-id.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain"
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
       - name: Build and publish the staging Mac app
         env:
+          APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           TAKEAWAY_ISSUER_URL: ${{ secrets.TAKEAWAY_STAGING_ISSUER_URL }}
@@ -59,3 +81,6 @@ jobs:
           STAGING_DOWNLOADS: ${{ vars.TAKEAWAY_STAGING_DOWNLOADS_URL }}
           UPDATER_SIGNING_PRIVATE_KEY: ${{ secrets.TAKEAWAY_STAGING_UPDATER_KEY }}
         run: apps/desktop-gpui/packaging/publish-staging.sh
+      - name: Remove the signing keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
