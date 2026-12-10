@@ -55,16 +55,16 @@ fn build_preamble() -> String {
 )
 
 #set par(
-  justify: true,
-  leading: 0.75em,
-  spacing: 1.2em,
+  justify: false,
+  leading: 0.8em,
+  spacing: 1.1em,
 )
 
 #set list(
-  marker: ([•], [–], [·]),
-  indent: 6pt,
-  body-indent: 0.55em,
-  spacing: 0.55em,
+  marker: (text(fill: accent)[•], text(fill: muted)[–], text(fill: muted)[·]),
+  indent: 2pt,
+  body-indent: 8pt,
+  spacing: 0.7em,
 )
 
 #set enum(
@@ -73,27 +73,24 @@ fn build_preamble() -> String {
   spacing: 0.55em,
 )
 
-#show heading.where(level: 1): it => block(
-  width: 100%,
-  above: 1.8em,
-  below: 1.2em,
-  stroke: (bottom: 0.5pt + hairline),
-  inset: (bottom: 8pt),
-)[
-  #text(font: "Libertinus Serif", size: 20pt, weight: "bold", fill: ink, it.body)
+// A document part: Notes, Memo, Transcript. A small label, not a headline.
+#let part(name) = block(above: 2em, below: 1.1em)[
+  #text(size: 8pt, weight: "semibold", fill: accent, tracking: 0.14em)[#upper(name)]
+  #v(-4pt)
+  #line(length: 100%, stroke: 0.6pt + accent.lighten(55%))
 ]
 
-#show heading.where(level: 2): it => block(
-  above: 1.5em,
-  below: 0.7em,
-  text(size: 13.5pt, weight: "bold", fill: ink, it.body)
-)
+#show heading.where(level: 1): it => block(above: 1.6em, below: 0.7em)[
+  #text(size: 13.5pt, weight: "semibold", fill: ink, it.body)
+]
 
-#show heading.where(level: 3): it => block(
-  above: 1.3em,
-  below: 0.6em,
-  text(size: 11.5pt, weight: "semibold", fill: ink, it.body)
-)
+#show heading.where(level: 2): it => block(above: 1.3em, below: 0.55em)[
+  #text(size: 11.5pt, weight: "semibold", fill: ink, it.body)
+]
+
+#show heading.where(level: 3): it => block(above: 1.1em, below: 0.5em)[
+  #text(size: 10.5pt, weight: "semibold", fill: muted, it.body)
+]
 
 #show heading.where(level: 4): it => block(
   above: 1.2em,
@@ -152,32 +149,37 @@ fn build_cover_page(
     let mut block = String::new();
     block.push_str("#brand(size: 10pt)\n#v(14pt)\n");
     block.push_str(&format!(
-        "#text(font: \"Libertinus Serif\", size: 26pt, weight: \"bold\", fill: ink)[{}]\n#v(6pt)\n",
+        "#text(font: \"Libertinus Serif\", size: 28pt, weight: \"bold\", fill: ink)[{}]\n#v(10pt)\n",
         escape_typst_string(title)
     ));
-    let mut meta = vec![escape_typst_string(created_at)];
+    // Details as a small two-column table, like the head of a memo.
+    let mut rows = vec![("Date", escape_typst_string(created_at))];
     if let Some(duration) = duration.filter(|duration| !duration.is_empty()) {
-        meta.push(escape_typst_string(duration));
+        rows.push(("Length", escape_typst_string(duration)));
     }
     if let Some(event) = event_title.filter(|event| !event.is_empty() && *event != title) {
-        meta.push(escape_typst_string(event));
+        rows.push(("Meeting", escape_typst_string(event)));
     }
-    block.push_str(&format!(
-        "#text(size: 9.5pt, fill: muted)[{}]\n",
-        meta.join(" #sym.dot.c ")
-    ));
     if !participants.is_empty() {
-        let joined = participants
-            .iter()
-            .map(|p| escape_typst_string(p))
-            .collect::<Vec<_>>()
-            .join(", ");
-        block.push_str(&format!(
-            "#v(3pt)\n#text(size: 9.5pt, fill: muted)[With {}]\n",
-            joined
+        rows.push((
+            "Attendees",
+            participants
+                .iter()
+                .map(|p| escape_typst_string(p))
+                .collect::<Vec<_>>()
+                .join(", "),
         ));
     }
-    block.push_str("#v(10pt)\n#line(length: 100%, stroke: 1.2pt + accent)\n#v(12pt)\n\n");
+    block.push_str("#v(4pt)\n#grid(columns: (22mm, 1fr), row-gutter: 6pt,\n");
+    for (label, value) in rows {
+        block.push_str(&format!(
+            "  text(size: 8pt, weight: \"semibold\", fill: subtle, tracking: 0.1em)[{}], text(size: 9.5pt, fill: ink)[{}],\n",
+            label.to_uppercase(),
+            value
+        ));
+    }
+    block.push_str(")\n");
+    block.push_str("#v(14pt)\n#line(length: 100%, stroke: 1.2pt + accent)\n#v(4pt)\n\n");
     block
 }
 
@@ -227,7 +229,7 @@ pub fn build_typst_content(input: &ExportInput) -> String {
     if let Some(memo_md) = &input.memo_md {
         let memo_content = markdown_to_typst(memo_md);
         if !memo_content.trim().is_empty() {
-            content.push_str("= Memo\n\n");
+            content.push_str("#part(\"Memo\")\n\n");
             content.push_str(&memo_content);
             content.push_str("\n\n");
         }
@@ -235,10 +237,7 @@ pub fn build_typst_content(input: &ExportInput) -> String {
 
     let typst_content = markdown_to_typst(&input.enhanced_md);
     if !typst_content.trim().is_empty() {
-        if input.memo_md.as_ref().is_some_and(|m| !m.trim().is_empty()) {
-            content.push_str("\n#pagebreak()\n\n");
-        }
-        content.push_str("= Summary\n\n");
+        content.push_str("#part(\"Notes\")\n\n");
         content.push_str(&typst_content);
     }
 
@@ -251,7 +250,7 @@ pub fn build_typst_content(input: &ExportInput) -> String {
         {
             content.push_str("\n#pagebreak()\n\n");
         }
-        content.push_str("= Transcript\n\n");
+        content.push_str("#part(\"Transcript\")\n\n");
 
         for item in &transcript.items {
             let speaker = item.speaker.as_deref().unwrap_or("Unknown");
