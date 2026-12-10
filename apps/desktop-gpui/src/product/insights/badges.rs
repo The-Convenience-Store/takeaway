@@ -300,6 +300,9 @@ pub fn emblem(id: &'static str, collected: bool, large: bool, colors: &Theme) ->
 /// What a badge still needs. Before the first step it names the goal, never "0 / 10".
 pub fn progress_label(badge: &Badge, value: u32, cx: &gpui::App) -> SharedString {
     let (started, goal) = match badge.metric {
+        Metric::Conversations if badge.target == 1 => {
+            return crate::i18n::t_shared("Your first conversation", cx);
+        }
         Metric::Conversations => ("{value} / {target} conversations", "{target} conversations"),
         Metric::Weeks => ("{value} / {target} active weeks", "{target} active weeks"),
         Metric::Signup => return crate::i18n::t_shared("Create your account", cx),

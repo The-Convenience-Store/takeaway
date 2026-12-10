@@ -2431,3 +2431,6 @@ msgstr "{target} active weeks"
 
 msgid "Hide"
 msgstr "Hide"
+
+msgid "Your first conversation"
+msgstr "Your first conversation"
