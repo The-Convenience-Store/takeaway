@@ -76,6 +76,8 @@ pub struct OnboardingView {
     /// Grants asked for this session. The native check cannot tell "never asked" from
     /// "denied", so a refused request is what marks a grant denied.
     requested: HashSet<Permission>,
+    /// The quit-and-reopen prompt for system audio was shown.
+    restart_offered: bool,
     troubleshooting_actions: bool,
     /// Set by "Connect Apple Calendar": the calendars found next are turned on and the step
     /// moves on, so connecting is one click. Settings → Calendar changes the choice later.
@@ -106,6 +108,7 @@ impl OnboardingView {
             account_id: None,
             trial_generation: 0,
             requested: HashSet::new(),
+            restart_offered: false,
             troubleshooting_actions: false,
             calendar_auto: false,
             scroll: ScrollHandle::new(),
@@ -123,6 +126,33 @@ impl OnboardingView {
                     {
                         this.refresh_permissions(cx);
                         this.refresh_calendars(cx);
+                        // Back from System Settings: macOS tells only a new process about a
+                        // system audio grant, so offer to quit and reopen once.
+                        if this.state.system_audio_restart
+                            && this.state.system_audio != Access::Authorized
+                            && !this.restart_offered
+                        {
+                            this.restart_offered = true;
+                            let t = |msgid| crate::i18n::t(msgid, cx);
+                            let answer = window.prompt(
+                                gpui::PromptLevel::Info,
+                                t("Takeaway needs to reopen"),
+                                Some(t(
+                                    "Reopen Takeaway to start recording system audio. You'll come back to this step.",
+                                )),
+                                &[
+                                    gpui::PromptButton::ok(t("Quit & Reopen")),
+                                    gpui::PromptButton::cancel(t("Later")),
+                                ],
+                                cx,
+                            );
+                            cx.spawn(async move |_, cx| {
+                                if answer.await == Ok(0) {
+                                    cx.update(|cx| cx.restart());
+                                }
+                            })
+                            .detach();
+                        }
                     }
                 }));
             // The platform sign-in publishes the app-wide account.
@@ -465,7 +495,11 @@ impl OnboardingView {
         self.advance(cx);
     }
 
-    fn sign_in(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn sign_in(&mut self, cx: &mut Context<Self>) {
+        self.sign_in_with(None, cx)
+    }
+
+    pub(super) fn sign_in_with(&mut self, provider: Option<&'static str>, cx: &mut Context<Self>) {
         if !self.live || self.state.signing_in {
             return;
         }
@@ -477,7 +511,7 @@ impl OnboardingView {
             ],
         );
         self.state.signing_in = true;
-        let job = self.perform(Surface::Account, Action::SignIn, None, &[]);
+        let job = self.perform(Surface::Account, Action::SignIn, provider, &[]);
         cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |this, cx| {

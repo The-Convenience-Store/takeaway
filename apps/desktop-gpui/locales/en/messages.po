@@ -2368,3 +2368,27 @@ msgstr "Press Record when a meeting starts. Sign in or add your own keys in Sett
 
 msgid "Connect Outlook calendar"
 msgstr "Connect Outlook calendar"
+
+msgid "Included with your Takeaway plan. Nothing to set up."
+msgstr "Included with your Takeaway plan. Nothing to set up."
+
+msgid "Use your own key"
+msgstr "Use your own key"
+
+msgid "Takeaway needs to reopen"
+msgstr "Takeaway needs to reopen"
+
+msgid "Reopen Takeaway to start recording system audio. You'll come back to this step."
+msgstr "Reopen Takeaway to start recording system audio. You'll come back to this step."
+
+msgid "Quit & Reopen"
+msgstr "Quit & Reopen"
+
+msgid "Later"
+msgstr "Later"
+
+msgid "Continue with email"
+msgstr "Continue with email"
+
+msgid "Continue with Google"
+msgstr "Continue with Google"

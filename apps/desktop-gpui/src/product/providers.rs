@@ -513,6 +513,8 @@ pub struct ProviderView {
     model: Entity<TextInput>,
     search: Entity<TextInput>,
     menu: bool,
+    /// The provider list stays folded while the plan's hosted provider is in use.
+    own_keys: bool,
     model_menu: bool,
     manual_model: bool,
     effort_menu: bool,
@@ -610,6 +612,7 @@ impl ProviderView {
             model,
             search,
             menu: false,
+            own_keys: false,
             model_menu: false,
             manual_model: false,
             effort_menu: false,
@@ -2043,6 +2046,12 @@ impl Render for ProviderView {
                             && !matches!(provider.as_str(), "takeaway" | "apple_foundation"),
                         |view| view.child(self.reasoning_effort(&colors, window, cx)),
                     )
+                    .when(provider == "takeaway", |view| {
+                        view.child(controls::description(
+                            "Included with your Takeaway plan. Nothing to set up.",
+                            &colors,
+                        ))
+                    })
                     .when(
                         self.kind == ProviderKind::Stt
                             && matches!(provider.as_str(), "soniqo" | "apple_speech"),
@@ -2054,7 +2063,22 @@ impl Render for ProviderView {
                         },
                     ),
             )
-            .child(
+            .when(provider == "takeaway" && !self.own_keys, |view| {
+                view.child(
+                    div()
+                        .id("providers-own-keys")
+                        .a11y_button(crate::i18n::t("Use your own key", cx))
+                        .text_sm()
+                        .text_color(colors.primary)
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.own_keys = true;
+                            cx.notify();
+                        }))
+                        .child(crate::i18n::t("Use your own key", cx)),
+                )
+            })
+            .when(provider != "takeaway" || self.own_keys, |view| view.child(
                 div()
                     .flex()
                     .flex_col()
@@ -2108,7 +2132,7 @@ impl Render for ProviderView {
                                 .child(crate::i18n::t("No providers found.", cx)),
                         )
                     }),
-            )
+            ))
     }
 }
 

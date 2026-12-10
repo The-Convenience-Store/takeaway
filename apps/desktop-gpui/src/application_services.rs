@@ -205,6 +205,14 @@ impl PlatformAccount {
     }
 
     fn perform(&self, action: Action) -> BoxFuture<'static, Result<Outcome>> {
+        self.perform_with(action, None)
+    }
+
+    fn perform_with(
+        &self,
+        action: Action,
+        provider: Option<&'static str>,
+    ) -> BoxFuture<'static, Result<Outcome>> {
         let this = self.clone();
         Box::pin(async move {
             let platform = this.platform.clone();
@@ -212,7 +220,7 @@ impl PlatformAccount {
             let work = this.runtime.service(move |services| async move {
                 match action {
                     Action::SignIn => {
-                        let sign_in = platform.sign_in(|url| host.open_url(url));
+                        let sign_in = platform.sign_in(provider, |url| host.open_url(url));
                         tokio::select! {
                             result = sign_in => result,
                             _ = services.shutdown_requested.cancelled() => Err(ServiceError::Cancelled),
@@ -275,7 +283,13 @@ impl ProductServices for PlatformAccount {
                 Err(ServiceError::Unsupported(surface.missing_service().into()))
             });
         }
-        self.perform(mutation.operation.action)
+        // The sign-in target names a provider to go straight to.
+        let provider = match mutation.operation.target_id.as_deref() {
+            Some("google") => Some("google"),
+            Some("github") => Some("github"),
+            _ => None,
+        };
+        self.perform_with(mutation.operation.action, provider)
     }
 }
 

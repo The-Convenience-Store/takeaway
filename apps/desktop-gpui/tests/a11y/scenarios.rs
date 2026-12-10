@@ -586,7 +586,7 @@ fn a_standalone_note_window_locks_with_the_app() {
     app.app.update(lock::main_hidden);
     app.settle();
     let tree = app.window_tree(note);
-    tree.find(Role::Heading, "Takeaway is Locked");
+    tree.find(Role::Heading, "Takeaway is locked");
     assert!(!title(&tree), "{}", tree.outline());
 }
 

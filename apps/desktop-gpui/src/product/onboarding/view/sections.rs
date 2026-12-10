@@ -484,13 +484,37 @@ impl OnboardingView {
 
     fn login(&self, colors: &Theme, cx: &mut Context<Self>) -> AnyElement {
         if !self.state.signed_in {
-            let get_started = i18n::t_resolved("Get started", cx);
+            let get_started = i18n::t_resolved("Continue with email", cx);
+            let google = i18n::t_resolved("Continue with Google", cx);
+            let accent = colors.accent;
             return div()
                 .flex()
                 .flex_col()
                 .items_start()
                 .gap_4()
                 .child(
+                    div().flex().flex_wrap().gap_3().child(
+                    button("onboarding-sign-in-google")
+                        .py_2()
+                        .gap_2()
+                        .border_1()
+                        .border_color(colors.input)
+                        .bg(colors.card)
+                        .text_color(colors.foreground)
+                        .hover(move |style| style.bg(accent))
+                        .a11y_button(google.text)
+                        .a11y_language(google.locale)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.sign_in_with(Some("google"), cx)
+                        }))
+                        .child(
+                            gpui::svg()
+                                .path("editor/GoogleLogo.svg")
+                                .size(px(16.))
+                                .text_color(colors.foreground),
+                        )
+                        .child(google.text),
+                    ).child(
                     primary_button("onboarding-sign-in", colors)
                         .a11y_button(get_started.text)
                         .a11y_language(get_started.locale)
@@ -504,7 +528,7 @@ impl OnboardingView {
                         })
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.sign_in(cx)))
                         .child(get_started.text),
-                )
+                ))
                 // The platform asks for one Allow click in the browser on every sign-in.
                 .when(crate::product::platform::configured(), |column| {
                     column.child(

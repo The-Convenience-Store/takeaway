@@ -306,8 +306,14 @@ impl Platform {
         self.account.borrow().user.as_ref().map(|u| u.id.clone())
     }
 
-    /// Opens the browser at the platform's sign-in and waits for it to come back.
-    pub async fn sign_in<F>(&self, open: impl FnOnce(Url) -> F) -> Result<()>
+    /// Opens the browser at the platform's sign-in and waits for it to come back. `provider`
+    /// ("google", "github") goes straight to that provider; the platform falls back to its
+    /// own page when the provider is off.
+    pub async fn sign_in<F>(
+        &self,
+        provider: Option<&str>,
+        open: impl FnOnce(Url) -> F,
+    ) -> Result<()>
     where
         F: std::future::Future<Output = Result<()>>,
     {
@@ -334,6 +340,9 @@ impl Platform {
             .append_pair("code_challenge", &challenge)
             .append_pair("code_challenge_method", "S256")
             .append_pair("resource", &self.config.audience);
+        if let Some(provider) = provider {
+            url.query_pairs_mut().append_pair("provider", provider);
+        }
         open(url).await?;
 
         let code = tokio::time::timeout(SIGN_IN_WINDOW, wait_for_code(&listener, &state))
@@ -820,7 +829,7 @@ mod tests {
         let opened = Arc::new(AtomicUsize::new(0));
         let count = opened.clone();
         platform
-            .sign_in(|url| async move {
+            .sign_in(None, |url| async move {
                 count.fetch_add(1, Ordering::SeqCst);
                 let param = |name: &str| {
                     url.query_pairs()
