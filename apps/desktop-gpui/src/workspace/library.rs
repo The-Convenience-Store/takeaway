@@ -617,14 +617,25 @@ impl LibraryView {
                     cx.notify();
                 }
             }))
+            // A quiet marker: a dot where now is and a faint line, so it doesn't read as a
+            // divider between groups.
             .child(
                 div()
                     .absolute()
-                    .left_0()
-                    .right_0()
+                    .left(px(14.))
+                    .right(px(10.))
                     .top(px(10.))
                     .h(px(1.))
-                    .bg(colors.primary.opacity(0.85)),
+                    .bg(colors.primary.opacity(0.3)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(10.))
+                    .top(px(7.))
+                    .size(px(7.))
+                    .rounded(radius::ROUND)
+                    .bg(colors.primary),
             )
             .when_some(label, |view, label| {
                 view.child(
