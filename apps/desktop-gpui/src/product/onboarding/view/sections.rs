@@ -375,8 +375,10 @@ impl OnboardingView {
             };
             let authorized = access == Access::Authorized;
             let pending = self.state.pending == Some(permission);
+            let restart = permission == Permission::SystemAudio && self.state.system_audio_restart;
             let action = i18n::t_resolved(
                 match permission_action(permission, access, macos) {
+                    _ if restart => "Restart Takeaway",
                     PermissionAction::Request => "Allow",
                     PermissionAction::OpenSettings => "Open System Settings",
                 },
@@ -441,7 +443,11 @@ impl OnboardingView {
                         ))
                     })
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.act_on_permission(permission, cx)
+                        if restart {
+                            cx.restart();
+                        } else {
+                            this.act_on_permission(permission, cx)
+                        }
                     }))
                     .child(action.text)
                     .into_any_element()
@@ -624,38 +630,60 @@ impl OnboardingView {
             .flex()
             .flex_col()
             .gap_4()
-            .child(div().flex().flex_wrap().items_stretch().gap_3().when(
-                cfg!(target_os = "macos"),
-                |row| {
-                    row.child(
-                        div().flex().flex_1().min_w(px(224.)).child(
-                            outline("onboarding-calendar-apple")
-                                .a11y_button(apple_a11y.text)
-                                .a11y_disabled_language(apple_pending, apple_a11y.locale)
-                                .when(apple_pending, |button| button.opacity(0.6))
-                                .on_click(
-                                    cx.listener(|this, _: &ClickEvent, _, cx| {
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_stretch()
+                    .gap_3()
+                    .when(cfg!(target_os = "macos"), |row| {
+                        row.child(
+                            div().flex().flex_1().min_w(px(224.)).child(
+                                outline("onboarding-calendar-apple")
+                                    .a11y_button(apple_a11y.text)
+                                    .a11y_disabled_language(apple_pending, apple_a11y.locale)
+                                    .when(apple_pending, |button| button.opacity(0.6))
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                         this.connect_apple(cx)
-                                    }),
-                                )
-                                .child(img("workspace/AppleCalendar.png").size(px(24.)))
-                                .child(i18n::t(
-                                    if apple_authorized {
-                                        "Apple Calendar connected"
-                                    } else {
-                                        "Connect Apple Calendar"
-                                    },
-                                    cx,
-                                )),
-                        ),
-                    )
-                },
-            ))
+                                    }))
+                                    .child(img("workspace/AppleCalendar.png").size(px(24.)))
+                                    .child(i18n::t(
+                                        if apple_authorized {
+                                            "Apple Calendar connected"
+                                        } else {
+                                            "Connect Apple Calendar"
+                                        },
+                                        cx,
+                                    )),
+                            ),
+                        )
+                    })
+                    .when(self.state.signed_in, |row| {
+                        let google = i18n::t_resolved("Connect Google Calendar", cx);
+                        row.child(
+                            div().flex().flex_1().min_w(px(224.)).child(
+                                outline("onboarding-calendar-google")
+                                    .a11y_button(google.text)
+                                    .a11y_language(google.locale)
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.connect_google(cx)
+                                    }))
+                                    .child(
+                                        gpui::svg()
+                                            .path("editor/GoogleLogo.svg")
+                                            .size(px(20.))
+                                            .text_color(colors.foreground),
+                                    )
+                                    .child(google.text),
+                            ),
+                        )
+                    }),
+            )
             .when(!self.state.calendars.is_empty(), |column| {
                 column.child(self.calendar_selection(colors, cx))
             })
             .when(
-                self.state.enabled_calendars > 0 || apple_authorized,
+                self.state.enabled_calendars > 0 || apple_authorized || self.state.google_opened,
                 |column| {
                     // The button keeps its own width in the column.
                     column.child(

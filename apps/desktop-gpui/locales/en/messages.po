@@ -2356,3 +2356,9 @@ msgstr "Writing your notes"
 
 msgid "Thinking it through"
 msgstr "Thinking it through"
+
+msgid "Restart Takeaway"
+msgstr "Restart Takeaway"
+
+msgid "Connect Google Calendar"
+msgstr "Connect Google Calendar"

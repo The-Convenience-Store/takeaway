@@ -42,6 +42,11 @@ pub struct State {
     /// The calendars connected accounts discovered, which start out disabled.
     pub calendars: Vec<CalendarRow>,
     pub troubleshooting: bool,
+    /// Google's connect page was opened in the browser.
+    pub google_opened: bool,
+    /// System Settings was opened for system audio. macOS only reports that grant to a fresh
+    /// process, so the row offers a restart instead.
+    pub system_audio_restart: bool,
     pub finishing: bool,
     pub finish_failed: bool,
 }
@@ -354,6 +359,9 @@ impl OnboardingView {
                 ("action", serde_json::json!(action_name)),
             ],
         );
+        if permission == Permission::SystemAudio && action == Action::OpenPermissionSettings {
+            self.state.system_audio_restart = true;
+        }
         self.requested.insert(permission);
         self.state.pending = Some(permission);
         let job = self.perform(
@@ -564,6 +572,18 @@ impl OnboardingView {
             });
         })
         .detach();
+    }
+
+    /// Opens Google's connect page; the calendars sync once the browser comes back.
+    pub(super) fn connect_google(&mut self, cx: &mut Context<Self>) {
+        if let Some(url) = cx
+            .try_global::<crate::application_services::PlatformAccount>()
+            .and_then(|account| account.platform.google_connect_url().ok())
+        {
+            cx.open_url(url.as_str());
+            self.state.google_opened = true;
+            cx.notify();
+        }
     }
 
     fn connect_apple(&mut self, cx: &mut Context<Self>) {
