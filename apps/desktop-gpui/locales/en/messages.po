@@ -1979,9 +1979,6 @@ msgstr "Unknown date"
 msgid "Unlock note"
 msgstr "Unlock note"
 
-msgid "Until {endsOn}"
-msgstr "Until {endsOn}"
-
 msgid "Untitled"
 msgstr "Untitled"
 
@@ -2047,9 +2044,6 @@ msgstr "Voice input is unavailable while Takeaway is recording a meeting."
 
 msgid "Waiting for your browser. Press Allow there to finish."
 msgstr "Waiting for your browser. Press Allow there to finish."
-
-msgid "Sign in and Takeaway writes your transcripts and notes. Your audio goes to our servers and the speech and AI providers we use, and is deleted after transcription. Prefer your own keys? Skip this step."
-msgstr "Sign in and Takeaway writes your transcripts and notes. Your audio goes to our servers and the speech and AI providers we use, and is deleted after transcription. Prefer your own keys? Skip this step."
 
 msgid "Webhooks"
 msgstr "Webhooks"
@@ -2398,3 +2392,21 @@ msgstr "Upgrade"
 
 msgid "Home"
 msgstr "Home"
+
+msgid "You're in"
+msgstr "You're in"
+
+msgid "Your free trial is on. Transcripts and notes are included."
+msgstr "Your free trial is on. Transcripts and notes are included."
+
+msgid "Your transcripts and notes are written for you, free during your trial."
+msgstr "Your transcripts and notes are written for you, free during your trial."
+
+msgid "Your audio goes to our servers and the speech and AI providers we use, and is deleted once it's transcribed. Prefer your own keys? Skip this step and add them in Settings."
+msgstr "Your audio goes to our servers and the speech and AI providers we use, and is deleted once it's transcribed. Prefer your own keys? Skip this step and add them in Settings."
+
+msgid "More about this"
+msgstr "More about this"
+
+msgid "{days}-day trial started, until {endsOn}"
+msgstr "{days}-day trial started, until {endsOn}"

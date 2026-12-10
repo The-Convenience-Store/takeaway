@@ -101,83 +101,12 @@ enum StepStatus {
     Failed,
 }
 
-/// The trial offer card: the days in the serif counter style, then
-/// the plan in plain text.
-fn offer_card(
-    days: u32,
-    icon_path: Option<&'static str>,
-    title: impl Into<SharedString>,
-    subtitle: Option<SharedString>,
-    colors: &Theme,
-    cx: &App,
-) -> Div {
-    div()
-        .w_full()
-        .max_w(px(400.))
-        .flex()
-        .items_center()
-        .gap_5()
-        .py_4()
-        .px_5()
-        .border_1()
-        .border_color(colors.border)
-        .bg(colors.card)
-        .child(
-            div()
-                .w(px(56.))
-                .flex_none()
-                .flex()
-                .flex_col()
-                .items_center()
-                .child(
-                    text(34., 38.)
-                        .font_family(crate::ui::theme::serif_font(cx))
-                        .font_weight(crate::ui::theme::SERIF_WEIGHT)
-                        .font_features(crate::ui::theme::tabular_figures())
-                        .text_color(colors.foreground)
-                        .child(days.to_string()),
-                )
-                .child(
-                    text(11., 16.)
-                        .font_weight(crate::ui::theme::MEDIUM)
-                        .text_color(colors.muted_foreground)
-                        .child(i18n::t("days", cx)),
-                ),
-        )
-        .child(div().h(px(44.)).w(px(1.)).flex_none().bg(colors.border))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .min_w_0()
-                .child(
-                    text(15., 22.)
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .font_weight(crate::ui::theme::MEDIUM)
-                        .text_color(colors.foreground)
-                        .when_some(icon_path, |row, path| {
-                            row.child(icon(path, 16., colors.success))
-                        })
-                        .child(title.into()),
-                )
-                .when_some(subtitle, |column, subtitle| {
-                    column.child(
-                        text(13., 18.)
-                            .truncate()
-                            .text_color(colors.muted_foreground)
-                            .child(subtitle),
-                    )
-                }),
-        )
-}
-
 /// What the open step says above its controls.
 struct Heading {
     title: &'static str,
     why: &'static str,
+    /// Fine print shown only when the (i) beside the reason is pressed.
+    detail: Option<&'static str>,
     skippable: bool,
 }
 
@@ -204,6 +133,7 @@ impl OnboardingView {
         let Heading {
             title,
             why,
+            detail,
             skippable,
         } = heading;
         let position = self
@@ -242,12 +172,45 @@ impl OnboardingView {
                     .child(title.text),
             )
             .child(
-                text(15., 22.)
+                div()
                     .max_w(px(520.))
                     .mt_3()
-                    .text_color(colors.muted_foreground)
-                    .child(why),
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        text(15., 22.)
+                            .text_color(colors.muted_foreground)
+                            .child(why),
+                    )
+                    .when_some(detail, |row, _| {
+                        let label = i18n::t_resolved("More about this", cx);
+                        row.child(
+                            div()
+                                .id("onboarding-detail-toggle")
+                                .a11y_button(label.text)
+                                .a11y_language(label.locale)
+                                .flex_none()
+                                .cursor_pointer()
+                                .opacity(if self.show_detail { 1. } else { 0.7 })
+                                .hover(|style| style.opacity(1.))
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.show_detail = !this.show_detail;
+                                    cx.notify();
+                                }))
+                                .child(icon("InfoIcon.svg", 14., colors.muted_foreground)),
+                        )
+                    }),
             )
+            .when_some(detail.filter(|_| self.show_detail), |column, detail| {
+                column.child(
+                    text(13., 19.)
+                        .max_w(px(520.))
+                        .mt_2()
+                        .text_color(colors.muted_foreground)
+                        .child(i18n::t(detail, cx)),
+                )
+            })
             .child(div().mt_6().child(content))
             .when(skippable, |column| {
                 column.child(
@@ -546,36 +509,79 @@ impl OnboardingView {
                 })
                 .into_any_element();
         }
-        let Some(phase) = self.state.trial.as_ref() else {
+        // Signed in: one calm line saying what they have, and the way on.
+        let status = match self.state.trial.as_ref() {
+            None => Some(i18n::t("Signed in", cx).into()),
+            Some(TrialPhase::Started { days: Some(days) }) => {
+                let ends = chrono::Local::now() + chrono::Duration::days((*days).into());
+                let ends_on = ends.format("%b %-d").to_string();
+                Some(i18n::tf(
+                    "{days}-day trial started, until {endsOn}",
+                    &[("days", &days.to_string()), ("endsOn", &ends_on)],
+                    cx,
+                ))
+            }
+            _ => None,
+        };
+        if let Some(status) = status {
+            let next = i18n::t_resolved("Continue", cx);
+            let plan = i18n::t_resolved("Choose a plan", cx);
             return div()
                 .flex()
-                .items_center()
-                .gap_2()
-                .child(icon(
-                    "product/CheckmarkCircle02Icon.svg",
-                    16.,
-                    colors.success,
-                ))
+                .flex_col()
+                .items_start()
+                .gap_5()
                 .child(
-                    text(14., 20.)
-                        .text_color(colors.success)
-                        .child(i18n::t("Signed in", cx)),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(icon(
+                            "product/CheckmarkCircle02Icon.svg",
+                            16.,
+                            colors.success,
+                        ))
+                        .child(text(14., 20.).text_color(colors.foreground).child(status)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap_3()
+                        .child(
+                            primary_button("onboarding-signed-in-continue", colors)
+                                .a11y_button(next.text)
+                                .a11y_language(next.locale)
+                                .py_2()
+                                .on_click(
+                                    cx.listener(|this, _: &ClickEvent, _, cx| this.advance(cx)),
+                                )
+                                .child(next.text),
+                        )
+                        // Ready to pay? No need to wait out the trial.
+                        .child(
+                            button("onboarding-signed-in-plan")
+                                .py_2()
+                                .border_1()
+                                .border_color(colors.input)
+                                .bg(colors.card)
+                                .text_color(colors.foreground)
+                                .hover({
+                                    let accent = colors.accent;
+                                    move |style| style.bg(accent)
+                                })
+                                .a11y_button(plan.text)
+                                .a11y_language(plan.locale)
+                                .on_click(
+                                    cx.listener(|this, _: &ClickEvent, _, cx| this.checkout(cx)),
+                                )
+                                .child(plan.text),
+                        ),
                 )
                 .into_any_element();
-        };
-        if let TrialPhase::Started { days: Some(days) } = *phase {
-            let ends = chrono::Local::now() + chrono::Duration::days(days.into());
-            let ends_on = ends.format("%b %-d").to_string();
-            return offer_card(
-                days,
-                Some("product/CheckmarkCircle02Icon.svg"),
-                i18n::t("Trial started", cx),
-                Some(i18n::tf("Until {endsOn}", &[("endsOn", &ends_on)], cx).into()),
-                colors,
-                cx,
-            )
-            .into_any_element();
         }
+        let Some(phase) = self.state.trial.as_ref() else {
+            return div().into_any_element();
+        };
         if *phase == TrialPhase::Checkout {
             let choose = i18n::t_resolved("Choose a plan", cx);
             return div()
@@ -925,18 +931,34 @@ impl Render for OnboardingView {
                         "Takeaway records your voice and everyone else on the call. Accessibility lets it read the meeting controls and the visible chat.",
                         cx,
                     ),
+                    detail: None,
                     skippable: false,
                 },
                 self.permissions(&colors, cx),
             ),
             Step::Login => (
-                Heading {
-                    title: "Sign in to Takeaway",
-                    why: i18n::t(
-                        "Sign in and Takeaway writes your transcripts and notes. Your audio goes to our servers and the speech and AI providers we use, and is deleted after transcription. Prefer your own keys? Skip this step.",
-                        cx,
-                    ),
-                    skippable: true,
+                if self.state.signed_in {
+                    Heading {
+                        title: "You're in",
+                        why: i18n::t(
+                            "Your free trial is on. Transcripts and notes are included.",
+                            cx,
+                        ),
+                        detail: None,
+                        skippable: false,
+                    }
+                } else {
+                    Heading {
+                        title: "Sign in to Takeaway",
+                        why: i18n::t(
+                            "Your transcripts and notes are written for you, free during your trial.",
+                            cx,
+                        ),
+                        detail: Some(
+                            "Your audio goes to our servers and the speech and AI providers we use, and is deleted once it's transcribed. Prefer your own keys? Skip this step and add them in Settings.",
+                        ),
+                        skippable: true,
+                    }
                 },
                 self.login(&colors, cx),
             ),
@@ -947,6 +969,7 @@ impl Render for OnboardingView {
                         "Takeaway reminds you when a meeting starts and names the note after it.",
                         cx,
                     ),
+                    detail: None,
                     skippable: true,
                 },
                 self.calendar(&colors, cx),
@@ -962,6 +985,7 @@ impl Render for OnboardingView {
                         },
                         cx,
                     ),
+                    detail: None,
                     skippable: false,
                 },
                 self.finish_section(&colors, cx),

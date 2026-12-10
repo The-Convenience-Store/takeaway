@@ -78,6 +78,8 @@ pub struct OnboardingView {
     requested: HashSet<Permission>,
     /// The quit-and-reopen prompt for system audio was shown.
     restart_offered: bool,
+    /// The (i) fine print under the open step's reason is showing.
+    show_detail: bool,
     troubleshooting_actions: bool,
     /// Set by "Connect Apple Calendar": the calendars found next are turned on and the step
     /// moves on, so connecting is one click. Settings → Calendar changes the choice later.
@@ -109,6 +111,7 @@ impl OnboardingView {
             trial_generation: 0,
             requested: HashSet::new(),
             restart_offered: false,
+            show_detail: false,
             troubleshooting_actions: false,
             calendar_auto: false,
             scroll: ScrollHandle::new(),
