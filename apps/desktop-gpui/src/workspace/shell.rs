@@ -1165,7 +1165,12 @@ impl WorkspaceView {
                             let new_slot = this.navigation.current().is_none_or(|tab| tab.route != Route::Empty);
                             this.pending = Some(Navigate::Open(Route::Session(id.clone()), new_slot));
                             this.auto_start = listen.then_some(id);
-                            this.note.update(cx, |note, cx| note.show(session, cx));
+                            this.note.update(cx, |note, cx| {
+                                if listen {
+                                    note.mark_starting(cx);
+                                }
+                                note.show(session, cx)
+                            });
                         } else {
                             this.set_status("The new note was created and is available in the library. Save current edits before opening it.".into(), cx);
                         }

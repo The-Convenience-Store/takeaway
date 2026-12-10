@@ -133,6 +133,8 @@ pub struct NoteView {
     standalone: bool,
     /// Whether the main window's sidebar is open; when it is collapsed its toggle sits over the header.
     sidebar_expanded: bool,
+    /// Recording was asked for and the microphone is still starting.
+    starting: bool,
     /// The ⌘F / ⌘H find & replace bar over the shown tab.
     find: Entity<FindBar>,
     /// The open note's pre-meeting brief sources, and a brief being written.
@@ -609,6 +611,7 @@ impl NoteView {
             versions: Default::default(),
             standalone: false,
             sidebar_expanded: true,
+            starting: false,
             find: cx.new(FindBar::new),
             brief: None,
             brief_job: None,
@@ -624,6 +627,24 @@ impl NoteView {
         self.sidebar_expanded = expanded;
     }
 
+    /// Shows "Starting…" until the recording is live, or for ten seconds if it never starts.
+    pub fn mark_starting(&mut self, cx: &mut Context<Self>) {
+        self.starting = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(10))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.starting {
+                    this.starting = false;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     pub fn has_unsaved_title(&self, cx: &gpui::App) -> bool {
         self.busy
             || self.current.as_ref().is_some_and(|session| {
@@ -637,6 +658,9 @@ impl NoteView {
         };
         let mode = LiveState::mode(cx, &session.summary.id);
         let ended = mode == SessionMode::Inactive && self.mode != SessionMode::Inactive;
+        if mode != SessionMode::Inactive {
+            self.starting = false;
+        }
         if mode != self.mode || mode != SessionMode::Inactive {
             self.mode = mode;
             cx.notify();
@@ -1924,6 +1948,9 @@ impl NoteView {
     }
 
     fn toggle_recording(&mut self, cx: &mut Context<Self>) {
+        if self.mode == SessionMode::Inactive {
+            self.mark_starting(cx);
+        }
         if let Some(session) = &self.current {
             cx.emit(WorkspaceEvent::Meeting(
                 if self.mode != SessionMode::Inactive {
@@ -2809,7 +2836,17 @@ impl NoteView {
 
     fn meeting_button(&self, colors: Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let recording = self.mode == SessionMode::Active;
-        let control = crate::i18n::t_resolved(if recording { "Stop" } else { "Record" }, cx);
+        let starting = self.starting && !recording;
+        let control = crate::i18n::t_resolved(
+            if recording {
+                "Stop"
+            } else if starting {
+                "Starting…"
+            } else {
+                "Record"
+            },
+            cx,
+        );
         div()
             .id("record-note")
             .mx_1()
@@ -2824,6 +2861,7 @@ impl NoteView {
             .border_1()
             .border_color(colors.border)
             .when(recording, |view| view.bg(colors.card))
+            .when(starting, |view| view.opacity(0.7))
             .hover(|view| view.bg(colors.accent))
             .text_sm()
             .line_height(px(20.))
@@ -3408,6 +3446,10 @@ impl Render for NoteView {
             .relative()
             .flex()
             .flex_col()
+            // With the sidebar folded away the note meets the window edge; give it a margin.
+            .when(!self.sidebar_expanded && !self.standalone, |view| {
+                view.px(px(24.))
+            })
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 let handled = if event.keystroke.key == "escape" {
                     let find = this.find.clone();

@@ -618,7 +618,10 @@ pub async fn transcribe(
         return Err(ServiceError::Cancelled);
     }
     let provider_for_event = output.provider.clone();
-    let (words, hints) = stored_words(&output.response, &output.provider);
+    let (mut words, mut hints) = stored_words(&output.response, &output.provider);
+    if output.response.results.channels.len() == 1 {
+        mark_shared_track(&mut words, &mut hints);
+    }
     if words.is_empty() {
         crate::telemetry::track(
             "transcription_failed",
@@ -804,6 +807,45 @@ fn timing_source(response: &Response, channel: usize) -> Option<String> {
             )
         })
         .map(Into::into)
+}
+
+/// One audio track with more than one voice is a shared room or an imported file, not your
+/// microphone alone: move it to the mixed channel so each diarized speaker keeps a label
+/// instead of everyone reading as "You".
+fn mark_shared_track(words: &mut [StoredTranscriptWord], hints: &mut [StoredSpeakerHint]) {
+    let speaker = |hint: &StoredSpeakerHint| {
+        let value = match &hint.value {
+            Value::String(text) => serde_json::from_str::<Value>(text).ok()?,
+            value => value.clone(),
+        };
+        (hint.hint_type == "provider_speaker_index")
+            .then(|| value.get("speaker_index").and_then(Value::as_i64))
+            .flatten()
+    };
+    let speakers: std::collections::BTreeSet<i64> = hints.iter().filter_map(speaker).collect();
+    if speakers.len() < 2 {
+        return;
+    }
+    for word in words.iter_mut() {
+        if word.channel.unwrap_or(0.0) == 0.0 {
+            word.channel = Some(2.0);
+        }
+    }
+    for hint in hints.iter_mut().filter(|hint| speaker(hint).is_some()) {
+        let as_text = hint.value.is_string();
+        let mut value = match &hint.value {
+            Value::String(text) => serde_json::from_str::<Value>(text).unwrap_or_default(),
+            value => value.clone(),
+        };
+        if value.get("channel").and_then(Value::as_i64) == Some(0) {
+            value["channel"] = json!(2);
+        }
+        hint.value = if as_text {
+            Value::String(value.to_string())
+        } else {
+            value
+        };
+    }
 }
 
 /// Transforms a batch response: each channel's first alternative, provider words spaced as in the
@@ -1819,6 +1861,38 @@ fn message(error: &ServiceError) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn one_track_with_two_voices_is_not_all_you() {
+        let word = |id: &str| StoredTranscriptWord {
+            id: id.into(),
+            text: Some("hi".into()),
+            start_ms: None,
+            end_ms: None,
+            channel: Some(0.0),
+            speaker: None,
+            metadata: None,
+        };
+        let hint = |id: &str, speaker: i64| StoredSpeakerHint {
+            id: id.into(),
+            word_id: Some(id.into()),
+            hint_type: "provider_speaker_index".into(),
+            value: Value::String(
+                json!({"provider": "takeaway", "channel": 0, "speaker_index": speaker}).to_string(),
+            ),
+        };
+        let mut words = vec![word("a"), word("b")];
+        let mut hints = vec![hint("a", 0), hint("b", 1)];
+        mark_shared_track(&mut words, &mut hints);
+        assert!(words.iter().all(|word| word.channel == Some(2.0)));
+        assert!(hints[1].value.as_str().unwrap().contains("\"channel\":2"));
+
+        // One voice on one track stays yours.
+        let mut words = vec![word("a"), word("b")];
+        let mut hints = vec![hint("a", 0), hint("b", 0)];
+        mark_shared_track(&mut words, &mut hints);
+        assert!(words.iter().all(|word| word.channel == Some(0.0)));
+    }
+
     use super::*;
     use desktop_runtime::Profile;
     use speech_interface::batch::{Alternatives, Channel, Results, Word};
