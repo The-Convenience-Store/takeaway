@@ -274,7 +274,7 @@ fn render_text(input: &takeaway_export_core::ExportInput, format: Format) -> Str
         .unwrap_or_default();
     for (title, body) in [
         ("Memo", input.memo_md.as_deref().unwrap_or("")),
-        ("Summary", input.enhanced_md.as_str()),
+        ("Notes", input.enhanced_md.as_str()),
         ("Transcript", transcript.as_str()),
     ] {
         if body.is_empty() {
@@ -299,6 +299,13 @@ fn render_text(input: &takeaway_export_core::ExportInput, format: Format) -> Str
             }
         });
     }
+    // Every export says where it came from, in its own format's style.
+    lines.push(String::new());
+    lines.push(match format {
+        Format::Text => "--\nMade with Takeaway".into(),
+        Format::Org => "-----\n/Made with Takeaway/".into(),
+        _ => "---\n\n*Made with Takeaway*".into(),
+    });
     lines.join("\n")
 }
 

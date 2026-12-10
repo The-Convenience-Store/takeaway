@@ -997,7 +997,7 @@ mod tests {
         assert_eq!(path.extension().and_then(|ext| ext.to_str()), Some("md"));
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("## Memo\nMemo line"));
-        assert!(text.contains("## Summary\n## Shown summary"));
+        assert!(text.contains("## Notes\n## Shown summary"));
         assert!(!text.contains("Other summary"));
         let stored = futures::executor::block_on(async {
             let watch = settings::watch(&runtime).unwrap().receive().await.unwrap();
