@@ -2365,3 +2365,6 @@ msgstr "Connect Google Calendar"
 
 msgid "Press Record when a meeting starts. Sign in or add your own keys in Settings to get transcripts and notes."
 msgstr "Press Record when a meeting starts. Sign in or add your own keys in Settings to get transcripts and notes."
+
+msgid "Connect Outlook calendar"
+msgstr "Connect Outlook calendar"

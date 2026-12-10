@@ -677,13 +677,33 @@ impl OnboardingView {
                                     .child(google.text),
                             ),
                         )
+                    })
+                    .when(self.state.signed_in && self.state.outlook_offered, |row| {
+                        let outlook = i18n::t_resolved("Connect Outlook calendar", cx);
+                        row.child(
+                            div().flex().flex_1().min_w(px(224.)).child(
+                                outline("onboarding-calendar-outlook")
+                                    .a11y_button(outlook.text)
+                                    .a11y_language(outlook.locale)
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.connect_outlook(cx)
+                                    }))
+                                    .child(
+                                        gpui::svg()
+                                            .path("editor/Calendar04Icon.svg")
+                                            .size(px(20.))
+                                            .text_color(colors.foreground),
+                                    )
+                                    .child(outlook.text),
+                            ),
+                        )
                     }),
             )
             .when(!self.state.calendars.is_empty(), |column| {
                 column.child(self.calendar_selection(colors, cx))
             })
             .when(
-                self.state.enabled_calendars > 0 || apple_authorized || self.state.google_opened,
+                self.state.enabled_calendars > 0 || apple_authorized || self.state.connect_opened,
                 |column| {
                     // The button keeps its own width in the column.
                     column.child(

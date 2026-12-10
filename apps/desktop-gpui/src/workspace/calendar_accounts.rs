@@ -20,7 +20,7 @@ use super::mutations::failure;
 use crate::{
     platform::permissions::{Permission, Status},
     product::local::{LocalServices, calendar::CalendarSyncIssue},
-    product::platform::GoogleCalendar,
+    product::platform::{GoogleCalendar, OutlookCalendar},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +49,14 @@ pub trait CalendarAccounts: Send + Sync {
     }
     /// Where to connect a Google Calendar, opened in the browser.
     fn google_connect_url(&self) -> Option<reqwest::Url> {
+        None
+    }
+    /// Whether the signed-in account has an Outlook calendar connected.
+    fn outlook(&self) -> BoxFuture<'static, Result<OutlookCalendar>> {
+        Box::pin(async { Ok(OutlookCalendar::Unavailable) })
+    }
+    /// Where to connect an Outlook calendar, opened in the browser.
+    fn outlook_connect_url(&self) -> Option<reqwest::Url> {
         None
     }
 }
@@ -165,6 +173,12 @@ impl CalendarAccounts for HostCalendarAccounts {
                     crate::product::local::calendar::GOOGLE_CONNECTION.to_owned(),
                 ));
             }
+            if let Ok(OutlookCalendar::Token(_)) = calendar.outlook_calendar().await {
+                accounts.push((
+                    CalendarProviderType::Outlook,
+                    crate::product::local::calendar::OUTLOOK_CONNECTION.to_owned(),
+                ));
+            }
             calendar
                 .sync_accounts(&runtime, accounts, range, cancel)
                 .await
@@ -182,6 +196,18 @@ impl CalendarAccounts for HostCalendarAccounts {
 
     fn google_connect_url(&self) -> Option<reqwest::Url> {
         self.local.calendar.google_connect_url()
+    }
+
+    fn outlook(&self) -> BoxFuture<'static, Result<OutlookCalendar>> {
+        let calendar = self.local.calendar.clone();
+        let job = self
+            .runtime
+            .service(move |_| async move { calendar.outlook_calendar().await });
+        Box::pin(async move { job?.receive().await })
+    }
+
+    fn outlook_connect_url(&self) -> Option<reqwest::Url> {
+        self.local.calendar.outlook_connect_url()
     }
 
     fn sync_issues(&self) -> BTreeMap<String, CalendarSyncIssue> {

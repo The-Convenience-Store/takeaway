@@ -32,8 +32,7 @@ use crate::meeting::config::CloudAccess;
 
 /// The token audience of Takeaway's API, unless `TAKEAWAY_AUDIENCE` names another.
 const AUDIENCE: &str = "https://takeaway.theconveniencestore.ai";
-const SCOPE: &str =
-    "takeaway:read takeaway:write takeaway:record google.calendar:read offline_access";
+const SCOPE: &str = "takeaway:read takeaway:write takeaway:record google.calendar:read microsoft.calendar:read offline_access";
 // `scope:key`, the form the channel secure store takes.
 const TOKENS_KEY: &str = "platform:session";
 /// How long the browser has to come back.
@@ -248,6 +247,8 @@ pub struct Platform {
     account: watch::Sender<Account>,
     /// Google's short-lived calendar token and when it runs out, in Unix seconds.
     google: Mutex<Option<(String, u64)>>,
+    /// The same for Microsoft Graph.
+    outlook: Mutex<Option<(String, u64)>>,
 }
 
 /// Whether Takeaway can read the person's Google Calendar right now.
@@ -259,6 +260,19 @@ pub enum GoogleCalendar {
     NotConnected,
     /// Not signed in, or signed in before Takeaway asked for calendar access.
     SignIn,
+}
+
+/// Whether Takeaway can read the person's Outlook calendar right now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OutlookCalendar {
+    /// A Microsoft Graph access token that only reads calendars.
+    Token(String),
+    /// Signed in, but no Outlook calendar is connected.
+    NotConnected,
+    /// Not signed in, or signed in before Takeaway asked for calendar access.
+    SignIn,
+    /// Outlook calendars aren't offered here.
+    Unavailable,
 }
 
 impl Platform {
@@ -276,6 +290,7 @@ impl Platform {
             signing_in: Mutex::new(()),
             account: watch::channel(Account::default()).0,
             google: Mutex::new(None),
+            outlook: Mutex::new(None),
         })
     }
 
@@ -423,6 +438,7 @@ impl Platform {
 
     async fn forget(&self) {
         *self.google.lock().await = None;
+        *self.outlook.lock().await = None;
         let _ = self.keep(None).await;
         self.account.send_replace(Account::default());
     }
@@ -503,19 +519,52 @@ impl Platform {
     /// A Google token for reading calendars, from the platform, kept until a minute before it
     /// runs out. Meeting data then goes straight from Google to this Mac.
     pub async fn google_calendar(&self) -> Result<GoogleCalendar> {
-        let mut cached = self.google.lock().await;
+        match self
+            .calendar_token(&self.google, "/google/calendar-token")
+            .await?
+        {
+            Ok(token) => Ok(GoogleCalendar::Token(token)),
+            Err(StatusCode::CONFLICT) => Ok(GoogleCalendar::NotConnected),
+            Err(StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) => Ok(GoogleCalendar::SignIn),
+            Err(_) => Err(failure("Google Calendar didn't answer. Try again soon.")),
+        }
+    }
+
+    /// A Microsoft Graph token for reading calendars, kept the same way as Google's.
+    pub async fn outlook_calendar(&self) -> Result<OutlookCalendar> {
+        match self
+            .calendar_token(&self.outlook, "/microsoft/calendar-token")
+            .await?
+        {
+            Ok(token) => Ok(OutlookCalendar::Token(token)),
+            Err(StatusCode::CONFLICT) => Ok(OutlookCalendar::NotConnected),
+            Err(StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) => Ok(OutlookCalendar::SignIn),
+            Err(StatusCode::NOT_FOUND) => Ok(OutlookCalendar::Unavailable),
+            Err(_) => Err(failure("Outlook calendar didn't answer. Try again soon.")),
+        }
+    }
+
+    /// The calendar token at `path`, cached in `slot`, or the platform's refusal. Not signed in
+    /// counts as a 401.
+    async fn calendar_token(
+        &self,
+        slot: &Mutex<Option<(String, u64)>>,
+        path: &str,
+    ) -> Result<std::result::Result<String, StatusCode>> {
+        let mut cached = slot.lock().await;
         if let Some((token, expires_at)) = cached.as_ref()
             && *expires_at > now() + 60
         {
-            return Ok(GoogleCalendar::Token(token.clone()));
+            return Ok(Ok(token.clone()));
         }
+        *cached = None;
         let Ok(access) = self.access_token().await else {
-            return Ok(GoogleCalendar::SignIn);
+            return Ok(Err(StatusCode::UNAUTHORIZED));
         };
         let url = self
             .config
             .issuer
-            .join("/google/calendar-token")
+            .join(path)
             .map_err(|_| failure("Invalid sign-in address"))?;
         let response = self
             .client
@@ -524,30 +573,20 @@ impl Platform {
             .send()
             .await
             .map_err(|_| failure("Takeaway couldn't reach its server. Check your connection."))?;
+        if !response.status().is_success() {
+            return Ok(Err(response.status()));
+        }
         #[derive(serde::Deserialize)]
         struct Granted {
             access_token: String,
             expires_at: u64,
         }
-        match response.status() {
-            status if status.is_success() => {
-                let granted: Granted = response
-                    .json()
-                    .await
-                    .map_err(|_| failure("Takeaway's server sent an answer it couldn't read."))?;
-                *cached = Some((granted.access_token.clone(), granted.expires_at));
-                Ok(GoogleCalendar::Token(granted.access_token))
-            }
-            StatusCode::CONFLICT => {
-                *cached = None;
-                Ok(GoogleCalendar::NotConnected)
-            }
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
-                *cached = None;
-                Ok(GoogleCalendar::SignIn)
-            }
-            _ => Err(failure("Google Calendar didn't answer. Try again soon.")),
-        }
+        let granted: Granted = response
+            .json()
+            .await
+            .map_err(|_| failure("Takeaway's server sent an answer it couldn't read."))?;
+        *cached = Some((granted.access_token.clone(), granted.expires_at));
+        Ok(Ok(granted.access_token))
     }
 
     /// Google rejected the token: it was revoked, so ask the platform again next time.
@@ -555,11 +594,24 @@ impl Platform {
         *self.google.lock().await = None;
     }
 
+    /// Microsoft rejected the token, so ask the platform again next time.
+    pub async fn forget_outlook_calendar(&self) {
+        *self.outlook.lock().await = None;
+    }
+
     /// Where the person connects a Google Calendar to their account.
     pub fn google_connect_url(&self) -> Result<Url> {
         self.config
             .issuer
             .join("/google/connect?return=/account/google")
+            .map_err(|_| failure("Invalid sign-in address"))
+    }
+
+    /// Where the person connects an Outlook calendar to their account.
+    pub fn outlook_connect_url(&self) -> Result<Url> {
+        self.config
+            .issuer
+            .join("/microsoft/connect?return=/account/microsoft")
             .map_err(|_| failure("Invalid sign-in address"))
     }
 
@@ -955,6 +1007,54 @@ mod tests {
             platform.google_calendar().await.unwrap(),
             GoogleCalendar::SignIn
         );
+    }
+
+    #[tokio::test]
+    async fn the_outlook_calendar_token_is_cached_and_refusals_say_what_to_do() {
+        let server = MockServer::start().await;
+        let store = Arc::new(MemoryStore::default());
+        *store.0.lock().unwrap() = Some(
+            serde_json::json!({ "access_token": "ours", "expires_at": now() + 3600 }).to_string(),
+        );
+        let platform = platform(&server, store).await;
+        let granted = Mock::given(method("POST"))
+            .and(path("/microsoft/calendar-token"))
+            .and(header("authorization", "Bearer ours"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({ "access_token": "graph", "expires_at": now() + 3600 }),
+            ))
+            .expect(1)
+            .mount_as_scoped(&server)
+            .await;
+        for _ in 0..2 {
+            assert_eq!(
+                platform.outlook_calendar().await.unwrap(),
+                OutlookCalendar::Token("graph".into())
+            );
+        }
+        drop(granted);
+
+        platform.forget_outlook_calendar().await;
+        for (status, expected) in [
+            (409, OutlookCalendar::NotConnected),
+            (401, OutlookCalendar::SignIn),
+            (403, OutlookCalendar::SignIn),
+            (404, OutlookCalendar::Unavailable),
+        ] {
+            let refused = Mock::given(method("POST"))
+                .and(path("/microsoft/calendar-token"))
+                .respond_with(ResponseTemplate::new(status))
+                .mount_as_scoped(&server)
+                .await;
+            assert_eq!(platform.outlook_calendar().await.unwrap(), expected);
+            drop(refused);
+        }
+        Mock::given(method("POST"))
+            .and(path("/microsoft/calendar-token"))
+            .respond_with(ResponseTemplate::new(502))
+            .mount(&server)
+            .await;
+        assert!(platform.outlook_calendar().await.is_err());
     }
 
     #[tokio::test]

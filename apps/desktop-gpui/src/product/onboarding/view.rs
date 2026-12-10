@@ -42,8 +42,10 @@ pub struct State {
     /// The calendars connected accounts discovered, which start out disabled.
     pub calendars: Vec<CalendarRow>,
     pub troubleshooting: bool,
-    /// Google's connect page was opened in the browser.
-    pub google_opened: bool,
+    /// Google's or Outlook's connect page was opened in the browser.
+    pub connect_opened: bool,
+    /// The account offers Outlook calendars in this environment.
+    pub outlook_offered: bool,
     /// System Settings was opened for system audio. macOS only reports that grant to a fresh
     /// process, so the row offers a restart instead.
     pub system_audio_restart: bool,
@@ -401,6 +403,10 @@ impl OnboardingView {
         let generation = self.trial_generation;
         self.account_id = id.clone();
         self.state.signed_in = id.is_some();
+        self.state.outlook_offered = false;
+        if self.state.signed_in {
+            self.check_outlook(cx);
+        }
         let trial_days = account
             .claims
             .as_ref()
@@ -581,9 +587,42 @@ impl OnboardingView {
             .and_then(|account| account.platform.google_connect_url().ok())
         {
             cx.open_url(url.as_str());
-            self.state.google_opened = true;
+            self.state.connect_opened = true;
             cx.notify();
         }
+    }
+
+    /// Opens Outlook's connect page, the same way.
+    pub(super) fn connect_outlook(&mut self, cx: &mut Context<Self>) {
+        if let Some(url) = cx
+            .try_global::<crate::application_services::PlatformAccount>()
+            .and_then(|account| account.platform.outlook_connect_url().ok())
+        {
+            cx.open_url(url.as_str());
+            self.state.connect_opened = true;
+            cx.notify();
+        }
+    }
+
+    /// Outlook is off in some environments, so its button waits for the account to offer it.
+    fn check_outlook(&mut self, cx: &mut Context<Self>) {
+        let Some(job) = cx
+            .try_global::<crate::application_services::PlatformAccount>()
+            .map(|account| account.outlook())
+        else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let offered = !matches!(
+                job.await,
+                Ok(crate::product::platform::OutlookCalendar::Unavailable) | Err(_)
+            );
+            let _ = this.update(cx, |this, cx| {
+                this.state.outlook_offered = offered;
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn connect_apple(&mut self, cx: &mut Context<Self>) {

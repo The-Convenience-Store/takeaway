@@ -7,6 +7,7 @@ use chrono::{DateTime, Utc};
 pub enum CalendarProviderType {
     Apple,
     Google,
+    Outlook,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

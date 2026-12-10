@@ -328,6 +328,7 @@ impl LocalServices {
                         match provider {
                             CalendarProviderType::Apple => "Apple Calendar",
                             CalendarProviderType::Google => "Google Calendar",
+                            CalendarProviderType::Outlook => "Outlook calendar",
                         },
                         "Connect your calendar to see upcoming meetings",
                     ));
@@ -719,6 +720,7 @@ fn provider_id(provider: CalendarProviderType) -> &'static str {
     match provider {
         CalendarProviderType::Apple => "apple",
         CalendarProviderType::Google => "google",
+        CalendarProviderType::Outlook => "outlook",
     }
 }
 
@@ -726,6 +728,7 @@ fn parse_provider(value: &str) -> Result<CalendarProviderType> {
     match value {
         "apple" => Ok(CalendarProviderType::Apple),
         "google" => Ok(CalendarProviderType::Google),
+        "outlook" => Ok(CalendarProviderType::Outlook),
         _ => Err(failure("Unknown calendar provider")),
     }
 }

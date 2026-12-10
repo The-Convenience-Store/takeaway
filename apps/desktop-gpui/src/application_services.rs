@@ -169,6 +169,18 @@ impl PlatformAccount {
         })
     }
 
+    /// Whether an Outlook calendar is connected, or offered at all.
+    pub fn outlook(&self) -> BoxFuture<'static, Result<crate::product::platform::OutlookCalendar>> {
+        let platform = self.platform.clone();
+        let runtime = self.runtime.clone();
+        Box::pin(async move {
+            runtime
+                .service(move |_| async move { platform.outlook_calendar().await })?
+                .receive()
+                .await
+        })
+    }
+
     pub fn scope(&self) -> crate::product::services::Scope {
         crate::product::services::Scope {
             account_id: self.platform.account_id(),

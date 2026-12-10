@@ -24,7 +24,7 @@ use super::{
     resource_list::{dialog_button, glass_dialog, modal},
 };
 use crate::product::local::calendar::CalendarSyncIssue;
-use crate::product::platform::GoogleCalendar;
+use crate::product::platform::{GoogleCalendar, OutlookCalendar};
 use crate::ui::a11y::Accessible;
 use crate::ui::theme::{Theme, radius, theme};
 
@@ -34,12 +34,13 @@ pub enum CalendarSidebarEvent {
     Connect,
 }
 
-/// Where calendars come from: the Mac's calendar store, and the Google account linked to the
-/// sign-in.
+/// Where calendars come from: the Mac's calendar store, and the Google and Microsoft accounts
+/// linked to the sign-in.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Provider {
     Apple,
     Google,
+    Outlook,
 }
 
 impl Provider {
@@ -47,6 +48,7 @@ impl Provider {
         match self {
             Self::Apple => "apple",
             Self::Google => "google",
+            Self::Outlook => "outlook",
         }
     }
 
@@ -54,14 +56,15 @@ impl Provider {
         match self {
             Self::Apple => "Apple Calendar",
             Self::Google => "Google Calendar",
+            Self::Outlook => "Outlook calendar",
         }
     }
 
     pub fn visible() -> &'static [Self] {
         if cfg!(target_os = "macos") {
-            &[Self::Google, Self::Apple]
+            &[Self::Google, Self::Outlook, Self::Apple]
         } else {
-            &[Self::Google]
+            &[Self::Google, Self::Outlook]
         }
     }
 }
@@ -287,6 +290,8 @@ pub struct CalendarSidebar {
     /// The Calendar permission request is in flight.
     apple_pending: bool,
     google: GoogleCalendar,
+    /// Hidden until the account says Outlook is offered.
+    outlook: OutlookCalendar,
     /// Where the Apple Calendar Reconnect / Disconnect menu is open.
     menu: Option<Point<Pixels>>,
     permission_dialog: bool,
@@ -309,6 +314,7 @@ impl CalendarSidebar {
             apple_access: AppleAccess::NotDetermined,
             apple_pending: false,
             google: GoogleCalendar::SignIn,
+            outlook: OutlookCalendar::Unavailable,
             menu: None,
             permission_dialog: false,
             sync,
@@ -326,6 +332,7 @@ impl CalendarSidebar {
     pub fn activate(&mut self, cx: &mut Context<Self>) {
         self.refresh_apple(cx);
         self.refresh_google(cx);
+        self.refresh_outlook(cx);
         self.watch_cancel.cancel();
         self.watch_cancel = CancellationToken::new();
         let cancel = self.watch_cancel.clone();
@@ -437,10 +444,56 @@ impl CalendarSidebar {
         }
     }
 
+    fn refresh_outlook(&mut self, cx: &mut Context<Self>) {
+        let Some(services) = self.services(cx) else {
+            return;
+        };
+        let job = services.outlook();
+        cx.spawn(async move |this, cx| {
+            let outlook = job.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Ok(outlook) = outlook
+                    && this.outlook != outlook
+                {
+                    let connected = matches!(outlook, OutlookCalendar::Token(_));
+                    this.outlook = outlook;
+                    if connected {
+                        this.sync.update(cx, |sync, cx| sync.schedule(cx));
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Like Google: sign in again when the session predates calendar access, otherwise the
+    /// account's Connect Outlook calendar page.
+    fn connect_outlook(&mut self, cx: &mut Context<Self>) {
+        if self.outlook == OutlookCalendar::SignIn {
+            if let Some(account) = cx.try_global::<crate::application_services::PlatformAccount>() {
+                let job = account.sign_in();
+                cx.spawn(async move |this, cx| {
+                    let _ = job.await;
+                    let _ = this.update(cx, |this, cx| this.refresh_outlook(cx));
+                })
+                .detach();
+            }
+            return;
+        }
+        if let Some(url) = self
+            .services(cx)
+            .and_then(|services| services.outlook_connect_url())
+        {
+            cx.open_url(url.as_str());
+        }
+    }
+
     fn connected(&self, provider: Provider) -> bool {
         match provider {
             Provider::Apple => self.apple_access == AppleAccess::Authorized,
             Provider::Google => matches!(self.google, GoogleCalendar::Token(_)),
+            Provider::Outlook => matches!(self.outlook, OutlookCalendar::Token(_)),
         }
     }
 
@@ -565,6 +618,7 @@ impl CalendarSidebar {
             match provider {
                 Provider::Apple => self.connect_apple(cx),
                 Provider::Google => self.connect_google(cx),
+                Provider::Outlook => self.connect_outlook(cx),
             }
             return;
         }
@@ -581,6 +635,11 @@ impl CalendarSidebar {
                 .into_any_element(),
             Provider::Google => svg()
                 .path("editor/GoogleLogo.svg")
+                .size(px(15.))
+                .text_color(colors.foreground)
+                .into_any_element(),
+            Provider::Outlook => svg()
+                .path("editor/Calendar04Icon.svg")
                 .size(px(15.))
                 .text_color(colors.foreground)
                 .into_any_element(),
@@ -702,6 +761,7 @@ impl CalendarSidebar {
                                         match provider {
                                             Provider::Apple => this.connect_apple(cx),
                                             Provider::Google => this.connect_google(cx),
+                                            Provider::Outlook => this.connect_outlook(cx),
                                         }
                                     },
                                 )),
@@ -1172,6 +1232,10 @@ impl Render for CalendarSidebar {
                     .children(
                         Provider::visible()
                             .iter()
+                            .filter(|provider| {
+                                **provider != Provider::Outlook
+                                    || self.outlook != OutlookCalendar::Unavailable
+                            })
                             .map(|provider| self.provider(*provider, colors, cx)),
                     )
                     .when(!self.message.is_empty(), |view| {

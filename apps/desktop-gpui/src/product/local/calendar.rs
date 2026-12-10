@@ -48,13 +48,15 @@ impl ConnectionSyncIssues {
 pub struct CalendarService {
     page: Arc<Mutex<(Scope, usize)>>,
     sync_issues: Arc<Mutex<BTreeMap<String, ConnectionSyncIssues>>>,
-    /// The platform sign-in, which hands out Google Calendar tokens.
+    /// The platform sign-in, which hands out Google and Outlook calendar tokens.
     google: Option<Arc<crate::product::platform::Platform>>,
     http: reqwest::Client,
 }
 
 /// The one Google connection: the calendars of the Google account linked to the sign-in.
 pub const GOOGLE_CONNECTION: &str = "google";
+/// The one Outlook connection, the same way.
+pub const OUTLOOK_CONNECTION: &str = "outlook";
 
 impl CalendarService {
     pub fn connection_key(provider: CalendarProviderType, connection: &str) -> String {
@@ -311,6 +313,78 @@ impl CalendarService {
         self.google
             .as_ref()
             .and_then(|platform| platform.google_connect_url().ok())
+    }
+
+    /// Whether an Outlook calendar is connected to the signed-in account.
+    pub async fn outlook_calendar(&self) -> Result<crate::product::platform::OutlookCalendar> {
+        match &self.google {
+            Some(platform) => platform.outlook_calendar().await,
+            None => Ok(crate::product::platform::OutlookCalendar::SignIn),
+        }
+    }
+
+    /// Where to send the person to connect an Outlook calendar.
+    pub fn outlook_connect_url(&self) -> Option<reqwest::Url> {
+        self.google
+            .as_ref()
+            .and_then(|platform| platform.outlook_connect_url().ok())
+    }
+
+    /// Every page of a Microsoft Graph list, read with a fresh token, times in UTC.
+    async fn outlook_pages(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+        cancel: &CancellationToken,
+    ) -> Result<Vec<Value>> {
+        use crate::product::platform::OutlookCalendar;
+        let Some(platform) = &self.google else {
+            return Err(failure("Sign in to read your Outlook calendar."));
+        };
+        let OutlookCalendar::Token(token) = platform.outlook_calendar().await? else {
+            return Err(failure("Outlook calendar isn't connected."));
+        };
+        let mut address =
+            reqwest::Url::parse(&format!("{}{path}", takeaway_calendar::outlook::API))
+                .map_err(|_| failure("Invalid Outlook calendar address"))?;
+        address.query_pairs_mut().extend_pairs(query);
+        let mut pages = Vec::new();
+        loop {
+            if cancel.is_cancelled() {
+                return Err(ServiceError::Cancelled);
+            }
+            let response = self
+                .http
+                .get(address)
+                .bearer_auth(&token)
+                .header("Prefer", "outlook.timezone=\"UTC\"")
+                .send()
+                .await
+                .map_err(|_| failure("Takeaway couldn't reach Outlook."))?;
+            if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+                // Revoked: the next sync asks the platform, which then says it's gone.
+                platform.forget_outlook_calendar().await;
+                return Err(failure("Outlook calendar access ended. Connect it again."));
+            }
+            if !response.status().is_success() {
+                return Err(failure("Outlook calendar didn't answer. Try again soon."));
+            }
+            let page: Value = response
+                .json()
+                .await
+                .map_err(|_| failure("Outlook sent an answer Takeaway couldn't read."))?;
+            // The token only goes back to Graph itself, wherever the next link points.
+            let next = page["@odata.nextLink"]
+                .as_str()
+                .filter(|next| next.starts_with(takeaway_calendar::outlook::API))
+                .and_then(|next| reqwest::Url::parse(next).ok());
+            pages.push(page);
+            // shortcut: stops after 20 pages, far past a month of any calendar.
+            match next {
+                Some(next) if pages.len() < 20 => address = next,
+                _ => return Ok(pages),
+            }
+        }
     }
 
     /// Every page of a Google Calendar API list, read with a fresh token.
@@ -638,6 +712,13 @@ impl CalendarService {
                 .flat_map(takeaway_calendar::google::calendars_from_json)
                 .collect());
         }
+        if provider == CalendarProviderType::Outlook {
+            let pages = self.outlook_pages("/me/calendars", &[], &cancel).await?;
+            return Ok(pages
+                .iter()
+                .flat_map(takeaway_calendar::outlook::calendars_from_json)
+                .collect());
+        }
         takeaway_calendar::list_calendars(provider).map_err(failure)
     }
 
@@ -666,6 +747,23 @@ impl CalendarService {
             return Ok(pages
                 .iter()
                 .flat_map(|page| takeaway_calendar::google::events_from_json(&calendar, page))
+                .collect());
+        }
+        if provider == CalendarProviderType::Outlook {
+            let calendar = filter.calendar_tracking_id;
+            let path = format!(
+                "/me/calendars/{}/calendarView",
+                url::form_urlencoded::byte_serialize(calendar.as_bytes()).collect::<String>()
+            );
+            let query = [
+                ("startDateTime", filter.from.to_rfc3339()),
+                ("endDateTime", filter.to.to_rfc3339()),
+                ("$top", "1000".to_owned()),
+            ];
+            let pages = self.outlook_pages(&path, &query, &cancel).await?;
+            return Ok(pages
+                .iter()
+                .flat_map(|page| takeaway_calendar::outlook::events_from_json(&calendar, page))
                 .collect());
         }
         takeaway_calendar::list_events(provider, filter).map_err(failure)
