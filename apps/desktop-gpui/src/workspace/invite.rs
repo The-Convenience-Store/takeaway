@@ -349,8 +349,9 @@ impl Render for InviteDialog {
         let title = crate::i18n::t_resolved("Invite friends to Takeaway", cx);
         let bullet = |icon: &'static str, text: &'static str| {
             div()
+                .w_full()
                 .flex()
-                .items_center()
+                .items_start()
                 .gap_2()
                 .text_sm()
                 .text_color(colors.muted_foreground)
@@ -358,9 +359,11 @@ impl Render for InviteDialog {
                     svg()
                         .path(icon)
                         .size(px(14.))
+                        .flex_none()
                         .text_color(colors.muted_foreground),
                 )
-                .child(crate::i18n::t(text, cx))
+                // Long lines wrap inside the panel instead of running past its edge.
+                .child(div().flex_1().min_w_0().child(crate::i18n::t(text, cx)))
         };
         let left = div()
             .w(px(300.))
