@@ -12,7 +12,7 @@ use super::failure;
 
 const WELCOME_ID: &str = "takeaway-onboarding-demo-v1";
 const SPEAKER_ONLY_IMPORTED_HUMANS_KEY: &str = "speaker_only_imported_humans";
-const WELCOME: &str = "Welcome to Takeaway 👋\n\nThis note is a quick way to see how Takeaway works.\n\nClick **Join & record** in the top-right corner. It will open a private, prerecorded demo meeting, so you don't have to worry about your camera or microphone. Takeaway will save the audio. To create a transcript and notes, choose a provider in **Settings → Transcription**; if one is not ready, Takeaway will show you a setup shortcut.\n\nWhen the video ends, Takeaway will stop listening. If transcription and intelligence are configured, it will start creating your summary automatically.";
+const WELCOME: &str = "Welcome to Takeaway 👋\n\nPress **Record** at the top right, then talk or join any call. Press stop when you're done.\n\nTakeaway writes the transcript and your clean notes right here, in this note. Both are included with your Takeaway plan and trial.\n\nRunning Takeaway with your own keys? Add them in **Settings**.";
 
 pub async fn complete_onboarding(runtime: &RuntimeHandle) -> Result<SessionId> {
     runtime.submit(|services| async move {
@@ -31,7 +31,7 @@ pub async fn complete_onboarding(runtime: &RuntimeHandle) -> Result<SessionId> {
                     "tracking_id": WELCOME_ID, "calendar_id": "", "title": "Welcome to Takeaway",
                     "started_at": now, "ended_at": "", "is_all_day": false,
                     "has_recurrence_rules": false, "meeting_link": "",
-                    "description": "A private, prerecorded introduction to Takeaway."
+                    "description": "A first note to try Takeaway."
                 }).to_string())],
             ));
             statements.push(statement(
