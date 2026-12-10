@@ -2089,7 +2089,30 @@ impl Render for ProviderView {
                             .items_center()
                             .justify_between()
                             .gap_3()
-                            .child(heading(crate::i18n::t("Configure providers", cx)))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_baseline()
+                                    .gap_3()
+                                    .child(heading(crate::i18n::t("Configure providers", cx)))
+                                    // Opened from "Use your own key": the way back.
+                                    .when(provider == "takeaway", |row| {
+                                        row.child(
+                                            div()
+                                                .id("providers-own-keys-hide")
+                                                .a11y_button(crate::i18n::t("Hide", cx))
+                                                .text_sm()
+                                                .text_color(colors.muted_foreground)
+                                                .cursor_pointer()
+                                                .hover(|style| style.text_color(colors.foreground))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.own_keys = false;
+                                                    cx.notify();
+                                                }))
+                                                .child(crate::i18n::t("Hide", cx)),
+                                        )
+                                    }),
+                            )
                             .child(
                                 div()
                                     .w(px(224.))

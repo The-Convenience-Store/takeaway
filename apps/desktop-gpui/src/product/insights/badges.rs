@@ -1,15 +1,12 @@
 //! `settings/stats/{badges,badge-queries,badge-collection}`: "Your badges", their progress and
 //! the collected state kept per owner in `app_settings`.
 
-use std::{
-    collections::{BTreeSet, HashMap},
-    sync::{Arc, OnceLock},
-};
+use std::collections::{BTreeSet, HashMap};
 
 use chrono::{DateTime, Datelike, Duration, TimeZone, Utc};
 use chrono_tz::Tz;
 use desktop_runtime::{Result, RuntimeHandle, ServiceError};
-use gpui::{RenderImage, SharedString, div, img, prelude::*, px};
+use gpui::{SharedString, div, prelude::*, px};
 use serde_json::{Value, json};
 use takeaway_db_execute::TransactionStatement;
 
@@ -31,13 +28,6 @@ pub struct Badge {
     pub target: u32,
     pub name: &'static str,
     pub description: &'static str,
-    art: &'static [u8],
-}
-
-macro_rules! art {
-    ($id:literal) => {
-        include_bytes!(concat!("../../../assets/product/badges/", $id, ".webp"))
-    };
 }
 
 pub const BADGES: [Badge; 9] = [
@@ -47,7 +37,6 @@ pub const BADGES: [Badge; 9] = [
         target: 1,
         name: "Hello, Takeaway",
         description: "Create your Takeaway account. A place for your conversations to call home.",
-        art: art!("hello"),
     },
     Badge {
         id: "all-set",
@@ -55,7 +44,6 @@ pub const BADGES: [Badge; 9] = [
         target: 1,
         name: "All set",
         description: "Complete onboarding. You're ready for your next conversation.",
-        art: art!("all-set"),
     },
     Badge {
         id: "first-words",
@@ -63,7 +51,6 @@ pub const BADGES: [Badge; 9] = [
         target: 1,
         name: "First words",
         description: "Capture your first conversation. Every collection starts somewhere.",
-        art: art!("first-words"),
     },
     Badge {
         id: "good-listener",
@@ -71,7 +58,6 @@ pub const BADGES: [Badge; 9] = [
         target: 10,
         name: "Good listener",
         description: "Capture 10 conversations. More moments you can return to.",
-        art: art!("good-listener"),
     },
     Badge {
         id: "memory-keeper",
@@ -79,7 +65,6 @@ pub const BADGES: [Badge; 9] = [
         target: 50,
         name: "Memory keeper",
         description: "Capture 50 conversations. A growing collection of ideas and decisions.",
-        art: art!("memory-keeper"),
     },
     Badge {
         id: "story-collector",
@@ -87,7 +72,6 @@ pub const BADGES: [Badge; 9] = [
         target: 100,
         name: "Story collector",
         description: "Capture 100 conversations. A hundred stories, saved in your own words.",
-        art: art!("story-collector"),
     },
     Badge {
         id: "living-library",
@@ -95,7 +79,6 @@ pub const BADGES: [Badge; 9] = [
         target: 250,
         name: "Living library",
         description: "Capture 250 conversations. Your own library of shared knowledge.",
-        art: art!("living-library"),
     },
     Badge {
         id: "finding-rhythm",
@@ -103,7 +86,6 @@ pub const BADGES: [Badge; 9] = [
         target: 4,
         name: "Finding your rhythm",
         description: "Capture conversations in 4 different weeks. They don't need to be consecutive.",
-        art: art!("finding-rhythm"),
     },
     Badge {
         id: "familiar-face",
@@ -111,7 +93,6 @@ pub const BADGES: [Badge; 9] = [
         target: 12,
         name: "Familiar face",
         description: "Capture conversations in 12 different weeks. A little at a time, at your own pace.",
-        art: art!("familiar-face"),
     },
 ];
 
@@ -254,110 +235,85 @@ fn failure(error: impl std::fmt::Display) -> ServiceError {
     ServiceError::Failed(error.to_string().into())
 }
 
-/// The line art is drawn with `mix-blend-multiply` (light) or `invert` plus
-/// `mix-blend-screen` (dark). For grey art on white that equals ink whose alpha is the
-/// darkness, black in light mode and white in dark mode.
-fn emblem_image(art: &[u8], dark: bool) -> Option<Arc<RenderImage>> {
-    let decoded = image::load_from_memory_with_format(art, image::ImageFormat::WebP).ok()?;
-    let gray = image::imageops::resize(
-        &decoded.to_luma8(),
-        288,
-        288,
-        image::imageops::FilterType::Triangle,
-    );
-    let ink = if dark { 255 } else { 0 };
-    let mut bgra = image::RgbaImage::new(gray.width(), gray.height());
-    for (x, y, pixel) in gray.enumerate_pixels() {
-        bgra.put_pixel(x, y, image::Rgba([ink, ink, ink, 255 - pixel[0]]));
-    }
-    Some(Arc::new(RenderImage::new(vec![image::Frame::new(bgra)])))
-}
-
-type Emblems = HashMap<(&'static str, bool), Arc<RenderImage>>;
-
-/// Decoded once per process, off the UI thread.
-pub fn emblems() -> &'static OnceLock<Emblems> {
-    static EMBLEMS: OnceLock<Emblems> = OnceLock::new();
-    &EMBLEMS
-}
-
-pub fn decode_emblems() {
-    emblems().get_or_init(|| {
-        let mut decoded = HashMap::new();
-        for badge in &BADGES {
-            for dark in [false, true] {
-                if let Some(image) = emblem_image(badge.art, dark) {
-                    decoded.insert((badge.id, dark), image);
-                }
-            }
-        }
-        decoded
-    });
-}
-
-/// A badge's emblem.
+/// A badge's emblem: the ring-and-dot mark as a medallion, one more dot the further along
+/// the badge is. Collected ones are filled with the accent; the rest wait as an outline.
 pub fn emblem(id: &'static str, collected: bool, large: bool, colors: &Theme) -> gpui::Div {
     let size = if large { 144. } else { 96. };
-    let dark = colors.background.l < 0.5;
-    let art = emblems()
-        .get()
-        .and_then(|emblems| emblems.get(&(id, dark)).cloned());
+    let dots = BADGES
+        .iter()
+        .position(|badge| badge.id == id)
+        .map_or(1, |index| index + 1);
+    let (fill, ring, ink) = if collected {
+        (
+            colors.primary,
+            colors.primary_foreground.opacity(0.9),
+            colors.primary_foreground,
+        )
+    } else {
+        (
+            colors.muted.opacity(0.4),
+            colors.muted_foreground.opacity(0.35),
+            colors.muted_foreground.opacity(0.45),
+        )
+    };
+    let inner = size * 0.6;
+    let dot = size * 0.075;
+    let orbit = inner * 0.27;
+    let marks = (0..dots).map(move |index| {
+        let (x, y) = if dots == 1 {
+            (0., 0.)
+        } else {
+            let angle =
+                std::f32::consts::TAU * index as f32 / dots as f32 - std::f32::consts::FRAC_PI_2;
+            (orbit * angle.cos(), orbit * angle.sin())
+        };
+        div()
+            .absolute()
+            .left(px(size / 2. + x - dot / 2.))
+            .top(px(size / 2. + y - dot / 2.))
+            .size(px(dot))
+            .rounded(radius::ROUND)
+            .bg(ink)
+    });
     div()
         .relative()
         .flex_shrink_0()
         .size(px(size))
-        .children(art.map(|art| {
-            img(art)
-                .size_full()
-                .when(!collected, |image| image.opacity(0.3))
-        }))
-        .when(collected, |view| {
-            view.child(
-                div()
-                    .absolute()
-                    .right_0()
-                    .bottom_0()
-                    .size_5()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(radius::CONTROL)
-                    .border_1()
-                    .border_color(colors.border)
-                    .bg(colors.background)
-                    .child(
-                        gpui::svg()
-                            .path("product/CheckIcon.svg")
-                            .size_3()
-                            .text_color(colors.foreground),
-                    ),
-            )
-        })
+        .rounded(radius::ROUND)
+        .bg(fill)
+        .border_1()
+        .border_color(if collected { fill } else { ring })
+        .when(collected, |view| view.shadow_md())
+        .child(
+            div()
+                .absolute()
+                .left(px((size - inner) / 2.))
+                .top(px((size - inner) / 2.))
+                .size(px(inner))
+                .rounded(radius::ROUND)
+                .border_2()
+                .border_color(ring),
+        )
+        .children(marks)
 }
 
+/// What a badge still needs. Before the first step it names the goal, never "0 / 10".
 pub fn progress_label(badge: &Badge, value: u32, cx: &gpui::App) -> SharedString {
-    match badge.metric {
-        Metric::Conversations => crate::i18n::tf(
-            "{value} / {target} conversations",
-            &[
-                ("value", &value.to_string()),
-                ("target", &badge.target.to_string()),
-            ],
-            cx,
-        )
-        .into(),
-        Metric::Weeks => crate::i18n::tf(
-            "{value} / {target} active weeks",
-            &[
-                ("value", &value.to_string()),
-                ("target", &badge.target.to_string()),
-            ],
-            cx,
-        )
-        .into(),
-        Metric::Signup => crate::i18n::t_shared("Create your account", cx),
-        Metric::Onboarding => crate::i18n::t_shared("Complete onboarding", cx),
-    }
+    let (started, goal) = match badge.metric {
+        Metric::Conversations => ("{value} / {target} conversations", "{target} conversations"),
+        Metric::Weeks => ("{value} / {target} active weeks", "{target} active weeks"),
+        Metric::Signup => return crate::i18n::t_shared("Create your account", cx),
+        Metric::Onboarding => return crate::i18n::t_shared("Complete onboarding", cx),
+    };
+    crate::i18n::tf(
+        if value == 0 { goal } else { started },
+        &[
+            ("value", &value.to_string()),
+            ("target", &badge.target.to_string()),
+        ],
+        cx,
+    )
+    .into()
 }
 
 #[cfg(test)]

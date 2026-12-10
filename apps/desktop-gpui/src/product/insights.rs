@@ -276,9 +276,6 @@ impl InsightsView {
     fn load_badges(&mut self, cx: &mut Context<Self>) {
         let runtime = self.runtime.clone();
         let owner = self.user_id.clone();
-        let art = cx
-            .background_executor()
-            .spawn(async { badges::decode_emblems() });
         cx.spawn(async move |this, cx| {
             let collection = badges::load(&runtime, owner).await;
             let _ = this.update(cx, |this, cx| {
@@ -286,8 +283,6 @@ impl InsightsView {
                 this.collect_new(cx);
                 cx.notify();
             });
-            art.await;
-            let _ = this.update(cx, |_, cx| cx.notify());
         })
         .detach();
     }

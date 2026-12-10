@@ -405,7 +405,8 @@ fn onboarding_steps_have_headings_and_named_actions() {
         },
     );
     app.settle();
-    app.tree().find(Role::CheckBox, "Work");
+    // Onboarding no longer lists calendars; it offers the accounts to connect.
+    app.tree().find(Role::Button, "Connect Apple Calendar");
 }
 
 #[test]

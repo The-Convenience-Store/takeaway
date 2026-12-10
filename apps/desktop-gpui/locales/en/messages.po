@@ -2422,3 +2422,12 @@ msgstr "Good afternoon"
 
 msgid "Good evening"
 msgstr "Good evening"
+
+msgid "{target} conversations"
+msgstr "{target} conversations"
+
+msgid "{target} active weeks"
+msgstr "{target} active weeks"
+
+msgid "Hide"
+msgstr "Hide"

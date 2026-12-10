@@ -829,65 +829,70 @@ impl ProductPane {
     /// What is left of each allowance the account reports for this period.
     fn plan_usage(&self, account: &Account, colors: &Theme, cx: &gpui::App) -> Option<Div> {
         let claims = account.claims.as_ref()?;
-        if claims.remaining.is_empty() {
+        // People buy hours. AI tokens are how we meter costs, not something to read.
+        let shown: Vec<_> = claims
+            .remaining
+            .iter()
+            .filter(|(key, _)| key.ends_with("_seconds"))
+            .collect();
+        if shown.is_empty() {
             return None;
         }
-        let count = claims.remaining.len();
-        let rows =
-            claims
-                .remaining
-                .iter()
-                .enumerate()
-                .map(|(index, (key, left))| {
-                    let limit = claims.limits.get(key).copied().filter(|limit| *limit > 0.);
-                    let left_text = amount(key, *left);
+        let count = shown.len();
+        let rows = shown.into_iter().enumerate().map(|(index, (key, left))| {
+            let limit = claims.limits.get(key).copied().filter(|limit| *limit > 0.);
+            let left_text = amount(key, *left);
+            div()
+                .px_4()
+                .py_3()
+                .when(index + 1 < count, |view| {
+                    view.border_b_1().border_color(colors.border.opacity(0.6))
+                })
+                .child(
                     div()
-                        .px_4()
-                        .py_3()
-                        .when(index + 1 < count, |view| {
-                            view.border_b_1().border_color(colors.border.opacity(0.6))
-                        })
+                        .flex()
+                        .items_baseline()
+                        .justify_between()
+                        .gap_4()
+                        .child(text_sm(colors, false).child(usage_label(key, cx)))
                         .child(
-                            div()
-                                .flex()
-                                .items_baseline()
-                                .justify_between()
-                                .gap_4()
-                                .child(text_sm(colors, false).child(usage_label(key, cx)))
-                                .child(text_sm(colors, false).flex_shrink_0().child(
-                                    crate::i18n::tf("{amount} left", &[("amount", &left_text)], cx),
+                            text_sm(colors, false)
+                                .flex_shrink_0()
+                                .child(crate::i18n::tf(
+                                    "{amount} left",
+                                    &[("amount", &left_text)],
+                                    cx,
                                 )),
-                        )
-                        .when_some(limit, |view, limit| {
-                            let total = amount(key, limit);
-                            view.child(
-                                div()
-                                    .mt(px(2.))
-                                    .text_xs()
-                                    .line_height(px(16.))
-                                    .text_color(colors.muted_foreground)
-                                    .child(crate::i18n::tf("of {total}", &[("total", &total)], cx)),
-                            )
+                        ),
+                )
+                .when_some(limit, |view, limit| {
+                    let total = amount(key, limit);
+                    view.child(
+                        div()
+                            .mt(px(2.))
+                            .text_xs()
+                            .line_height(px(16.))
+                            .text_color(colors.muted_foreground)
+                            .child(crate::i18n::tf("of {total}", &[("total", &total)], cx)),
+                    )
+                    .child(
+                        div()
+                            .mt_2()
+                            .h(px(6.))
+                            .w_full()
+                            .rounded(radius::CONTROL)
+                            .overflow_hidden()
+                            .bg(colors.muted)
                             .child(
                                 div()
-                                    .mt_2()
-                                    .h(px(6.))
-                                    .w_full()
+                                    .h_full()
+                                    .w(gpui::relative((1. - *left / limit).clamp(0., 1.) as f32))
                                     .rounded(radius::CONTROL)
-                                    .overflow_hidden()
-                                    .bg(colors.muted)
-                                    .child(
-                                        div()
-                                            .h_full()
-                                            .w(gpui::relative(
-                                                (1. - *left / limit).clamp(0., 1.) as f32
-                                            ))
-                                            .rounded(radius::CONTROL)
-                                            .bg(colors.primary),
-                                    ),
-                            )
-                        })
-                });
+                                    .bg(colors.primary),
+                            ),
+                    )
+                })
+        });
         Some(
             div()
                 .child(section(crate::i18n::t_resolved("Usage", cx), None, colors))

@@ -1428,7 +1428,7 @@ impl PreferencesView {
                             .child(self.switch_row(
                                 "auto_start_scheduled_meetings",
                                 i18n::t_resolved("Start when meeting begins", cx),
-                                None,
+                                Some("When a calendar meeting with a call link starts, Takeaway starts recording it."),
                                 true,
                                 &colors,
                                 cx,
@@ -1436,7 +1436,7 @@ impl PreferencesView {
                             .child(self.switch_row(
                                 "auto_join_scheduled_meetings",
                                 i18n::t_resolved("Join scheduled meetings", cx),
-                                None,
+                                Some("Opens the call link of a calendar meeting when it starts, so you join and record in one go."),
                                 self.flag("auto_start_scheduled_meetings"),
                                 &colors,
                                 cx,
@@ -1446,7 +1446,7 @@ impl PreferencesView {
                         view.child(self.switch_row(
                             "auto_stop_meetings",
                             i18n::t_resolved("Stop when meeting ends", cx),
-                            None,
+                            Some("Stops recording when the call app closes the meeting or your microphone goes quiet."),
                             true,
                             &colors,
                             cx,
@@ -1464,7 +1464,7 @@ impl PreferencesView {
                         .child(self.switch_row(
                             "capture_meeting_chat",
                             i18n::t_resolved("Capture meeting chat in Memos", cx),
-                            None,
+                            Some("Saves the call's chat messages into the note, next to the transcript."),
                             true,
                             &colors,
                             cx,
@@ -1474,7 +1474,7 @@ impl PreferencesView {
                         view.child(self.switch_row(
                             "capture_shared_screens",
                             i18n::t_resolved("Capture shared screens in Memos", cx),
-                            None,
+                            Some("Saves a picture of each slide or screen someone shares, so the notes can point to it."),
                             true,
                             &colors,
                             cx,
@@ -1483,7 +1483,7 @@ impl PreferencesView {
                     .child(self.switch_row(
                         "floating_bar_enabled",
                         i18n::t_resolved("Show the recording bar", cx),
-                        None,
+                        Some("A small floating bar while you record, with the timer and a stop button."),
                         true,
                         &colors,
                         cx,
@@ -1501,7 +1501,7 @@ impl PreferencesView {
                             .child(self.microphone_row(window, cx))
                             .child(setting_row(
                                 i18n::t_resolved("Audio file retention", cx),
-                                None,
+                                Some("How long the recording is kept on this Mac after the transcript is written.".into()),
                                 true,
                                 self.dropdown_select(
                                     "audio_retention",

@@ -658,15 +658,21 @@ impl ProductPane {
                             .child(crate::i18n::locale_scope(
                                 SharedString::from(format!("locale:{id}")),
                                 action_label.locale,
-                                controls::outline_button(
-                                    id,
-                                    action_label.text,
-                                    true,
-                                    colors,
-                                    Some(Box::new(cx.listener(move |this, _, _, cx| {
+                                // A quiet link: most people never need on-device models.
+                                div()
+                                    .id(id)
+                                    .a11y_button(action_label.text)
+                                    .text_sm()
+                                    .text_color(colors.muted_foreground)
+                                    .cursor_pointer()
+                                    .hover({
+                                        let foreground = colors.foreground;
+                                        move |style| style.text_color(foreground)
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
                                         this.show_surface(target, cx)
-                                    }))),
-                                ),
+                                    }))
+                                    .child(action_label.text),
                             )),
                     )
                 } else {
