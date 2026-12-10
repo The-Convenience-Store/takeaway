@@ -1,5 +1,5 @@
 //! The app lock and the reveal state of locked notes.
-//! With "Lock app" on, the main window shows "Takeaway is Locked" until the device owner
+//! With "Lock app" on, the main window shows "Takeaway is locked" until the device owner
 //! authenticates, and locks again whenever the main window is hidden. Locking the app also
 //! hides every note that was revealed.
 
@@ -602,7 +602,7 @@ pub fn gate(window: &Window, cx: &App) -> Option<Div> {
     }
     app_locked(cx).then(|| {
         let locale = crate::i18n::current_locale(cx);
-        let title = crate::i18n::t_resolved_for(locale, "Takeaway is Locked");
+        let title = crate::i18n::t_resolved_for(locale, "Takeaway is locked");
         root.child(screen_for_locale(
             "app-lock",
             title.text,
@@ -643,8 +643,8 @@ pub fn screen(
     let (resolved_title, title_locale) = if title.as_ref() == "Note is Locked" {
         let resolved = crate::i18n::t_resolved_for(locale, "Note is Locked");
         (SharedString::new_static(resolved.text), resolved.locale)
-    } else if title.as_ref() == "Takeaway is Locked" {
-        let resolved = crate::i18n::t_resolved_for(locale, "Takeaway is Locked");
+    } else if title.as_ref() == "Takeaway is locked" {
+        let resolved = crate::i18n::t_resolved_for(locale, "Takeaway is locked");
         (SharedString::new_static(resolved.text), resolved.locale)
     } else {
         (title, crate::i18n::SOURCE_LOCALE)

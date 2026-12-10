@@ -887,9 +887,9 @@ impl Render for OnboardingView {
             ),
             Step::Login => (
                 Heading {
-                    title: "Make your account",
+                    title: "Sign in to Takeaway",
                     why: i18n::t(
-                        "We run the transcripts and summaries for you. Your audio and transcripts go to our servers and to the speech and AI providers we use. To use your own Deepgram key or keep audio on this Mac, skip this step and pick a provider in Settings.",
+                        "Sign in and Takeaway writes your transcripts and notes. Your audio goes to our servers and the speech and AI providers we use, and is deleted after transcription. Prefer your own keys? Skip this step.",
                         cx,
                     ),
                     skippable: true,
@@ -911,7 +911,11 @@ impl Render for OnboardingView {
                 Heading {
                     title: "You're ready",
                     why: i18n::t(
-                        "Press Record when a meeting starts. Takeaway writes the full transcript, a clean copy and a summary.",
+                        if self.state.signed_in {
+                            "Press Record when a meeting starts. Takeaway writes the full transcript, a clean copy and a summary."
+                        } else {
+                            "Press Record when a meeting starts. Sign in or add your own keys in Settings to get transcripts and notes."
+                        },
                         cx,
                     ),
                     skippable: false,

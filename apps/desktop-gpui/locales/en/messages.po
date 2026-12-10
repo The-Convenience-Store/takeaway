@@ -672,8 +672,8 @@ msgstr "Draft a follow-up email for my most recent meeting."
 msgid "Draft a follow-up email to the participants"
 msgstr "Draft a follow-up email to the participants"
 
-msgid "Draft follow-up email."
-msgstr "Draft follow-up email."
+msgid "Draft follow-up email"
+msgstr "Draft follow-up email"
 
 msgid "Duplicate"
 msgstr "Duplicate"
@@ -756,8 +756,8 @@ msgstr "File"
 msgid "File format"
 msgstr "File format"
 
-msgid "Find key decisions."
-msgstr "Find key decisions."
+msgid "Find key decisions"
+msgstr "Find key decisions"
 
 msgid "Finding your rhythm"
 msgstr "Finding your rhythm"
@@ -870,8 +870,8 @@ msgstr "Hello, Takeaway"
 msgid "Help"
 msgstr "Help"
 
-msgid "Hi, I'm Takeaway AI. Set up a language model and I'll be ready to help."
-msgstr "Hi, I'm Takeaway AI. Set up a language model and I'll be ready to help."
+msgid "Hi, I'm Takeaway AI. Sign in to start your free trial and I'll be ready to help."
+msgstr "Hi, I'm Takeaway AI. Sign in to start your free trial and I'll be ready to help."
 
 msgid "Hide sidebar"
 msgstr "Hide sidebar"
@@ -960,8 +960,8 @@ msgstr "Language & region"
 msgid "Language & transcription"
 msgstr "Language & transcription"
 
-msgid "Language model needed"
-msgstr "Language model needed"
+msgid "Choose an AI model for notes"
+msgstr "Choose an AI model for notes"
 
 msgid "Languages"
 msgstr "Languages"
@@ -984,11 +984,11 @@ msgstr "Light"
 msgid "LinkedIn"
 msgstr "LinkedIn"
 
-msgid "List action items so far."
-msgstr "List action items so far."
+msgid "List action items so far"
+msgstr "List action items so far"
 
-msgid "List action items."
-msgstr "List action items."
+msgid "List action items"
+msgstr "List action items"
 
 msgid "Listening…"
 msgstr "Listening…"
@@ -1044,11 +1044,11 @@ msgstr "Make the current summary more detailed than it is now. Add supporting co
 msgid "Make the current summary noticeably shorter than it is now. Keep every decision, owner, deadline, and open question; cut repetition and secondary detail."
 msgstr "Make the current summary noticeably shorter than it is now. Keep every decision, owner, deadline, and open question; cut repetition and secondary detail."
 
-msgid "Make the summary longer."
-msgstr "Make the summary longer."
+msgid "Make the summary longer"
+msgstr "Make the summary longer"
 
-msgid "Make the summary shorter."
-msgstr "Make the summary shorter."
+msgid "Make the summary shorter"
+msgstr "Make the summary shorter"
 
 msgid "Manage billing"
 msgstr "Manage billing"
@@ -1405,8 +1405,8 @@ msgstr "Reasoning effort"
 msgid "Reasoning models think through the transcript before writing."
 msgstr "Reasoning models think through the transcript before writing."
 
-msgid "Recap the last 5 minutes."
-msgstr "Recap the last 5 minutes."
+msgid "Recap the last 5 minutes"
+msgstr "Recap the last 5 minutes"
 
 msgid "Recap what was discussed in the last 5 minutes of this meeting. Use the transcript timestamps, where the latest one is now."
 msgstr "Recap what was discussed in the last 5 minutes of this meeting. Use the transcript timestamps, where the latest one is now."
@@ -1681,14 +1681,14 @@ msgstr "Sign in"
 msgid "Sign in again"
 msgstr "Sign in again"
 
-msgid "Sign in for cloud transcription and AI models."
-msgstr "Sign in for cloud transcription and AI models."
+msgid "Sign in and Takeaway writes your transcripts and notes."
+msgstr "Sign in and Takeaway writes your transcripts and notes."
 
 msgid "Sign in to Takeaway"
 msgstr "Sign in to Takeaway"
 
-msgid "Sign in to get the most out of Takeaway"
-msgstr "Sign in to get the most out of Takeaway"
+msgid "Sign in to get transcripts and notes"
+msgstr "Sign in to get transcripts and notes"
 
 msgid "Sign out"
 msgstr "Sign out"
@@ -1804,8 +1804,8 @@ msgstr "Success"
 msgid "Suggest a feature"
 msgstr "Suggest a feature"
 
-msgid "Suggest what to ask next."
-msgstr "Suggest what to ask next."
+msgid "Suggest what to ask next"
+msgstr "Suggest what to ask next"
 
 msgid "Suggested templates"
 msgstr "Suggested templates"
@@ -1852,8 +1852,8 @@ msgstr "Takeaway CLI"
 msgid "Takeaway couldn't sign you out. Try again."
 msgstr "Takeaway couldn't sign you out. Try again."
 
-msgid "Takeaway is Locked"
-msgstr "Takeaway is Locked"
+msgid "Takeaway is locked"
+msgstr "Takeaway is locked"
 
 msgid "Takeaway quit unexpectedly."
 msgstr "Takeaway quit unexpectedly."
@@ -1864,8 +1864,8 @@ msgstr "Takeaway records your voice and everyone else on the call. Accessibility
 msgid "Takeaway reminds you when a meeting starts and names the note after it."
 msgstr "Takeaway reminds you when a meeting starts and names the note after it."
 
-msgid "Takeaway works fully with your own keys"
-msgstr "Takeaway works fully with your own keys"
+msgid "Sign in to see your plan"
+msgstr "Sign in to see your plan"
 
 msgid "Takeaway {0} is available"
 msgstr "Takeaway {0} is available"
@@ -1946,8 +1946,8 @@ msgstr "Transcription"
 msgid "Transcription failed"
 msgstr "Transcription failed"
 
-msgid "Transcription provider needed"
-msgstr "Transcription provider needed"
+msgid "Choose how to transcribe"
+msgstr "Choose how to transcribe"
 
 msgid "Travel & places"
 msgstr "Travel & places"
@@ -2051,8 +2051,8 @@ msgstr "Voice input is unavailable while Takeaway is recording a meeting."
 msgid "Waiting for your browser. Press Allow there to finish."
 msgstr "Waiting for your browser. Press Allow there to finish."
 
-msgid "We run the transcripts and summaries for you. Your audio and transcripts go to our servers and to the speech and AI providers we use. To use your own Deepgram key or keep audio on this Mac, skip this step and pick a provider in Settings."
-msgstr "We run the transcripts and summaries for you. Your audio and transcripts go to our servers and to the speech and AI providers we use. To use your own Deepgram key or keep audio on this Mac, skip this step and pick a provider in Settings."
+msgid "Sign in and Takeaway writes your transcripts and notes. Your audio goes to our servers and the speech and AI providers we use, and is deleted after transcription. Prefer your own keys? Skip this step."
+msgstr "Sign in and Takeaway writes your transcripts and notes. Your audio goes to our servers and the speech and AI providers we use, and is deleted after transcription. Prefer your own keys? Skip this step."
 
 msgid "Webhooks"
 msgstr "Webhooks"
@@ -2114,8 +2114,8 @@ msgstr "You can undo this action for a short time."
 msgid "You have an active plan"
 msgstr "You have an active plan"
 
-msgid "You'll need to sign in again to use cloud transcription and AI models."
-msgstr "You'll need to sign in again to use cloud transcription and AI models."
+msgid "You'll need to sign in again to get transcripts and notes."
+msgstr "You'll need to sign in again to get transcripts and notes."
 
 msgid "You're on the <0>{planLabel}</0> plan"
 msgstr "You're on the <0>{planLabel}</0> plan"
@@ -2362,3 +2362,6 @@ msgstr "Restart Takeaway"
 
 msgid "Connect Google Calendar"
 msgstr "Connect Google Calendar"
+
+msgid "Press Record when a meeting starts. Sign in or add your own keys in Settings to get transcripts and notes."
+msgstr "Press Record when a meeting starts. Sign in or add your own keys in Settings to get transcripts and notes."

@@ -1408,7 +1408,7 @@ impl NoteView {
         } else if self.details.has_transcript || self.audio.is_some() {
             ("editor/Mic01Icon.svg", "Resume listening")
         } else {
-            ("editor/Mic01Icon.svg", "Start listening")
+            ("editor/Mic01Icon.svg", "Start recording")
         };
         let mut always_on_top = MenuItem::new(
             AlwaysOnTop,

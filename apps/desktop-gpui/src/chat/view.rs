@@ -756,7 +756,7 @@ impl ChatView {
                     )
                     .child({
                         let description = crate::i18n::t_resolved(
-                            "Hi, I'm Takeaway AI. Set up a language model and I'll be ready to help.",
+                            "Hi, I'm Takeaway AI. Sign in to start your free trial and I'll be ready to help.",
                             cx,
                         );
                         div()
@@ -808,17 +808,17 @@ impl ChatView {
                 {
                     vec![
                         (
-                            "Recap the last 5 minutes.",
+                            "Recap the last 5 minutes",
                             "chat/HistoryIcon.svg",
                             "Recap what was discussed in the last 5 minutes of this meeting. Use the transcript timestamps, where the latest one is now.",
                         ),
                         (
-                            "Suggest what to ask next.",
+                            "Suggest what to ask next",
                             "chat/LightbulbIcon.svg",
                             "Based on the conversation so far, suggest a few questions I could ask next.",
                         ),
                         (
-                            "List action items so far.",
+                            "List action items so far",
                             "chat/ListChecksIcon.svg",
                             "What action items have come up so far in this meeting?",
                         ),
@@ -828,12 +828,12 @@ impl ChatView {
                     if self.summary_shown(cx) {
                         suggestions.extend([
                             (
-                                "Make the summary shorter.",
+                                "Make the summary shorter",
                                 "chat/ArrowShrinkIcon.svg",
                                 "Make the current summary noticeably shorter than it is now. Keep every decision, owner, deadline, and open question; cut repetition and secondary detail.",
                             ),
                             (
-                                "Make the summary longer.",
+                                "Make the summary longer",
                                 "chat/ArrowExpandIcon.svg",
                                 "Make the current summary more detailed than it is now. Add supporting context, rationale, and examples from the transcript without inventing anything.",
                             ),
@@ -841,7 +841,7 @@ impl ChatView {
                     }
                     suggestions.extend([
                         (
-                            "List action items.",
+                            "List action items",
                             "chat/ListChecksIcon.svg",
                             if context {
                                 "What are my action items from this meeting?"
@@ -850,7 +850,7 @@ impl ChatView {
                             },
                         ),
                         (
-                            "Draft follow-up email.",
+                            "Draft follow-up email",
                             "chat/Mail01Icon.svg",
                             if context {
                                 "Draft a follow-up email to the participants"
@@ -859,7 +859,7 @@ impl ChatView {
                             },
                         ),
                         (
-                            "Find key decisions.",
+                            "Find key decisions",
                             "Search01Icon.svg",
                             if context {
                                 "What were the key decisions that have been made?"

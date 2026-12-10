@@ -298,8 +298,7 @@ fn registry(inputs: &Inputs) -> Vec<Notice> {
         notices.push(update);
     }
     if signed_out {
-        let message =
-            crate::i18n::t_resolved_for(locale, "Sign in to get the most out of Takeaway");
+        let message = crate::i18n::t_resolved_for(locale, "Sign in to get transcripts and notes");
         notices.push(Notice {
             dismissal: "auth-promotion".into(),
             action: Some((crate::i18n::t_resolved_for(locale, "Sign in"), Act::SignIn)),
@@ -312,8 +311,9 @@ fn registry(inputs: &Inputs) -> Vec<Notice> {
             )
         });
     }
-    if !usable_stt && inputs.section != Some("transcription") {
-        let message = crate::i18n::t_resolved_for(locale, "Transcription provider needed");
+    // Signed out with the hosted provider: the sign-in notice already says what to do.
+    if !usable_stt && !(signed_out && hosted_stt) && inputs.section != Some("transcription") {
+        let message = crate::i18n::t_resolved_for(locale, "Choose how to transcribe");
         notices.push(Notice {
             action: Some((
                 crate::i18n::t_resolved_for(locale, "Add"),
@@ -327,8 +327,12 @@ fn registry(inputs: &Inputs) -> Vec<Notice> {
             )
         });
     }
-    if usable_stt && !usable_llm && inputs.section != Some("intelligence") {
-        let message = crate::i18n::t_resolved_for(locale, "Language model needed");
+    if usable_stt
+        && !usable_llm
+        && !(signed_out && hosted_llm)
+        && inputs.section != Some("intelligence")
+    {
+        let message = crate::i18n::t_resolved_for(locale, "Choose an AI model for notes");
         notices.push(Notice {
             action: Some((
                 crate::i18n::t_resolved_for(locale, "Add"),
@@ -724,10 +728,7 @@ mod tests {
             signed_in: Some(false),
             ..inputs(cloud, byok)
         };
-        assert_eq!(
-            ids(&registry(&signed_out)),
-            ["sign-in-benefits", "missing-stt"]
-        );
+        assert_eq!(ids(&registry(&signed_out)), ["sign-in-benefits"]);
         let update = UpdateMenu::Available("1.2.0".into());
         let downloads = [("Parakeet".to_owned(), 40)];
         let busy = Inputs {
@@ -762,7 +763,7 @@ mod tests {
             notifications
                 .current(notices.clone(), now)
                 .map(|notice| notice.id),
-            Some("missing-stt".into()),
+            None,
             "persistent notices wait for stored dismissals"
         );
         notifications.stored = Some(Stored {
@@ -773,7 +774,7 @@ mod tests {
             notifications
                 .current(notices.clone(), now)
                 .map(|notice| notice.id),
-            Some("missing-stt".into())
+            None
         );
         notifications.stored = Some(Stored::default());
         assert_eq!(

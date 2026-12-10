@@ -1680,7 +1680,8 @@ fn segment_color(key: &SegmentKey, dark: bool) -> Hsla {
     } else {
         0.
     };
-    let hue = (10. + index * 137.508 + offset) % 360.;
+    // Speaker one (you, on the microphone) starts at the brand blue rather than a red.
+    let hue = (255. + index * 137.508 + offset) % 360.;
     oklch(if dark { 0.72 } else { 0.55 }, 0.15, hue)
 }
 
@@ -2902,8 +2903,8 @@ impl Render for TranscriptView {
                                     colors.muted_foreground,
                                 ))
                                 .into_any_element(),
-                            "Finalizing transcript...",
-                            "Transcript is still being written.",
+                            "Almost done",
+                            "This takes a few seconds.",
                         )
                     } else {
                         let listening = crate::i18n::t_resolved("Listening…", cx);
@@ -2916,7 +2917,7 @@ impl Render for TranscriptView {
                             colors,
                             waveform(colors),
                             title,
-                            "Transcript will appear here when the first segment arrives.",
+                            "Your transcript and notes will be ready after you stop.",
                         )
                     }
                     .into_any_element(),
@@ -2945,8 +2946,8 @@ impl Render for TranscriptView {
                             (3., 3.),
                         )
                         .into_any_element(),
-                        "Batch transcription mode",
-                        "Recording continues. Your transcript will be generated after you stop.",
+                        "Recording",
+                        "Your transcript and notes will be ready after you stop.",
                     )
                     .into_any_element(),
                     Screen::Empty {
@@ -3847,13 +3848,13 @@ mod tests {
             speaker_index: None,
             speaker_human_id: None,
         };
-        // chroma.oklch(0.55, 0.15, hue).hex().
-        assert_eq!(segment_color(&key, false), Hsla::from(rgb(0xb7445d)));
+        // You start at the brand blue; the other side sits opposite it.
+        assert_eq!(segment_color(&key, false), oklch(0.55, 0.15, 255.));
         let remote = SegmentKey {
             channel: ChannelProfile::RemoteParty,
             ..key
         };
-        assert_eq!(segment_color(&remote, false), Hsla::from(rgb(0x008b85)));
+        assert_eq!(segment_color(&remote, false), oklch(0.55, 0.15, 75.));
     }
 
     fn word(id: Option<&str>, text: &str, final_: bool) -> SegmentWord {

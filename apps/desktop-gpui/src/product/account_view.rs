@@ -142,36 +142,6 @@ fn pill(
         .child(label.text)
 }
 
-/// The destructive button, 36px tall.
-fn destructive_button(
-    id: &'static str,
-    label: crate::i18n::LocalizedText,
-    enabled: bool,
-    colors: &Theme,
-) -> Stateful<Div> {
-    let hover = colors.destructive.opacity(0.9);
-    div()
-        .id(id)
-        .h(px(36.))
-        .px_4()
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .rounded(radius::CONTROL)
-        .bg(colors.destructive)
-        .text_color(colors.destructive_foreground)
-        .text_sm()
-        .font_weight(crate::ui::theme::MEDIUM)
-        .a11y_button(label.text)
-        .a11y_disabled_language(!enabled, label.locale)
-        .child(label.text)
-        .when(!enabled, |view| view.opacity(0.5))
-        .when(enabled, |view| {
-            view.cursor_pointer().hover(move |style| style.bg(hover))
-        })
-}
-
 /// A title and description with the action on the right.
 fn container(
     title: crate::i18n::LocalizedText,
@@ -443,7 +413,7 @@ impl ProductPane {
                                 .gap_2()
                                 .child(heading(crate::i18n::t_resolved("Sign in to Takeaway", cx)))
                                 .child(text_sm(colors, true).child(crate::i18n::t(
-                                    "Sign in for cloud transcription and AI models.",
+                                    "Sign in and Takeaway writes your transcripts and notes.",
                                     cx,
                                 ))),
                         )
@@ -499,16 +469,16 @@ impl ProductPane {
                         .into_any_element(),
                 }),
                 Some(
-                    destructive_button(
+                    controls::outline_button(
                         "account-sign-out",
-                        sign_out_label,
+                        sign_out_label.text,
                         !self.account_ui.signing_out,
                         colors,
+                        Some(Box::new(cx.listener(|this, _, _, cx| {
+                            this.account_ui.confirm_sign_out = true;
+                            cx.notify();
+                        }))),
                     )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.account_ui.confirm_sign_out = true;
-                        cx.notify();
-                    }))
                     .into_any_element(),
                 ),
             ))
@@ -526,7 +496,7 @@ impl ProductPane {
         let confirm_hover = colors.destructive.opacity(0.9);
         let title = crate::i18n::t_resolved("Sign out of Takeaway?", cx);
         let description = crate::i18n::t(
-            "You'll need to sign in again to use cloud transcription and AI models.",
+            "You'll need to sign in again to get transcripts and notes.",
             cx,
         );
         let cancel_label = crate::i18n::t_resolved("Cancel", cx);
@@ -646,7 +616,7 @@ impl ProductPane {
     fn billing(&mut self, account: &Account, colors: &Theme, cx: &mut Context<Self>) -> Div {
         if !account.signed_in() {
             return page(crate::i18n::t_resolved("Billing", cx)).child(container(
-                crate::i18n::t_resolved("Takeaway works fully with your own keys", cx),
+                crate::i18n::t_resolved("Sign in to see your plan", cx),
                 None,
                 Some(
                     controls::outline_button(

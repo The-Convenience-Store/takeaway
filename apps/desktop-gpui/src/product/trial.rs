@@ -210,16 +210,26 @@ fn button(
     }
 }
 
-/// The trial dialog's icon: the app icon, warm for an active trial and dimmed once it ended.
-fn icon(started: bool) -> impl IntoElement {
+/// The trial dialog's icon: the brand mark on a quiet tile, dimmed once the trial ended.
+fn icon(started: bool, colors: &Theme) -> impl IntoElement {
     div()
         .size(px(56.))
         .rounded(radius::XL)
-        .overflow_hidden()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(colors.muted)
+        .border_1()
+        .border_color(colors.border)
         .child(
-            gpui::img("product/TakeawayIcon.png")
-                .size_full()
-                .when(!started, |image| image.grayscale(true).opacity(0.58)),
+            gpui::svg()
+                .path("product/TakeawayMark.svg")
+                .size(px(28.))
+                .text_color(if started {
+                    colors.primary
+                } else {
+                    colors.muted_foreground
+                }),
         )
 }
 
@@ -386,7 +396,7 @@ impl Render for TrialDialogs {
                                         .gap_2()
                                         .text_center()
                                         .text_size(px(13.))
-                                        .child(icon(started))
+                                        .child(icon(started, &colors))
                                         .child(
                                             div()
                                                 .line_height(px(20.))

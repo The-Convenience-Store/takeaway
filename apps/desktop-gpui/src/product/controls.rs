@@ -139,7 +139,7 @@ pub fn switch(
         .border_color(if checked {
             colors.primary
         } else {
-            colors.border
+            colors.input
         })
         .bg(if checked {
             colors.primary
@@ -150,7 +150,7 @@ pub fn switch(
         .child(div().size(px(20.)).rounded(radius::CONTROL).bg(if checked {
             colors.primary_foreground
         } else {
-            colors.background
+            colors.input
         }))
         .when(!enabled, |view| view.opacity(0.5))
         .when(enabled, |view| view.cursor_pointer().on_click(on_click))
