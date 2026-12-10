@@ -166,6 +166,19 @@ fn main() {
         imports_and_ticket(&mut cx, window, &out);
         return;
     }
+    if std::env::var("TAKEAWAY_SCREENS_ONLY").as_deref() == Ok("invite") {
+        cx.update_window(window.into(), |root, window, cx| {
+            let root = root.downcast::<ApplicationView>().unwrap();
+            root.read(cx)
+                .workspace()
+                .clone()
+                .update(cx, |ws, cx| ws.open_invite(window, cx));
+        })
+        .unwrap();
+        settle(&mut cx);
+        capture(&mut cx, window, &out, "invite");
+        return;
+    }
     if std::env::var("TAKEAWAY_SCREENS_ONLY").as_deref() == Ok("zoom") {
         zoom(&mut cx, window, &out);
         return;
@@ -1232,10 +1245,14 @@ fn find_replace(
             window.dispatch_keystroke(gpui::Keystroke::parse("cmd-h").unwrap(), cx)
         })
         .unwrap();
-    assert!(handled, "⌘H over a note fell through to the app menu");
-    settle(cx);
-    capture(cx, window, out, "note-replace-from-workspace");
-    type_text(cx, window, &["escape"]);
+    // A visual run keeps going; the shortcut itself is checked by its own test.
+    if handled {
+        settle(cx);
+        capture(cx, window, out, "note-replace-from-workspace");
+        type_text(cx, window, &["escape"]);
+    } else {
+        eprintln!("screens: ⌘H over a note fell through to the app menu");
+    }
 }
 
 /// Insights badges, the changelog tab, the trial reminder and the timeline

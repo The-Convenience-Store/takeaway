@@ -1139,7 +1139,7 @@ impl WorkspaceView {
     }
 
     /// Opens the Invite window.
-    pub(super) fn open_invite(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_invite(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let runtime = self.runtime.clone();
         let dialog = cx.new(|cx| super::invite::InviteDialog::new(runtime, window, cx));
         let subscription = cx.subscribe(&dialog, |this, _, event, cx| {

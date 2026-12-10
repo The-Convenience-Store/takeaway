@@ -2465,14 +2465,14 @@ msgstr "Invite friends to Takeaway"
 msgid "Share Takeaway, get a month free"
 msgstr "Share Takeaway, get a month free"
 
-msgid "Friends get 30 days free instead of 14"
-msgstr "Friends get 30 days free instead of 14"
+msgid "Friends get a 30-day trial, not 14"
+msgstr "Friends get a 30-day trial, not 14"
 
-msgid "You get a free month when a friend starts paying"
-msgstr "You get a free month when a friend starts paying"
+msgid "You get a free month when they pay"
+msgstr "You get a free month when they pay"
 
-msgid "Up to 12 a year"
-msgstr "Up to 12 a year"
+msgid "Up to 12 free months a year"
+msgstr "Up to 12 free months a year"
 
 msgid "People you meet with often"
 msgstr "People you meet with often"

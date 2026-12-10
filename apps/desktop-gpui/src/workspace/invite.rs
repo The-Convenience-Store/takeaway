@@ -366,11 +366,12 @@ impl Render for InviteDialog {
                 .child(div().flex_1().min_w_0().child(crate::i18n::t(text, cx)))
         };
         let left = div()
-            .w(px(300.))
+            .w(px(400.))
             .flex_none()
             .px_8()
-            .py_6()
-            .rounded(radius::LG)
+            .py_8()
+            // Flush with the card, so no thin frame crowds the border.
+            .rounded_l(px(16.))
             .bg(colors.muted.opacity(0.5))
             .flex()
             .flex_col()
@@ -398,7 +399,7 @@ impl Render for InviteDialog {
                 div()
                     .font_family(SERIF)
                     .font_weight(SERIF_WEIGHT)
-                    .text_size(px(26.))
+                    .text_size(px(24.))
                     .line_height(px(32.))
                     .text_center()
                     .child(crate::i18n::t("Share Takeaway, get a month free", cx)),
@@ -411,13 +412,16 @@ impl Render for InviteDialog {
                     .gap_2()
                     .child(bullet(
                         "product/CheckIcon.svg",
-                        "Friends get 30 days free instead of 14",
+                        "Friends get a 30-day trial, not 14",
                     ))
                     .child(bullet(
                         "product/CheckIcon.svg",
-                        "You get a free month when a friend starts paying",
+                        "You get a free month when they pay",
                     ))
-                    .child(bullet("product/CheckIcon.svg", "Up to 12 a year")),
+                    .child(bullet(
+                        "product/CheckIcon.svg",
+                        "Up to 12 free months a year",
+                    )),
             )
             // Progress shows once there is some; nobody is greeted with a zero.
             .when_some(
@@ -568,11 +572,10 @@ impl Render for InviteDialog {
             );
         let card = div()
             .id("invite-card")
-            .w(px(760.))
+            .w(px(860.))
             .h(px(440.))
-            .p_2()
             .flex()
-            .gap_5()
+            .gap_8()
             .rounded(px(16.))
             .border_1()
             .border_color(colors.border)
@@ -580,7 +583,7 @@ impl Render for InviteDialog {
             .shadow_lg()
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(left)
-            .child(div().flex_1().min_w_0().py_4().pr_4().flex().child(right))
+            .child(div().flex_1().min_w_0().py_8().pr_8().flex().child(right))
             .child(
                 div()
                     .id("invite-close")
