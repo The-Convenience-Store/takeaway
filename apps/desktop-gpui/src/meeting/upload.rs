@@ -1807,7 +1807,14 @@ fn message(error: &ServiceError) -> String {
         ServiceError::Failed(message) => message.to_string(),
         error => error.to_string(),
     };
-    crate::product::account::limit_message(&text).map_or(text, str::to_owned)
+    if let Some(limit) = crate::product::account::limit_message(&text) {
+        return limit.to_owned();
+    }
+    // A provider's raw status line means nothing to a person.
+    if text.contains("unexpected response status") || text.contains("UnexpectedStatus") {
+        return "Transcription didn't work this time. Try again in a moment.".to_owned();
+    }
+    text
 }
 
 #[cfg(test)]

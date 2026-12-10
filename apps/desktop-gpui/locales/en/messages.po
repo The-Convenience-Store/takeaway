@@ -2392,3 +2392,9 @@ msgstr "Continue with email"
 
 msgid "Continue with Google"
 msgstr "Continue with Google"
+
+msgid "Not enough was said to write notes."
+msgstr "Not enough was said to write notes."
+
+msgid "Upgrade"
+msgstr "Upgrade"

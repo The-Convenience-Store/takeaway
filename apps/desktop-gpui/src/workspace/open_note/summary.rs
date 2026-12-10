@@ -158,7 +158,7 @@ async fn check_eligible(runtime: &RuntimeHandle, session: SessionId) -> Result<(
 pub(super) enum AutoSummary {
     Generate,
     Skip,
-    /// The "Summary wasn't generated" warning, with its reason.
+    /// The "No clean notes this time" warning, with its reason.
     TooShort(String),
 }
 
@@ -204,14 +204,8 @@ pub(super) async fn auto_summary(
     // The skip reasons.
     Ok(if transcripts == 0 || words == 0 {
         AutoSummary::Skip
-    } else if words < MIN_WORDS {
-        AutoSummary::TooShort(format!(
-            "Not enough words recorded ({words}/{MIN_WORDS} minimum)"
-        ))
-    } else if characters < MIN_CHARACTERS {
-        AutoSummary::TooShort(format!(
-            "Transcript too short to summarize ({characters}/{MIN_CHARACTERS} characters minimum)"
-        ))
+    } else if words < MIN_WORDS || characters < MIN_CHARACTERS {
+        AutoSummary::TooShort("Not enough was said to write notes.".to_owned())
     } else {
         AutoSummary::Generate
     })
@@ -600,6 +594,9 @@ impl SummaryJobs {
         });
         let ai = services.ai.clone();
         let id = session.clone();
+        let untitled = crate::i18n::t_resolved("Untitled note", cx)
+            .text
+            .to_string();
         let queue = services.ai.enqueue(Box::pin(async move {
             check_eligible(&runtime, id.clone()).await?;
             let Some((base, context)) =
@@ -628,6 +625,22 @@ impl SummaryJobs {
                 &result,
             );
             let saved = result?;
+            // An untitled note takes its name from the first heading of its clean notes.
+            if let Some(heading) = first_heading(&saved.body) {
+                let named = id.clone();
+                if let Ok(reply) = runtime.submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "UPDATE sessions SET title = ? WHERE id = ? AND (TRIM(COALESCE(title, '')) IN ('', 'Untitled note') OR title = ?)".into(),
+                            vec![json!(heading), json!(named), json!(untitled)],
+                        )
+                        .await
+                        .map_err(failure)
+                }) {
+                    let _ = reply.receive().await;
+                }
+            }
             let title = match runtime.read(CancellationToken::new(), move |services| async move {
                 services
                     .executor
@@ -731,7 +744,7 @@ impl SummaryJobs {
                 }
                 Ok(AutoSummary::TooShort(reason)) => {
                     crate::application::toasts::show(
-                        crate::application::toasts::Toast::warning("Summary wasn't generated")
+                        crate::application::toasts::Toast::warning("No clean notes this time")
                             .id(format!("auto-summary-too-short-{}", session.0))
                             .description(reason),
                         cx,
@@ -1551,8 +1564,41 @@ fn centered() -> gpui::Div {
     div().size_full().pt_2().pb(px(96.))
 }
 
+/// The text of the first heading in a stored ProseMirror body, trimmed and capped.
+fn first_heading(body: &str) -> Option<String> {
+    fn text(node: &serde_json::Value, out: &mut String) {
+        if let Some(t) = node["text"].as_str() {
+            out.push_str(t);
+        }
+        for child in node["content"].as_array().into_iter().flatten() {
+            text(child, out);
+        }
+    }
+    fn find(node: &serde_json::Value) -> Option<String> {
+        if node["type"] == "heading" {
+            let mut out = String::new();
+            text(node, &mut out);
+            let out = out.trim();
+            return (!out.is_empty()).then(|| out.chars().take(80).collect());
+        }
+        node["content"].as_array()?.iter().find_map(find)
+    }
+    find(&serde_json::from_str(body).ok()?)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_untitled_note_is_named_after_its_first_heading() {
+        let body = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"intro"}]},{"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"Pricing page "},{"type":"text","text":"launch plan"}]}]}"#;
+        assert_eq!(
+            super::first_heading(body).as_deref(),
+            Some("Pricing page launch plan")
+        );
+        assert_eq!(super::first_heading(r#"{"type":"doc","content":[]}"#), None);
+        assert_eq!(super::first_heading("not json"), None);
+    }
+
     use super::*;
 
     fn template(id: &str, title: &str, pinned: bool, pin_order: Option<i64>) -> Template {
@@ -1675,7 +1721,7 @@ mod tests {
         );
         assert_eq!(
             decide(SessionId("short".into()), true).await.unwrap(),
-            AutoSummary::TooShort("Not enough words recorded (3/5 minimum)".into())
+            AutoSummary::TooShort("Not enough was said to write notes.".into())
         );
         // A summary with content stays after audio, while an imported transcript regenerates.
         sql("INSERT INTO session_documents(id,session_id,kind,body) VALUES ('d','s','summary','Shipped')", vec![]).await;

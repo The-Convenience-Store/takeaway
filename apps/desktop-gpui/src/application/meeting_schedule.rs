@@ -1317,7 +1317,11 @@ fn spawn_post_disclosure(
             record_disclosure(&runtime, &session, target, Delivery::NotSent, &reason).await;
             tracing::warn!(%reason, "meeting disclosure was not sent");
         }
-        on_failed(cx);
+        // No meeting app on the call means no chat to post in, which isn't worth a warning.
+        // shortcut: matches the detector's wording; give it a typed reason if it grows more cases.
+        if !reason.to_string().contains("contain 0 recognized meeting app") {
+            on_failed(cx);
+        }
     })
 }
 

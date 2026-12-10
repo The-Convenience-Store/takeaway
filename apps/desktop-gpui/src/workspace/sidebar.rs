@@ -208,6 +208,71 @@ const FOOTER: [(&str, &str, &str); 2] = [
     ("app", "Settings", "product/Settings02Icon.svg"),
 ];
 
+/// What the upgrade card says: days left in a trial, or that the trial ended. Paid plans and
+/// people who aren't signed in see nothing.
+fn upgrade_message(
+    claims: &crate::product::account::Claims,
+    now: i64,
+) -> Option<(String, &'static str)> {
+    if let Some(days) = claims.trial_days_left(now) {
+        let line = if days == 1 {
+            "1 day left in your trial".to_owned()
+        } else {
+            format!("{days} days left in your trial")
+        };
+        return Some((line, "Upgrade"));
+    }
+    (claims.plan == crate::product::account::NO_PLAN && claims.trial_available == Some(false))
+        .then(|| ("Your trial has ended".to_owned(), "Choose a plan"))
+}
+
+fn upgrade_card(colors: Theme, cx: &mut Context<WorkspaceView>) -> Option<gpui::Div> {
+    let account = crate::product::account::current(cx);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs() as i64);
+    let (line, action) = upgrade_message(account.claims.as_ref()?, now)?;
+    let action = crate::i18n::t_resolved(action, cx);
+    Some(
+        div().px_2().pb_2().child(
+            div()
+                .p_3()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .rounded(radius::LG)
+                .border_1()
+                .border_color(colors.border)
+                .bg(colors.muted)
+                .child(
+                    div()
+                        .text_sm()
+                        .line_height(px(20.))
+                        .text_color(colors.foreground)
+                        .child(line),
+                )
+                .child(
+                    div()
+                        .id("sidebar-upgrade")
+                        .a11y_button(action.text)
+                        .a11y_language(action.locale)
+                        .h(px(30.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(radius::CONTROL)
+                        .bg(colors.primary)
+                        .text_color(colors.primary_foreground)
+                        .text_sm()
+                        .font_weight(crate::ui::theme::MEDIUM)
+                        .cursor_pointer()
+                        .on_click(|_, _, cx| crate::product::account::open_checkout(cx))
+                        .child(action.text),
+                ),
+        ),
+    )
+}
+
 fn nav_route(section: &str) -> Route {
     match section {
         "calendar" => Route::Calendar,
@@ -271,9 +336,16 @@ impl WorkspaceView {
 
     pub(super) fn sidebar_footer(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let colors = theme(window);
-        self.nav_rows(&FOOTER, colors, cx)
-            .border_t_1()
-            .border_color(colors.border)
+        div()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .children(upgrade_card(colors, cx))
+            .child(
+                self.nav_rows(&FOOTER, colors, cx)
+                    .border_t_1()
+                    .border_color(colors.border),
+            )
     }
 
     pub(super) fn sidebar_header(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
@@ -575,6 +647,41 @@ impl WorkspaceView {
                     )
                 }),
             )
+    }
+}
+
+#[cfg(test)]
+mod upgrade_tests {
+    use crate::product::account::{Claims, NO_PLAN};
+
+    #[test]
+    fn the_upgrade_card_follows_the_trial() {
+        let now = 1_000_000;
+        let trial = Claims {
+            plan: "trial".into(),
+            status: "trialing".into(),
+            period_end: Some(now + 12 * 86_400),
+            ..Default::default()
+        };
+        assert_eq!(
+            super::upgrade_message(&trial, now),
+            Some(("12 days left in your trial".into(), "Upgrade"))
+        );
+        let ended = Claims {
+            plan: NO_PLAN.into(),
+            trial_available: Some(false),
+            ..Default::default()
+        };
+        assert_eq!(
+            super::upgrade_message(&ended, now),
+            Some(("Your trial has ended".into(), "Choose a plan"))
+        );
+        let paid = Claims {
+            plan: "medium".into(),
+            status: "active".into(),
+            ..Default::default()
+        };
+        assert_eq!(super::upgrade_message(&paid, now), None);
     }
 }
 

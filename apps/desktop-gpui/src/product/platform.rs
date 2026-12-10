@@ -627,6 +627,10 @@ impl Platform {
     /// What a hosted provider needs: a fresh token, and what the plan has left.
     pub async fn provider_access(&self) -> Result<CloudAccess> {
         let access_token = self.access_token().await?;
+        // Right after launch the plan may not be loaded yet; an unloaded plan isn't an empty one.
+        if self.account().claims.is_none() {
+            let _ = self.refresh_account().await;
+        }
         let account = self.account();
         Ok(CloudAccess {
             access_token,
