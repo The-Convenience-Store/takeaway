@@ -181,6 +181,33 @@ impl PlatformAccount {
         })
     }
 
+    /// The referral link and counts, off the UI thread.
+    pub fn referral(&self) -> BoxFuture<'static, Result<crate::product::platform::Referral>> {
+        let platform = self.platform.clone();
+        let runtime = self.runtime.clone();
+        Box::pin(async move {
+            runtime
+                .service(move |_| async move { platform.referral().await })?
+                .receive()
+                .await
+        })
+    }
+
+    /// Sends invite emails, off the UI thread.
+    pub fn invite(
+        &self,
+        emails: Vec<String>,
+    ) -> BoxFuture<'static, Result<crate::product::platform::InviteResult>> {
+        let platform = self.platform.clone();
+        let runtime = self.runtime.clone();
+        Box::pin(async move {
+            runtime
+                .service(move |_| async move { platform.invite(emails).await })?
+                .receive()
+                .await
+        })
+    }
+
     pub fn scope(&self) -> crate::product::services::Scope {
         crate::product::services::Scope {
             account_id: self.platform.account_id(),

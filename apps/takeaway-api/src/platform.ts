@@ -158,6 +158,32 @@ export interface AppApiRpc {
     iat: number;
   }): Promise<{ ok: boolean }>;
   signOutEverywhere(accessToken: string): Promise<void>;
+  /** The user's referral link and what it has earned so far. */
+  referral(userId: string): Promise<Referral>;
+  /** Emails the referral link to each address the platform hasn't already invited. */
+  invite(
+    userId: string,
+    emails: string[],
+    fromName?: string,
+  ): Promise<InviteResult>;
+}
+
+export interface Referral {
+  link: string;
+  joined: number;
+  paying: number;
+  /** Signed up through the link, not paying yet. */
+  pending: number;
+  monthsEarned: number;
+  monthsCap: number;
+}
+
+export interface InviteResult {
+  sent: number;
+  skipped: {
+    email: string;
+    reason: "invalid" | "limit" | "skipped";
+  }[];
 }
 
 /** What goes on the platform-ledger-takeaway queue. */
@@ -169,9 +195,7 @@ export type LedgerMessage =
       app: "takeaway";
       userId: string;
       metric:
-        | "transcribe_live_seconds"
-        | "transcribe_batch_seconds"
-        | "ai_tokens";
+        "transcribe_live_seconds" | "transcribe_batch_seconds" | "ai_tokens";
       quantity: number;
       at: string;
       ref?: string;

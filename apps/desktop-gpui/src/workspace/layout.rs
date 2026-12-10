@@ -285,8 +285,42 @@ impl Render for WorkspaceView {
                         Route::Empty => view.child(
                             div()
                                 .size_full()
+                                .relative()
                                 .flex()
                                 .flex_col()
+                                // Invite sits top right on Home, where sharing is expected.
+                                .child({
+                                    let invite = crate::i18n::t_resolved("Invite", cx);
+                                    div()
+                                        .id("home-invite")
+                                        .a11y_button(invite.text)
+                                        .a11y_language(invite.locale)
+                                        .absolute()
+                                        .top_3()
+                                        .right_4()
+                                        .h(px(28.))
+                                        .px_3()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .rounded(radius::ROUND)
+                                        .border_1()
+                                        .border_color(colors.border)
+                                        .bg(colors.background)
+                                        .text_sm()
+                                        .cursor_pointer()
+                                        .hover(|style| style.bg(colors.accent))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.open_invite(window, cx)
+                                        }))
+                                        .child(
+                                            gpui::svg()
+                                                .path("product/UserAdd01Icon.svg")
+                                                .size(px(14.))
+                                                .text_color(colors.foreground),
+                                        )
+                                        .child(invite.text)
+                                })
                                 // A painting as a full-bleed band above the launcher. Notes,
                                 // transcripts and the list stay flat.
                                 .when_some(
@@ -368,7 +402,8 @@ impl Render for WorkspaceView {
                         ))),
                     }),
             ))
-            .children(crate::chat::overlay(&self.chat, &route, window, cx));
+            .children(crate::chat::overlay(&self.chat, &route, window, cx))
+            .children(self.invite.as_ref().map(|(dialog, _)| dialog.clone()));
         div()
             .id("workspace")
             .size_full()

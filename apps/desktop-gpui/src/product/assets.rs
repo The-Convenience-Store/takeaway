@@ -43,6 +43,7 @@ icons!(
     "TrashIcon",
     "TriangleAlertIcon",
     "UserIcon",
+    "UserAdd01Icon",
     "Video01Icon",
     "VolumeHighIcon",
     "XIcon",

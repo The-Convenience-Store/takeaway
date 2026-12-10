@@ -457,16 +457,44 @@ impl Platform {
         self.account.send_replace(Account::default());
     }
 
+    /// The person's referral link and what it has earned.
+    pub async fn referral(&self) -> Result<Referral> {
+        self.api(reqwest::Method::GET, "/referrals").await
+    }
+
+    /// Emails the referral link to these people.
+    pub async fn invite(&self, emails: Vec<String>) -> Result<InviteResult> {
+        self.api_with(
+            reqwest::Method::POST,
+            "/invites",
+            Some(serde_json::json!({ "emails": emails })),
+        )
+        .await
+    }
+
     async fn api<T: serde::de::DeserializeOwned>(
         &self,
         method: reqwest::Method,
         path: &str,
     ) -> Result<T> {
+        self.api_with(method, path, None).await
+    }
+
+    async fn api_with<T: serde::de::DeserializeOwned>(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<serde_json::Value>,
+    ) -> Result<T> {
         let token = self.access_token().await?;
-        let response = self
+        let mut request = self
             .client
             .request(method, self.config.api_path(path)?)
-            .bearer_auth(token)
+            .bearer_auth(token);
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+        let response = request
             .send()
             .await
             .map_err(|_| failure("Takeaway couldn't reach its server. Check your connection."))?;
@@ -651,6 +679,33 @@ impl Platform {
 }
 
 /// Serves the loopback redirect until the browser returns with our state.
+/// `GET /referrals`: the link to share and what it has earned so far.
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Referral {
+    pub link: String,
+    pub joined: u32,
+    pub paying: u32,
+    #[serde(default)]
+    pub pending: u32,
+    pub months_earned: u32,
+    pub months_cap: u32,
+}
+
+/// `POST /invites`: how many emails went out, and why the rest didn't.
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
+pub struct InviteResult {
+    pub sent: u32,
+    #[serde(default)]
+    pub skipped: Vec<SkippedInvite>,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+pub struct SkippedInvite {
+    pub email: String,
+    pub reason: String,
+}
+
 async fn wait_for_code(listener: &TcpListener, state: &str) -> Result<String> {
     loop {
         let (mut stream, _) = listener

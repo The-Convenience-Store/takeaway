@@ -1,7 +1,13 @@
 import { env, exports } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { toWords, limitReached, spent, SCOPE } from "../src/index";
+import {
+  toWords,
+  limitReached,
+  spent,
+  SCOPE,
+  inviteEmails,
+} from "../src/index";
 import { b64url, type AccessClaims } from "../src/platform";
 
 const ORIGIN = "https://takeaway.example.com";
@@ -403,8 +409,7 @@ describe("routes", () => {
 
   it("send a bearer token to a provider other than Anthropic", async () => {
     let sent:
-      | { url: string; auth: string | null; key: string | null }
-      | undefined;
+      { url: string; auth: string | null; key: string | null } | undefined;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const headers = new Headers(init?.headers);
       sent = {
@@ -530,5 +535,21 @@ describe("daily caps", () => {
   it("let a plan with no daily cap through while time is left", () => {
     const { today: _, ...monthly } = heavy;
     expect(spent(monthly, "transcribe_seconds")).toBe(false);
+  });
+});
+
+describe("invite emails", () => {
+  it("accept a clean list and tidy it", () => {
+    expect(
+      inviteEmails({
+        emails: [" Ana@Example.com", "ana@example.com", "bo@example.org"],
+      }),
+    ).toEqual(["ana@example.com", "bo@example.org"]);
+  });
+  it("refuse anything else", () => {
+    expect(inviteEmails(null)).toBeNull();
+    expect(inviteEmails({ emails: [] })).toBeNull();
+    expect(inviteEmails({ emails: ["not an email"] })).toBeNull();
+    expect(inviteEmails({ emails: Array(21).fill("a@example.net") })).toBeNull();
   });
 });

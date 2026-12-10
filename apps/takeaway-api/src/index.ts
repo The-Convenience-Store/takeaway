@@ -371,6 +371,9 @@ const ROUTES: Record<string, string> = {
   "POST /trial": "takeaway:write",
   "POST /signout-everywhere": "takeaway:write",
   "DELETE /account": "takeaway:write",
+  // Referral link, counts and invite emails.
+  "GET /referrals": "takeaway:read",
+  "POST /invites": "takeaway:write",
   // Hosted summaries and chat. The apps send a Messages API body.
   "POST /llm/messages": "takeaway:write",
 };
@@ -527,6 +530,23 @@ async function llm(
   });
 }
 
+/** One request invites at most this many people; the platform also limits per day. */
+export const MAX_INVITES = 20;
+
+/** The trimmed, lower-cased, de-duplicated emails of an invite body, or null when it isn't one. */
+export function inviteEmails(body: unknown): string[] | null {
+  const list = (body as { emails?: unknown } | null)?.emails;
+  if (!Array.isArray(list) || list.length === 0 || list.length > MAX_INVITES)
+    return null;
+  if (!list.every((email) => typeof email === "string")) return null;
+  const emails = [
+    ...new Set(list.map((email: string) => email.trim().toLowerCase())),
+  ];
+  return emails.every((email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+    ? emails
+    : null;
+}
+
 const signIn = () =>
   new Response("sign in again", {
     status: 401,
@@ -585,6 +605,23 @@ export default {
     if (await revokedInKv(env.PLATFORM_REVOCATIONS, claims)) return signIn();
     if (route === "GET /me")
       return Response.json(await platform(env).user(claims.sub));
+    if (route === "GET /referrals")
+      return Response.json(await platform(env).referral(claims.sub));
+    if (route === "POST /invites") {
+      const emails = inviteEmails(await req.json().catch(() => null));
+      if (!emails)
+        return new Response(
+          `expected { emails: [...] }, at most ${MAX_INVITES}`,
+          {
+            status: 400,
+          },
+        );
+      // The email says who it's from; the platform has no names, so it gets the account's.
+      const name = (await platform(env).user(claims.sub))?.name ?? undefined;
+      return Response.json(
+        await platform(env).invite(claims.sub, emails, name || undefined),
+      );
+    }
     if (route === "POST /signout-everywhere") {
       await platform(env).signOutEverywhere(token);
       return new Response(null, { status: 204 });

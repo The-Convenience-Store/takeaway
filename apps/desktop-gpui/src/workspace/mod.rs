@@ -13,6 +13,7 @@ pub mod folders;
 pub mod folders_view;
 mod home;
 mod icon_picker;
+mod invite;
 mod layout;
 mod library;
 pub mod mutations;

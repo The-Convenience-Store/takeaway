@@ -2440,3 +2440,54 @@ msgstr "Generate clean notes"
 
 msgid "In meetings"
 msgstr "In meetings"
+
+msgid "Search people or paste emails"
+msgstr "Search people or paste emails"
+
+msgid "Not sent. Try other addresses."
+msgstr "Not sent. Try other addresses."
+
+msgid "Invite sent."
+msgstr "Invite sent."
+
+msgid "{count} invites sent."
+msgstr "{count} invites sent."
+
+msgid "Invites didn't go out. Try again."
+msgstr "Invites didn't go out. Try again."
+
+msgid "Invite {count}"
+msgstr "Invite {count}"
+
+msgid "Invite"
+msgstr "Invite"
+
+msgid "Invite friends to Takeaway"
+msgstr "Invite friends to Takeaway"
+
+msgid "Share Takeaway, get a month free"
+msgstr "Share Takeaway, get a month free"
+
+msgid "Friends get 30 days free instead of 14"
+msgstr "Friends get 30 days free instead of 14"
+
+msgid "You get a free month when a friend starts paying"
+msgstr "You get a free month when a friend starts paying"
+
+msgid "Up to 12 a year"
+msgstr "Up to 12 a year"
+
+msgid "People you meet with often"
+msgstr "People you meet with often"
+
+msgid "Type or paste an email to invite someone."
+msgstr "Type or paste an email to invite someone."
+
+msgid "Press Invite to send it."
+msgstr "Press Invite to send it."
+
+msgid "Copy link"
+msgstr "Copy link"
+
+msgid "{joined} joined · {months} of {cap} free months earned"
+msgstr "{joined} joined · {months} of {cap} free months earned"

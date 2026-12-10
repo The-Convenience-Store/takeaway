@@ -82,6 +82,8 @@ pub struct WorkspaceView {
     pub(super) recording: HashSet<SessionId>,
     viewer: Option<Arc<str>>,
     auto_start: Option<SessionId>,
+    /// The Invite window while it is open.
+    pub(super) invite: Option<(Entity<super::invite::InviteDialog>, Subscription)>,
     pub(super) route_content: Option<(Route, AnyView)>,
     pub(super) pin_persistence: bool,
     pub(super) deletions: Vec<super::undo_delete::Pending>,
@@ -367,6 +369,7 @@ impl WorkspaceView {
             recording: HashSet::new(),
             viewer: None,
             auto_start: None,
+            invite: None,
             route_content: None,
             pin_persistence: false,
             deletions: Vec::new(),
@@ -1133,6 +1136,19 @@ impl WorkspaceView {
             });
         })
         .detach();
+    }
+
+    /// Opens the Invite window.
+    pub(super) fn open_invite(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let runtime = self.runtime.clone();
+        let dialog = cx.new(|cx| super::invite::InviteDialog::new(runtime, window, cx));
+        let subscription = cx.subscribe(&dialog, |this, _, event, cx| {
+            let super::invite::InviteEvent::Close = event;
+            this.invite = None;
+            cx.notify();
+        });
+        self.invite = Some((dialog, subscription));
+        cx.notify();
     }
 
     pub fn create(&mut self, listen: bool, cx: &mut Context<Self>) {
