@@ -5,7 +5,8 @@
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 
 use desktop_runtime::{
-    CancellationToken, Generation, Reply, RuntimeHandle, ServiceError, SessionId,
+    CancellationToken, Generation, Reply, RuntimeHandle, SearchFilters, SearchOptions,
+    SearchRequest, ServiceError, SessionId,
 };
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Font, KeyDownEvent,
@@ -104,6 +105,10 @@ pub struct NotePicker {
     generation: Generation,
     cancel: CancellationToken,
     search_task: Option<Task<()>>,
+    /// Notes whose content matched `content_query`, with the matching line.
+    content: Vec<(Note, Arc<str>)>,
+    content_query: String,
+    content_task: Option<Task<()>>,
     _subscription: Subscription,
     _locale_subscription: Subscription,
 }
@@ -151,6 +156,9 @@ impl NotePicker {
             generation: Generation::default(),
             cancel: CancellationToken::new(),
             search_task: None,
+            content: Vec::new(),
+            content_query: String::new(),
+            content_task: None,
             _subscription: subscription,
             _locale_subscription: locale_subscription,
         };
@@ -298,12 +306,16 @@ impl NotePicker {
     /// selected item when it is still listed.
     fn refilter(&mut self, keep: bool, cx: &mut Context<Self>) {
         let recent = self.recent.iter().cloned().collect::<Vec<_>>();
-        let rows = search::rows_for_locale(
-            &self.notes,
-            &recent,
-            &self.input.read(cx).buffer.text,
-            crate::i18n::current_locale(cx),
-        );
+        let text = self.input.read(cx).buffer.text.clone();
+        let rows =
+            search::rows_for_locale(&self.notes, &recent, &text, crate::i18n::current_locale(cx));
+        let query = text.trim().to_owned();
+        if query != self.content_query {
+            self.content.clear();
+            self.content_query = query.clone();
+            self.search_content(query, cx);
+        }
+        let rows = search::with_content_matches(rows, self.content.clone());
         let key = self
             .selected
             .filter(|_| keep)
@@ -335,7 +347,7 @@ impl NotePicker {
                                     result_count += 1;
                                     entity_types.insert("page");
                                 }
-                                Row::Note { .. } => {
+                                Row::Note { .. } | Row::Match { .. } => {
                                     result_count += 1;
                                     entity_types.insert("session");
                                 }
@@ -360,6 +372,54 @@ impl NotePicker {
         cx.notify();
     }
 
+    /// Searches what was said and written in every note, off the UI thread, a moment after
+    /// typing stops. Title matches show at once; these join them when they arrive.
+    fn search_content(&mut self, query: String, cx: &mut Context<Self>) {
+        self.content_task = None;
+        if query.is_empty() {
+            return;
+        }
+        let runtime = self.runtime.clone();
+        self.content_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(150))
+                .await;
+            let request = SearchRequest {
+                query: desktop_runtime::escape_literal_query(&query),
+                collection: None,
+                filters: SearchFilters {
+                    doc_type: Some("session".into()),
+                    ..SearchFilters::default()
+                },
+                limit: 20,
+                options: SearchOptions::default(),
+            };
+            let Ok(result) =
+                crate::chat::search::query(&runtime, request, CancellationToken::new()).await
+            else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                if this.content_query != query {
+                    return;
+                }
+                this.content = result
+                    .hits
+                    .into_iter()
+                    .filter_map(|hit| {
+                        let route = Route::Session(SessionId(hit.document.id.as_str().into()));
+                        let note = this.notes.iter().find(|note| note.route == route)?.clone();
+                        let line = hit.content_snippet?.fragment;
+                        let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+                        (!line.is_empty()).then(|| (note, Arc::from(line)))
+                    })
+                    .take(8)
+                    .collect();
+                this.refilter(true, cx);
+            });
+        }));
+    }
+
     fn select(&mut self, movement: Move) {
         self.selected = search::step(&self.rows, self.selected, movement);
         let Some(selected) = self.selected else {
@@ -379,6 +439,7 @@ impl NotePicker {
             let result_type = match row {
                 Row::Page(_) => "page",
                 Row::Note { .. } => "session",
+                Row::Match { .. } => "session_content",
                 Row::Heading { .. } | Row::Gap => "unknown",
             };
             let had_query = !self.input.read(cx).buffer.text.trim().is_empty();
@@ -466,6 +527,70 @@ impl NotePicker {
                         page_label.locale,
                         search::hint(*page).map(|hint| crate::i18n::t(hint, cx)),
                     )
+                }
+                Row::Match { note, snippet } => {
+                    let title: SharedString = if note.title.is_empty() {
+                        crate::i18n::t_shared("Untitled", cx)
+                    } else {
+                        note.title.clone().into()
+                    };
+                    let snippet = SharedString::from(snippet.to_string());
+                    return div()
+                        .id(index)
+                        .a11y_option(title.clone(), self.selected == Some(index))
+                        .w_full()
+                        .flex()
+                        .items_start()
+                        .gap_3()
+                        .px_3()
+                        .py(px(9.))
+                        .rounded(radius::CONTROL)
+                        .cursor_pointer()
+                        .when(self.selected == Some(index), |view| {
+                            view.bg(colors.accent.opacity(0.6))
+                        })
+                        .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                            if this.selected != Some(index) {
+                                this.selected = Some(index);
+                                cx.notify();
+                            }
+                        }))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.selected = Some(index);
+                            this.choose(cx);
+                        }))
+                        .child(
+                            svg()
+                                .path("workspace/FileTextIcon.svg")
+                                .mt(px(2.))
+                                .size(px(16.))
+                                .flex_shrink_0()
+                                .text_color(muted),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.))
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(14.))
+                                        .line_height(px(20.))
+                                        .text_color(colors.foreground)
+                                        .child(title),
+                                )
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(12.))
+                                        .line_height(px(16.))
+                                        .text_color(muted)
+                                        .child(snippet),
+                                ),
+                        )
+                        .into_any_element();
                 }
                 Row::Note { note, .. } => {
                     let (note_title, locale) = if note.title.is_empty() {
@@ -560,6 +685,7 @@ fn row_height(row: &Row) -> f32 {
     match row {
         Row::Heading { separator, .. } => 28. + if *separator { 13. } else { 0. },
         Row::Page(_) | Row::Note { .. } => 40.,
+        Row::Match { .. } => 58.,
         Row::Gap => 6.,
     }
 }

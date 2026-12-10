@@ -40,13 +40,18 @@ pub enum Row {
         note: Note,
         recent: bool,
     },
+    /// A note whose transcript or notes contain the query, with the matching line.
+    Match {
+        note: Note,
+        snippet: Arc<str>,
+    },
     /// The gap closing a group that another group follows.
     Gap,
 }
 
 impl Row {
     pub fn selectable(&self) -> bool {
-        matches!(self, Self::Page(_) | Self::Note { .. })
+        matches!(self, Self::Page(_) | Self::Note { .. } | Self::Match { .. })
     }
 
     /// cmdk's item value, so a selection survives a reload of the same results.
@@ -58,6 +63,10 @@ impl Row {
                 Route::Session(id) => format!("session-{}", id.0),
                 _ => return None,
             },
+            Self::Match { note, .. } => match &note.route {
+                Route::Session(id) => format!("match-{}", id.0),
+                _ => return None,
+            },
             Self::Heading { .. } | Self::Gap => return None,
         })
     }
@@ -67,7 +76,7 @@ impl Row {
     pub fn destination(&self) -> Option<(Route, bool)> {
         match self {
             Self::Page(page) => Some((page_route(*page), true)),
-            Self::Note { note, .. } => Some((note.route.clone(), false)),
+            Self::Note { note, .. } | Self::Match { note, .. } => Some((note.route.clone(), false)),
             Self::Heading { .. } | Self::Gap => None,
         }
     }
@@ -196,6 +205,36 @@ pub fn rows_for_locale(
     rows
 }
 
+/// Adds the notes whose content matched, after the title results, leaving out notes the
+/// title results already list.
+pub fn with_content_matches(mut rows: Vec<Row>, matches: Vec<(Note, Arc<str>)>) -> Vec<Row> {
+    let listed = |note: &Note| {
+        rows.iter()
+            .any(|row| matches!(row, Row::Note { note: shown, .. } if shown.route == note.route))
+    };
+    let matches: Vec<_> = matches
+        .into_iter()
+        .filter(|(note, _)| !listed(note))
+        .collect();
+    if matches.is_empty() {
+        return rows;
+    }
+    let separator = !rows.is_empty();
+    if separator {
+        rows.push(Row::Gap);
+    }
+    rows.push(Row::Heading {
+        label: "In meetings",
+        separator,
+    });
+    rows.extend(
+        matches
+            .into_iter()
+            .map(|(note, snippet)| Row::Match { note, snippet }),
+    );
+    rows
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum Move {
     Next,
@@ -274,6 +313,7 @@ mod tests {
                 }
                 Row::Page(page) => format!("page:{}", page.id),
                 Row::Note { note, .. } => format!("{}", note.title),
+                Row::Match { note, .. } => format!("match:{}", note.title),
                 Row::Gap => "gap".into(),
             })
             .collect()
@@ -367,5 +407,43 @@ mod tests {
             );
             assert!(outline(&rows_for_locale(&[], &[], "회의", locale)).is_empty());
         }
+    }
+
+    #[test]
+    fn content_matches_follow_titles_without_repeating_them() {
+        let notes = library();
+        let rows = rows(&notes, &[], "roadmap");
+        let shown = notes
+            .iter()
+            .find(|note| note.title.as_ref() == "Roadmap review")
+            .unwrap()
+            .clone();
+        let other = notes
+            .iter()
+            .find(|note| note.title.as_ref() != "Roadmap review")
+            .unwrap()
+            .clone();
+        let rows = with_content_matches(
+            rows,
+            vec![
+                (shown, "already listed".into()),
+                (other.clone(), "said roadmap".into()),
+            ],
+        );
+        let matches: Vec<_> = rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::Match { note, snippet } => Some((note.title.clone(), snippet.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(matches, vec![(other.title, "said roadmap".into())]);
+        assert!(rows.iter().any(|row| matches!(
+            row,
+            Row::Heading {
+                label: "In meetings",
+                ..
+            }
+        )));
     }
 }

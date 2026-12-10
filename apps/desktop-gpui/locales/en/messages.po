@@ -2437,3 +2437,6 @@ msgstr "Your first conversation"
 
 msgid "Generate clean notes"
 msgstr "Generate clean notes"
+
+msgid "In meetings"
+msgstr "In meetings"
