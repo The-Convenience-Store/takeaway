@@ -368,7 +368,8 @@ impl Render for InviteDialog {
         let left = div()
             .w(px(300.))
             .flex_none()
-            .p_6()
+            .px_8()
+            .py_6()
             .rounded(radius::LG)
             .bg(colors.muted.opacity(0.5))
             .flex()
@@ -405,6 +406,7 @@ impl Render for InviteDialog {
             .child(
                 div()
                     .flex()
+                    .w_full()
                     .flex_col()
                     .gap_2()
                     .child(bullet(
