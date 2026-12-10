@@ -382,6 +382,10 @@ impl ChatView {
             .flex_shrink_0()
             .when(right, |view| view.h(px(36.)).items_start().pt(px(9.)))
             .when(!right, |view| view.h(px(44.)).items_center())
+            // A hairline once there's a thread, so answers scroll cleanly under the header.
+            .when(!self.entries.is_empty(), |view| {
+                view.border_b_1().border_color(colors.border.opacity(0.6))
+            })
             .child(
                 div()
                     .flex()
@@ -1087,7 +1091,8 @@ impl ChatView {
         }
         content = content.child(div().id("chat-scroll-anchor").h(px(1.)).flex_shrink_0());
         self.scroll.sync_render(true);
-        let max_height = (f32::from(window.viewport_size().height) * 0.7).min(576.);
+        // 60% keeps the floating panel under the page headline at normal window sizes.
+        let max_height = (f32::from(window.viewport_size().height) * 0.6).min(560.);
         let show_recent =
             !self.entries.is_empty() && !self.scroll.is_pinned() && !self.scroll.is_at_bottom();
         div()
