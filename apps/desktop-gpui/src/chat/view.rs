@@ -143,8 +143,9 @@ pub fn overlay(
                             .px_4()
                             .rounded(radius::CONTROL)
                             .border_1()
-                            .border_color(colors.border.opacity(0.7))
-                            .bg(colors.card)
+                            .border_color(colors.app_floating_border)
+                            .bg(colors.app_floating_chrome)
+                            .shadow_md()
                             .cursor_text()
                             .text_sm()
                             .line_height(px(20.))
@@ -180,9 +181,10 @@ pub fn overlay(
                 .overflow_hidden()
                 .rounded(radius::XL)
                 .border_1()
-                .border_color(colors.border.opacity(0.7))
+                .border_color(colors.app_floating_border)
                 .border_t_1()
                 .bg(colors.app_floating_chrome)
+                .shadow_md()
                 .child(chat.clone())
                 .child(
                     canvas(
