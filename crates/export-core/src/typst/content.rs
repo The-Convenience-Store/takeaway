@@ -3,7 +3,7 @@ use crate::ExportInput;
 use super::markdown::markdown_to_typst;
 use super::utils::{escape_typst_literal, escape_typst_string};
 
-// Palette: warm stone scale + brand yellow.
+// Palette: warm stone scale + the brand's ink blue. No gradients.
 fn build_preamble() -> String {
     r##"
 #let ink = rgb("#332d23")
@@ -11,25 +11,39 @@ fn build_preamble() -> String {
 #let subtle = rgb("#b7b6b5")
 #let hairline = rgb("#e5e5e3")
 #let surface = rgb("#f2f0ed")
-#let brand-yellow = rgb("#ffedbb")
+#let accent = rgb("#1f4fb8")
 #let bright = rgb("#8a7d69")
+
+// The ring-and-dot mark, drawn so the PDF needs no image.
+#let mark(size: 10pt) = box(baseline: 15%, width: size, height: size, {
+  place(circle(radius: size / 2, stroke: (size * 0.16) + accent))
+  place(center + horizon, circle(radius: size * 0.14, fill: accent))
+})
+#let brand(size: 9pt) = box[#mark(size: size) #h(0.35em) #text(size: size, weight: "semibold", fill: ink)[Takeaway]]
 
 #set page(
   paper: "a4",
   margin: (top: 2.4cm, bottom: 2.4cm, left: 2.2cm, right: 2.2cm),
+  // Page one carries the brand in its title block; later pages repeat it small.
   header: context [
-    #grid(
-      columns: (1fr, auto),
-      text(size: 8pt, fill: muted)[#session-title],
-      text(size: 8pt, fill: subtle, tracking: 0.14em)[TAKEAWAY],
-    )
-    #v(5pt)
-    #line(length: 100%, stroke: 0.5pt + hairline)
+    #if here().page() > 1 [
+      #grid(
+        columns: (1fr, auto),
+        text(size: 8pt, fill: muted)[#session-title],
+        brand(size: 8pt),
+      )
+      #v(5pt)
+      #line(length: 100%, stroke: 0.5pt + hairline)
+    ]
   ],
   footer: context [
-    #align(center, text(size: 8pt, fill: subtle)[
-      #counter(page).display("1 / 1", both: true)
-    ])
+    #line(length: 100%, stroke: 0.5pt + hairline)
+    #v(4pt)
+    #grid(
+      columns: (1fr, auto),
+      text(size: 7.5pt, fill: subtle)[Made with #text(fill: muted)[Takeaway]],
+      text(size: 7.5pt, fill: subtle)[#counter(page).display("1 / 1", both: true)],
+    )
   ],
 )
 
@@ -127,13 +141,6 @@ fn build_preamble() -> String {
     .to_string()
 }
 
-fn cover_meta_label(value: &str) -> String {
-    format!(
-        "  #text(size: 7.5pt, weight: \"bold\", fill: subtle, tracking: 0.14em)[{}]",
-        escape_typst_string(value)
-    )
-}
-
 fn build_cover_page(
     title: &str,
     created_at: &str,
@@ -141,84 +148,37 @@ fn build_cover_page(
     event_title: Option<&str>,
     duration: Option<&str>,
 ) -> String {
-    let mut cover = String::new();
-
-    cover.push_str("#page(margin: 0pt, header: none, footer: none, fill: white)[\n");
-    // Warm wash + dotted grid over the top of the cover.
-    cover.push_str(
-        "  #place(top + left, rect(width: 100%, height: 34%, fill: gradient.linear(brand-yellow, white, dir: ttb)))\n",
-    );
-    cover.push_str(
-        "  #place(top + left, rect(width: 100%, height: 34%, fill: pattern(size: (6mm, 6mm))[#place(center + horizon, circle(radius: 0.35mm, fill: rgb(\"#e0d6bf\")))]))\n",
-    );
-
-    cover.push_str("  #pad(x: 22mm)[\n");
-    cover.push_str("    #v(46mm)\n");
-
-    let escaped_title = escape_typst_string(title);
-    cover.push_str(&format!(
-        "    #text(font: \"Libertinus Serif\", size: 33pt, weight: \"bold\", fill: ink)[{}]\n",
-        escaped_title
+    // A title block at the top of page one, not a page of its own.
+    let mut block = String::new();
+    block.push_str("#brand(size: 10pt)\n#v(14pt)\n");
+    block.push_str(&format!(
+        "#text(font: \"Libertinus Serif\", size: 26pt, weight: \"bold\", fill: ink)[{}]\n#v(6pt)\n",
+        escape_typst_string(title)
     ));
-    cover.push_str("    #v(8mm)\n");
-
-    let escaped_date = escape_typst_string(created_at);
-    match duration {
-        Some(dur) if !dur.is_empty() => {
-            let escaped_duration = escape_typst_string(dur);
-            cover.push_str(&format!(
-                "    #text(size: 11pt, fill: muted)[{} #sym.dot.c {}]\n",
-                escaped_date, escaped_duration
-            ));
-        }
-        _ => {
-            cover.push_str(&format!(
-                "    #text(size: 11pt, fill: muted)[{}]\n",
-                escaped_date
-            ));
-        }
+    let mut meta = vec![escape_typst_string(created_at)];
+    if let Some(duration) = duration.filter(|duration| !duration.is_empty()) {
+        meta.push(escape_typst_string(duration));
     }
-    cover.push_str("    #v(12mm)\n");
-
-    if let Some(event) = event_title {
-        let escaped_event = escape_typst_string(event);
-        cover.push_str(
-            "    #block(width: 100%, fill: white, stroke: 0.5pt + hairline, radius: 8pt, inset: (x: 16pt, y: 12pt))[\n",
-        );
-        cover.push_str(&cover_meta_label("MEETING"));
-        cover.push('\n');
-        cover.push_str("      #v(3pt)\n");
-        cover.push_str(&format!(
-            "      #text(size: 12pt, weight: \"semibold\", fill: ink)[{}]\n",
-            escaped_event
-        ));
-        cover.push_str("    ]\n");
-        cover.push_str("    #v(4mm)\n");
+    if let Some(event) = event_title.filter(|event| !event.is_empty() && *event != title) {
+        meta.push(escape_typst_string(event));
     }
-
+    block.push_str(&format!(
+        "#text(size: 9.5pt, fill: muted)[{}]\n",
+        meta.join(" #sym.dot.c ")
+    ));
     if !participants.is_empty() {
         let joined = participants
             .iter()
             .map(|p| escape_typst_string(p))
             .collect::<Vec<_>>()
             .join(", ");
-        cover.push_str(
-            "    #block(width: 100%, fill: white, stroke: 0.5pt + hairline, radius: 8pt, inset: (x: 16pt, y: 12pt))[\n",
-        );
-        cover.push_str(&cover_meta_label("PARTICIPANTS"));
-        cover.push('\n');
-        cover.push_str("      #v(3pt)\n");
-        cover.push_str(&format!("      #text(size: 11pt, fill: ink)[{}]\n", joined));
-        cover.push_str("    ]\n");
+        block.push_str(&format!(
+            "#v(3pt)\n#text(size: 9.5pt, fill: muted)[With {}]\n",
+            joined
+        ));
     }
-
-    cover.push_str("    #v(1fr)\n");
-    cover.push_str("    #v(14mm)\n");
-
-    cover.push_str("  ]\n");
-    cover.push_str("]\n\n");
-
-    cover
+    block.push_str("#v(10pt)\n#line(length: 100%, stroke: 1.2pt + accent)\n#v(12pt)\n\n");
+    block
 }
 
 fn build_transcript_item(speaker: &str, text: &str) -> String {
