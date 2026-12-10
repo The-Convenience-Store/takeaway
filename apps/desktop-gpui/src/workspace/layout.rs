@@ -303,7 +303,7 @@ impl Render for WorkspaceView {
                                         .flex()
                                         .items_center()
                                         .gap_1p5()
-                                        .rounded(radius::ROUND)
+                                        .rounded(radius::CONTROL)
                                         .border_1()
                                         .border_color(colors.border)
                                         .bg(colors.background)

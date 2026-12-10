@@ -316,15 +316,19 @@ fn registry(inputs: &Inputs) -> Vec<Notice> {
         let message = crate::i18n::t_resolved_for(locale, "Choose how to transcribe");
         notices.push(Notice {
             action: Some((
-                crate::i18n::t_resolved_for(locale, "Add"),
+                crate::i18n::t_resolved_for(locale, "Set up"),
                 Act::Transcription,
             )),
-            ..Notice::new(
-                "missing-stt",
-                message.text,
-                message.locale,
-                Lifecycle::Condition,
-            )
+            detail: Some(
+                crate::i18n::t_resolved_for(
+                    locale,
+                    "Takeaway needs this to turn your meetings into notes.",
+                )
+                .text
+                .to_string(),
+            ),
+            // Dismissible for a day, so it never sits over someone's work for good.
+            ..Notice::new("missing-stt", message.text, message.locale, Lifecycle::Day)
         });
     }
     if usable_stt
@@ -335,15 +339,19 @@ fn registry(inputs: &Inputs) -> Vec<Notice> {
         let message = crate::i18n::t_resolved_for(locale, "Choose an AI model for notes");
         notices.push(Notice {
             action: Some((
-                crate::i18n::t_resolved_for(locale, "Add"),
+                crate::i18n::t_resolved_for(locale, "Set up"),
                 Act::Intelligence,
             )),
-            ..Notice::new(
-                "missing-llm",
-                message.text,
-                message.locale,
-                Lifecycle::Condition,
-            )
+            detail: Some(
+                crate::i18n::t_resolved_for(
+                    locale,
+                    "Takeaway uses it to write clean notes and answer questions.",
+                )
+                .text
+                .to_string(),
+            ),
+            // Dismissible for a day, so it never sits over someone's work for good.
+            ..Notice::new("missing-llm", message.text, message.locale, Lifecycle::Day)
         });
     }
     notices

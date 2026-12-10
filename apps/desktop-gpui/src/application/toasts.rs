@@ -19,6 +19,8 @@ use crate::ui::a11y::Accessible;
 use crate::ui::theme::{MEDIUM, radius, system_font, theme};
 
 /// How long each kind of toast stays.
+/// Where a toast's description and buttons start: the header's padding, icon and gap.
+const BODY_INDENT: f32 = 10. + 32. + 8.;
 const SUCCESS: Duration = Duration::from_millis(3_000);
 const INFO: Duration = Duration::from_millis(4_000);
 const WARNING: Duration = Duration::from_millis(6_000);
@@ -708,7 +710,9 @@ impl Toasts {
                 |card, text| {
                     card.child(
                         div()
-                            .px(px(10.))
+                            // Under the title: past the 32 pt icon and its 8 pt gap.
+                            .pl(px(BODY_INDENT))
+                            .pr(px(10.))
                             .pb(px(10.))
                             .text_xs()
                             .line_height(px(16.))
@@ -725,7 +729,8 @@ impl Toasts {
                         .flex()
                         .items_center()
                         .gap(px(8.))
-                        .px(px(10.))
+                        .pl(px(BODY_INDENT))
+                        .pr(px(10.))
                         .pb(px(10.))
                         .children(actions),
                 )

@@ -49,7 +49,7 @@ pub const STT: &[ProviderInfo] = &[
     },
     ProviderInfo {
         id: "local_file",
-        name: "BYO-model",
+        name: "Your own model",
         badge: Some("On device"),
         base_url: "",
         needs_base_url: false,

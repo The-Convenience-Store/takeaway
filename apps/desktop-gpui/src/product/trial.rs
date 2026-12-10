@@ -98,7 +98,17 @@ impl TrialDialogs {
         let Some(seen) = &mut self.seen else {
             return;
         };
-        if self.open.is_some() {
+        if let Some(open) = &self.open {
+            // A trial dialog closes once the account leaves its trial, e.g. after buying.
+            let account = account::current(cx);
+            let in_trial = account
+                .claims
+                .as_ref()
+                .is_some_and(|claims| claims.trial_days_left(account::now()).is_some());
+            if matches!(open, Dialog::Started { .. } | Dialog::Reminder { .. }) && !in_trial {
+                self.open = None;
+                cx.notify();
+            }
             return;
         }
         let Some((dialog, key)) = next(&account::current(cx), account::now(), seen) else {
@@ -364,6 +374,8 @@ impl Render for TrialDialogs {
                 .child(
                     div()
                         .id("trial-dialog-backdrop")
+                        // Deferred layers don't inherit the window's font.
+                        .font_family(crate::ui::theme::system_font(cx))
                         .w(size.width)
                         .h(size.height)
                         .flex()

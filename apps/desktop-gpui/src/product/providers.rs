@@ -887,7 +887,7 @@ impl ProviderView {
                 Some(_) => Some("Requires macOS 26 or later.".into()),
                 None => Some("Checking on-device availability…".into()),
             },
-            (ProviderKind::Stt, "local_file") => Some("Not available in this build.".into()),
+            (ProviderKind::Stt, "local_file") => Some("Not available in this version.".into()),
             (ProviderKind::Llm, "apple_foundation") => match &self.on_device {
                 Some(status) => status.apple_foundation_unavailable.clone(),
                 None => Some("Checking Apple Intelligence availability…".into()),
@@ -1533,7 +1533,7 @@ impl ProviderView {
             .rounded(radius::LG)
             .border_2()
             .border_color(colors.border)
-            .when(!ready, |view| view.border_dashed())
+            .when(!ready, |view| view.opacity(0.85))
             .bg(colors.muted)
             .child(
                 div()

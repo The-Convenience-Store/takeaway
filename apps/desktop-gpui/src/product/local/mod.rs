@@ -328,7 +328,7 @@ impl LocalServices {
                         match provider {
                             CalendarProviderType::Apple => "Apple Calendar",
                             CalendarProviderType::Google => "Google Calendar",
-                            CalendarProviderType::Outlook => "Outlook calendar",
+                            CalendarProviderType::Outlook => "Outlook Calendar",
                         },
                         "Connect your calendar to see upcoming meetings",
                     ));

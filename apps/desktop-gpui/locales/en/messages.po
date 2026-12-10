@@ -294,11 +294,11 @@ msgstr "Capture conversations in 12 different weeks. A little at a time, at your
 msgid "Capture conversations in 4 different weeks. They don't need to be consecutive."
 msgstr "Capture conversations in 4 different weeks. They don't need to be consecutive."
 
-msgid "Capture meeting chat in Memos"
-msgstr "Capture meeting chat in Memos"
+msgid "Capture meeting chat in My notes"
+msgstr "Capture meeting chat in My notes"
 
-msgid "Capture shared screens in Memos"
-msgstr "Capture shared screens in Memos"
+msgid "Capture shared screens in My notes"
+msgstr "Capture shared screens in My notes"
 
 msgid "Capture your first conversation. Every collection starts somewhere."
 msgstr "Capture your first conversation. Every collection starts somewhere."
@@ -888,8 +888,8 @@ msgstr "History"
 msgid "History {0}/{1}"
 msgstr "History {0}/{1}"
 
-msgid "Hours transcribed"
-msgstr "Hours transcribed"
+msgid "Time transcribed"
+msgstr "Time transcribed"
 
 msgid "How much the model thinks before answering. Default leaves it to the provider."
 msgstr "How much the model thinks before answering. Default leaves it to the provider."
@@ -1904,8 +1904,8 @@ msgstr "Theme"
 msgid "Thinking..."
 msgstr "Thinking..."
 
-msgid "This build can't send reports."
-msgstr "This build can't send reports."
+msgid "Reports can't be sent from this version."
+msgstr "Reports can't be sent from this version."
 
 msgid "This edit is no longer pending."
 msgstr "This edit is no longer pending."
@@ -2494,3 +2494,21 @@ msgstr "Previous 7 days"
 
 msgid "Previous 30 days"
 msgstr "Previous 30 days"
+
+msgid "Set up"
+msgstr "Set up"
+
+msgid "Takeaway needs this to turn your meetings into notes."
+msgstr "Takeaway needs this to turn your meetings into notes."
+
+msgid "Takeaway uses it to write clean notes and answer questions."
+msgstr "Takeaway uses it to write clean notes and answer questions."
+
+msgid "Show in menu bar"
+msgstr "Show in menu bar"
+
+msgid "None yet"
+msgstr "None yet"
+
+msgid "{hours} h"
+msgstr "{hours} h"

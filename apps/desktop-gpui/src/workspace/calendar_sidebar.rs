@@ -56,7 +56,7 @@ impl Provider {
         match self {
             Self::Apple => "Apple Calendar",
             Self::Google => "Google Calendar",
-            Self::Outlook => "Outlook calendar",
+            Self::Outlook => "Outlook Calendar",
         }
     }
 

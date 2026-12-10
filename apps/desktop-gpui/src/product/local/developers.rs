@@ -86,7 +86,7 @@ impl DeveloperTools {
             return status(
                 true,
                 CliState::ResourceMissing,
-                Some("The CLI is not included in this build of Takeaway."),
+                Some("The command-line tool isn't part of this version of Takeaway."),
                 false,
             );
         }

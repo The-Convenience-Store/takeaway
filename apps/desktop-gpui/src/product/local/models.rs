@@ -20,7 +20,7 @@ pub struct EngineResources {
 }
 
 pub const UNAVAILABLE_ON_PLATFORM: &str = "Unavailable on this platform";
-pub const NOT_IN_BUILD: &str = "Not available in this build";
+pub const NOT_IN_BUILD: &str = "Not available in this version";
 
 struct DownloadRuntime {
     directory: PathBuf,

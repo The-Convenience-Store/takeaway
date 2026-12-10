@@ -41,7 +41,11 @@ fn amount(key: &str, value: f64) -> String {
     }
     let minutes = (value / 60.).round() as i64;
     if minutes >= 60 {
-        format!("{} h {} min", minutes / 60, minutes % 60)
+        if minutes % 60 == 0 {
+            format!("{} h", minutes / 60)
+        } else {
+            format!("{} h {} min", minutes / 60, minutes % 60)
+        }
     } else {
         format!("{minutes} min")
     }
@@ -115,7 +119,8 @@ fn pill(
     div()
         .id(id.into())
         .flex_shrink_0()
-        .rounded(radius::ROUND)
+        // Chips are pills; buttons keep the Mac control's slight rounding.
+        .rounded(if chip { radius::ROUND } else { radius::CONTROL })
         .when(chip, |view| {
             view.px_2()
                 .py(px(2.))
@@ -914,7 +919,8 @@ mod tests {
 
     #[test]
     fn allowance_amounts_read_as_time_or_counts() {
-        assert_eq!(amount("transcribe_seconds", 7200.), "2 h 0 min");
+        assert_eq!(amount("transcribe_seconds", 7200.), "2 h");
+        assert_eq!(amount("transcribe_seconds", 9000.), "2 h 30 min");
         assert_eq!(amount("transcribe_seconds", 1500.), "25 min");
         assert_eq!(amount("summaries", 12.4), "12");
     }

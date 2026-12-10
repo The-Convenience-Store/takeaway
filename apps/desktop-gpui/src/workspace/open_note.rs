@@ -2441,7 +2441,8 @@ impl NoteView {
             .gap(px(2.))
             .items_center()
             .rounded(radius::CONTROL)
-            .bg(colors.primary)
+            // A quiet track: blue is kept for the one main action on a screen.
+            .bg(colors.muted)
             .children(tabs.iter().enumerate().map(|(index, tab)| {
                 let active = tab == current;
                 let summary = match tab {
@@ -2512,7 +2513,7 @@ impl NoteView {
                 let glyph_color = if active {
                     colors.foreground
                 } else {
-                    colors.primary_foreground
+                    colors.muted_foreground
                 };
                 let tab_icon = if generating {
                     summary.as_ref().map(|(_, template, ..)| {
@@ -2555,11 +2556,13 @@ impl NoteView {
                             let summary_tab = matches!(tab, NoteTab::Summary(_));
                             view.max_w(px(if summary_tab { 224. } else { 160. }))
                                 .bg(colors.background)
+                                .border_1()
+                                .border_color(colors.border)
                                 .text_color(colors.foreground)
                         },
                         |view| {
-                            view.text_color(colors.primary_foreground)
-                                .hover(|view| view.bg(colors.primary_hover))
+                            view.text_color(colors.muted_foreground)
+                                .hover(|view| view.text_color(colors.foreground))
                         },
                     )
                     .when(active && generating, |view| {

@@ -223,8 +223,11 @@ impl PreferencesView {
         let colors = theme(window);
         let mut providers = vec![(
             "GitHub",
-            img("product/brands/github-icon.svg")
+            // Drawn as a mask in the text colour, so the mark reads in Paper and Night.
+            gpui::svg()
+                .path("product/brands/github-icon.svg")
                 .size(px(20.))
+                .text_color(colors.foreground)
                 .into_any_element(),
             self.github(&colors, cx).into_any_element(),
         )];

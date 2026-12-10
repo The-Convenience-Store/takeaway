@@ -184,8 +184,10 @@ pub fn switch(
             colors.muted
         })
         .when(checked, |view| view.pl(px(20.)))
+        // A white knob in both themes, like a Mac switch; Night's black text colour on the
+        // light-blue track read as a hole.
         .child(div().size(px(20.)).rounded(radius::CONTROL).bg(if checked {
-            colors.primary_foreground
+            gpui::white()
         } else {
             colors.input
         }))

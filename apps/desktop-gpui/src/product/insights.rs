@@ -627,7 +627,14 @@ fn patterns(stats: &Stats, colors: &Theme, cx: &gpui::App) -> gpui::Div {
                                                 .bg(colors.foreground.opacity(if strong { 0.7 } else { 0.2 })),
                                         ),
                                 )
-                                .child(div().w(px(40.)).flex_shrink_0().text_right().child(count.to_string()))
+                                .child(
+                                    div()
+                                        .w(px(40.))
+                                        .flex_shrink_0()
+                                        .text_right()
+                                        // An empty day shows no number rather than a zero.
+                                        .when(*count > 0, |view| view.child(count.to_string())),
+                                )
                         },
                     ))),
             )
@@ -1069,16 +1076,31 @@ impl Render for InsightsView {
                 .text_color(colors.muted_foreground)
                 .child(text)
         };
+        // Never a bare zero: an empty tile says so in words.
+        let none_yet = || i18n::t("None yet", cx).to_string();
+        let count = |value: usize| {
+            if value == 0 {
+                none_yet()
+            } else {
+                value.to_string()
+            }
+        };
+        let time = if stats.hours <= 0. {
+            none_yet()
+        } else if stats.hours < 1. {
+            let minutes = ((stats.hours * 60.).round() as i64).max(1).to_string();
+            i18n::tf("{0} min", &[("0", &minutes)], cx).to_string()
+        } else {
+            let hours = number(stats.hours);
+            i18n::tf("{hours} h", &[("hours", &hours)], cx).to_string()
+        };
         let metrics = [
             (
                 i18n::t_shared("Conversations", cx),
-                stats.conversations.to_string(),
+                count(stats.conversations),
             ),
-            (i18n::t_shared("Hours transcribed", cx), number(stats.hours)),
-            (
-                i18n::t_shared("Active days", cx),
-                stats.active_days.to_string(),
-            ),
+            (i18n::t_shared("Time transcribed", cx), time),
+            (i18n::t_shared("Active days", cx), count(stats.active_days)),
         ];
         page.child(
             div()

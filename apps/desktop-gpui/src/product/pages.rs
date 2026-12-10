@@ -124,7 +124,14 @@ impl PreferencesView {
                     })
                     .child(self.switch_row(
                         "show_tray_icon",
-                        i18n::t_resolved("Show tray icon", cx),
+                        i18n::t_resolved(
+                            if cfg!(target_os = "macos") {
+                                "Show in menu bar"
+                            } else {
+                                "Show tray icon"
+                            },
+                            cx,
+                        ),
                         None,
                         true,
                         &colors,
@@ -1184,7 +1191,9 @@ impl PreferencesView {
             installed
                 .iter()
                 .find(|app| app.id == id)
-                .map_or_else(|| id.to_owned(), |app| app.name.clone())
+                .map(|app| app.name.clone())
+                .or_else(|| known_app_name(id).map(str::to_owned))
+                .unwrap_or_else(|| id.to_owned())
         };
         let default_badge = i18n::t_resolved("(default)", cx);
         let search_apps = i18n::t_resolved("Search installed apps...", cx);
@@ -1463,7 +1472,7 @@ impl PreferencesView {
                         ))
                         .child(self.switch_row(
                             "capture_meeting_chat",
-                            i18n::t_resolved("Capture meeting chat in Memos", cx),
+                            i18n::t_resolved("Capture meeting chat in My notes", cx),
                             Some("Saves the call's chat messages into the note, next to the transcript."),
                             true,
                             &colors,
@@ -1473,7 +1482,7 @@ impl PreferencesView {
                     .when(macos || windows, |view| {
                         view.child(self.switch_row(
                             "capture_shared_screens",
-                            i18n::t_resolved("Capture shared screens in Memos", cx),
+                            i18n::t_resolved("Capture shared screens in My notes", cx),
                             Some("Saves a picture of each slide or screen someone shares, so the notes can point to it."),
                             true,
                             &colors,
@@ -1834,7 +1843,7 @@ impl PreferencesView {
         let report = crate::telemetry::problem_report(&note);
         let can_send = crate::telemetry::can_send_reports();
         let status = match (can_send, self.problem_sent) {
-            (false, _) => Some(i18n::t("This build can't send reports.", cx)),
+            (false, _) => Some(i18n::t("Reports can't be sent from this version.", cx)),
             (true, Some(true)) => Some(i18n::t("Sent. Thank you.", cx)),
             (true, Some(false)) => Some(i18n::t("It couldn't be sent. Try again.", cx)),
             (true, None) => None,
@@ -2776,6 +2785,19 @@ fn preview_canvas(colors: Theme) -> Div {
                         .child(bar(gpui::relative(0.667), 4., colors.border)),
                 ),
         )
+}
+
+/// Names for well-known meeting apps that aren't installed, so a chip never shows a bundle ID.
+fn known_app_name(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "us.zoom.xos" => "Zoom",
+        "com.microsoft.teams2" | "com.microsoft.teams" => "Microsoft Teams",
+        "com.tinyspeck.slackmacgap" | "com.slack.Slack" => "Slack",
+        "com.hnc.Discord" | "com.discordapp.Discord" => "Discord",
+        "Cisco-Systems.Spark" | "com.cisco.webex" | "com.cisco.webexmeetingsapp" => "Webex",
+        "com.apple.FaceTime" => "FaceTime",
+        _ => return None,
+    })
 }
 
 #[cfg(test)]

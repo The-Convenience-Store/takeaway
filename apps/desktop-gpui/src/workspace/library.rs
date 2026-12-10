@@ -1222,6 +1222,12 @@ impl LibraryView {
                     .top(shift)
                     .left_0()
                     .right_0()
+                    // A hairline and a little room under the pinned heading, so the row
+                    // scrolling beneath it disappears cleanly instead of peeking out.
+                    .pb_1()
+                    .bg(colors.background)
+                    .border_b_1()
+                    .border_color(colors.border)
                     .child(heading(label.clone(), colors)),
             ),
         )
