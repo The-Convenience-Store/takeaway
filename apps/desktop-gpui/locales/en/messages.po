@@ -2410,3 +2410,6 @@ msgstr "More about this"
 
 msgid "{days}-day trial started, until {endsOn}"
 msgstr "{days}-day trial started, until {endsOn}"
+
+msgid "Google Calendar connected"
+msgstr "Google Calendar connected"

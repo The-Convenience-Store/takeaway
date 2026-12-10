@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, ClickEvent, Context, Div, ElementId, FontWeight,
-    Hsla, InteractiveElement, IntoElement, ParentElement, Render, SharedString, Stateful,
+    Animation, AnimationExt, AnyElement, App, ClickEvent, Context, Div, ElementId, Hsla,
+    InteractiveElement, IntoElement, ParentElement, Render, SharedString, Stateful,
     StatefulInteractiveElement, Styled, Transformation, Window, div, img, percentage,
     prelude::FluentBuilder, px,
 };
@@ -21,10 +21,6 @@ use crate::{
         },
     },
     ui::theme::{Theme, radius, system_font, theme},
-    workspace::{
-        calendar,
-        calendar_sidebar::{self, Provider},
-    },
 };
 
 fn text(size: f32, line: f32) -> Div {
@@ -689,7 +685,19 @@ impl OnboardingView {
                         )
                     })
                     .when(self.state.signed_in, |row| {
-                        let google = i18n::t_resolved("Connect Google Calendar", cx);
+                        let google_connected = self
+                            .state
+                            .calendars
+                            .iter()
+                            .any(|row| &*row.provider == "google");
+                        let google = i18n::t_resolved(
+                            if google_connected {
+                                "Google Calendar connected"
+                            } else {
+                                "Connect Google Calendar"
+                            },
+                            cx,
+                        );
                         row.child(
                             div().flex().flex_1().min_w(px(224.)).child(
                                 outline("onboarding-calendar-google")
@@ -729,9 +737,6 @@ impl OnboardingView {
                         )
                     }),
             )
-            .when(!self.state.calendars.is_empty(), |column| {
-                column.child(self.calendar_selection(colors, cx))
-            })
             .when(
                 self.state.enabled_calendars > 0 || apple_authorized || self.state.connect_opened,
                 |column| {
@@ -753,86 +758,6 @@ impl OnboardingView {
                 column.child(self.troubleshooting(colors, cx))
             })
             .into_any_element()
-    }
-
-    /// The calendar selection under the providers: discovered calendars start disabled,
-    /// so each account's calendars are listed to turn on.
-    fn calendar_selection(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
-        let untitled = i18n::t_resolved("Untitled", cx);
-        let mut list = div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .p_4()
-            .rounded(radius::LG)
-            .border_1()
-            .border_color(colors.border);
-        for provider in Provider::visible() {
-            for group in calendar_sidebar::groups(*provider, &self.state.calendars) {
-                list = list.child(
-                    text(13., 18.)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(colors.muted_foreground)
-                        .child(group.source.to_string()),
-                );
-                for row in group.calendars {
-                    let (name, name_locale) = if row.name.is_empty() {
-                        (SharedString::from(untitled.text), untitled.locale)
-                    } else {
-                        (
-                            SharedString::from(row.name.to_string()),
-                            i18n::SOURCE_LOCALE,
-                        )
-                    };
-                    let color =
-                        calendar::parse_color(&row.color).unwrap_or(colors.muted_foreground);
-                    let id = row.id.clone();
-                    list = list.child(
-                        div()
-                            .id(SharedString::from(format!(
-                                "onboarding-calendar:{}",
-                                row.id
-                            )))
-                            .a11y_checkbox(name.clone(), row.enabled)
-                            .a11y_language(name_locale)
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.toggle_calendar(id.clone(), cx)
-                            }))
-                            .child(
-                                div()
-                                    .size(px(16.))
-                                    .flex_shrink_0()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(radius::SM)
-                                    .border_1()
-                                    .border_color(color)
-                                    .when(row.enabled, |check| {
-                                        check.bg(color).child(
-                                            gpui::svg()
-                                                .path("workspace/CheckIcon.svg")
-                                                .size(px(12.))
-                                                .text_color(colors.primary_foreground),
-                                        )
-                                    }),
-                            )
-                            .child(
-                                text(14., 20.)
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_color(colors.foreground)
-                                    .child(name),
-                            ),
-                    );
-                }
-            }
-        }
-        list
     }
 
     /// The troubleshooting links; the native permission service has no reset.
@@ -970,7 +895,12 @@ impl Render for OnboardingView {
                         cx,
                     ),
                     detail: None,
-                    skippable: true,
+                    skippable: self.state.calendar != Access::Authorized
+                        && !self
+                            .state
+                            .calendars
+                            .iter()
+                            .any(|row| &*row.provider == "google"),
                 },
                 self.calendar(&colors, cx),
             ),

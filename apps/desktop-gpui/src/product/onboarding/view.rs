@@ -560,12 +560,17 @@ impl OnboardingView {
                     this.state.enabled_calendars =
                         calendars.iter().filter(|row| row.enabled).count();
                     this.state.calendars = calendars;
-                    if this.calendar_auto
+                    // A calendar just connected: turn on the ones meetings live in, and
+                    // stay on the step so another account can be added too.
+                    if (this.calendar_auto || this.state.connect_opened)
                         && this.current == Step::Calendar
-                        && !this.state.calendars.is_empty()
                     {
-                        this.calendar_auto = false;
-                        for row in this.state.calendars.iter_mut().filter(|row| !row.enabled) {
+                        for row in this
+                            .state
+                            .calendars
+                            .iter_mut()
+                            .filter(|row| !row.enabled && meeting_calendar(row))
+                        {
                             row.enabled = true;
                             if let Ok(reply) =
                                 calendar_sidebar::set_enabled(&this.runtime, row.id.clone(), true)
@@ -576,42 +581,16 @@ impl OnboardingView {
                                 .detach();
                             }
                         }
-                        this.state.enabled_calendars = this.state.calendars.len();
-                        this.advance(cx);
+                        this.state.enabled_calendars = this
+                            .state
+                            .calendars
+                            .iter()
+                            .filter(|row| row.enabled)
+                            .count();
                     }
                     cx.notify();
                 }
                 Err(error) => this.fail(error, cx),
-            });
-        })
-        .detach();
-    }
-
-    /// Toggles a calendar, as in the calendar sidebar.
-    pub(super) fn toggle_calendar(&mut self, id: Arc<str>, cx: &mut Context<Self>) {
-        if !self.live {
-            return;
-        }
-        let Some(row) = self.state.calendars.iter_mut().find(|row| row.id == id) else {
-            return;
-        };
-        row.enabled = !row.enabled;
-        let enabled = row.enabled;
-        self.state.enabled_calendars = self
-            .state
-            .calendars
-            .iter()
-            .filter(|row| row.enabled)
-            .count();
-        cx.notify();
-        let reply = calendar_sidebar::set_enabled(&self.runtime, id, enabled);
-        cx.spawn(async move |this, cx| {
-            let result = async { reply?.receive().await }.await;
-            let _ = this.update(cx, |this, cx| {
-                this.refresh_calendars(cx);
-                if let Err(error) = result {
-                    this.fail(error, cx);
-                }
             });
         })
         .detach();
@@ -768,5 +747,47 @@ fn mutation(action: Action, target: Option<&str>, fields: &[(&str, &str)]) -> Mu
             .iter()
             .map(|(key, value)| (Arc::from(*key), Arc::from(*value)))
             .collect(),
+    }
+}
+
+/// Calendars people hold meetings in. Birthdays and subscribed calendars such as public
+/// holidays stay off until turned on in the calendar sidebar.
+// shortcut: matches EventKit's English source names, add the calendar type to the rows
+// once another language shows these turned on.
+fn meeting_calendar(row: &calendar_sidebar::CalendarRow) -> bool {
+    !matches!(&*row.source, "Other" | "Subscribed Calendars" | "Holidays")
+        && !row.name.to_lowercase().contains("birthday")
+        && !row.name.to_lowercase().contains("holiday")
+}
+
+#[cfg(test)]
+mod meeting_calendar_tests {
+    use super::*;
+
+    fn row(name: &str, source: &str) -> calendar_sidebar::CalendarRow {
+        calendar_sidebar::CalendarRow {
+            id: name.into(),
+            name: name.into(),
+            enabled: false,
+            provider: "apple".into(),
+            source: source.into(),
+            color: "".into(),
+            connection: "".into(),
+        }
+    }
+
+    #[test]
+    fn birthdays_and_holidays_stay_off() {
+        assert!(meeting_calendar(&row("Work", "iCloud")));
+        assert!(meeting_calendar(&row("me@example.com", "Google")));
+        assert!(!meeting_calendar(&row("Birthdays", "Other")));
+        assert!(!meeting_calendar(&row(
+            "India Holidays",
+            "Subscribed Calendars"
+        )));
+        assert!(!meeting_calendar(&row(
+            "Holidays in India",
+            "me@example.com"
+        )));
     }
 }

@@ -27,6 +27,15 @@ pub const DEFAULT_IGNORED: &[&str] = &[
     "com.descript.beachcube",
     "com.apple.VoiceMemos",
     "com.electron.aqua-voice",
+    // macOS's own Siri and dictation listeners, which report without an app bundle.
+    "corespeechd",
+    "com.apple.corespeechd",
+    "assistantd",
+    "com.apple.assistantd",
+    "com.apple.Siri",
+    "com.apple.SpeechRecognitionCore.speechrecognitiond",
+    "localspeechrecognition",
+    "com.apple.DictationIM",
     // IDE
     "dev.warp.Warp-Stable",
     "com.exafunction.windsurf",
