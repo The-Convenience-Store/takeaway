@@ -285,7 +285,12 @@ impl Platform {
         Arc::new(Self {
             config,
             store,
-            client: reqwest::Client::new(),
+            // A stalled connection fails in time instead of leaving sign-in spinning.
+            client: reqwest::Client::builder()
+                .connect_timeout(std::time::Duration::from_secs(10))
+                .timeout(std::time::Duration::from_secs(30))
+                .build()
+                .unwrap_or_default(),
             tokens: Mutex::new(tokens),
             signing_in: Mutex::new(()),
             account: watch::channel(Account::default()).0,

@@ -705,7 +705,7 @@ impl OnboardingView {
         .detach();
     }
 
-    /// Mark onboarding done with the welcome note, open it.
+    /// Mark onboarding done and land on Home, where the next meetings and Record are.
     fn finish(&mut self, cx: &mut Context<Self>) {
         if !self.live || self.state.finishing {
             return;
@@ -718,10 +718,10 @@ impl OnboardingView {
             let _ = this.update(cx, |this, cx| {
                 this.state.finishing = false;
                 match result {
-                    Ok(Outcome::OpenSession(session)) => {
+                    Ok(Outcome::OpenSession(_)) => {
                         Self::track_step_event("onboarding_step_completed", Step::Final);
                         crate::telemetry::track("onboarding_completed", &[]);
-                        cx.emit(ProductEvent::OpenSession(session))
+                        cx.emit(ProductEvent::NavigateWorkspace)
                     }
                     _ => this.state.finish_failed = true,
                 }

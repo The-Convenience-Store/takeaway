@@ -1,6 +1,6 @@
 //! Home: the meetings coming up today and tomorrow, so the first screen says what to do next.
 
-use chrono::{DateTime, Datelike, TimeDelta, Utc};
+use chrono::{DateTime, Datelike, TimeDelta, Timelike, Utc};
 use chrono_tz::Tz;
 use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*, px};
 
@@ -67,12 +67,38 @@ impl WorkspaceView {
                 use_24_hour_time,
             )
         };
+        let local_now = local_time(now, timezone);
+        let greeting = match local_now.hour() {
+            5..=11 => "Good morning",
+            12..=16 => "Good afternoon",
+            _ => "Good evening",
+        };
         let heading = div()
-            .font_family(SERIF)
-            .font_weight(SERIF_WEIGHT)
-            .text_size(px(26.))
-            .line_height(px(32.))
-            .child(crate::i18n::t_resolved("Up next", cx).text);
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .font_family(SERIF)
+                    .font_weight(SERIF_WEIGHT)
+                    .text_size(px(30.))
+                    .line_height(px(36.))
+                    .child(crate::i18n::t_resolved(greeting, cx).text),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(colors.muted_foreground)
+                    .child(local_now.format("%A, %B %-d").to_string()),
+            )
+            .child(
+                div()
+                    .mt_4()
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(colors.muted_foreground)
+                    .child(crate::i18n::t_resolved("Up next", cx).text),
+            );
         let mut card = div()
             .w_full()
             .flex()

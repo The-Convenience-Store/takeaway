@@ -2413,3 +2413,12 @@ msgstr "{days}-day trial started, until {endsOn}"
 
 msgid "Google Calendar connected"
 msgstr "Google Calendar connected"
+
+msgid "Good morning"
+msgstr "Good morning"
+
+msgid "Good afternoon"
+msgstr "Good afternoon"
+
+msgid "Good evening"
+msgstr "Good evening"
