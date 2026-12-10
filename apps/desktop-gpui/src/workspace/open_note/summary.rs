@@ -716,6 +716,7 @@ impl SummaryJobs {
         cx.notify();
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn claim_auto_summary(
         &mut self,
         runtime: RuntimeHandle,
@@ -850,12 +851,10 @@ impl NoteView {
         });
     }
 
-    /// The summary after an upload, re-transcription or transcript import.
-    pub(super) fn transcribed(&mut self, session: SessionId, cx: &mut Context<Self>) {
-        let runtime = self.runtime.clone();
-        SummaryJobs::global(cx).update(cx, |jobs, cx| {
-            jobs.claim_auto_summary(runtime, session, cx);
-        });
+    /// After an upload, re-transcription or transcript import nothing is written by itself:
+    /// clean notes wait for "Generate clean notes", so each run is the person's choice.
+    pub(super) fn transcribed(&mut self, _session: SessionId, cx: &mut Context<Self>) {
+        cx.notify();
     }
 
     pub(super) fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -961,7 +960,7 @@ impl NoteView {
     }
 
     fn generate_screen(&self, colors: Theme, cx: &mut Context<Self>) -> AnyElement {
-        let label = crate::i18n::t_resolved("Write my notes", cx);
+        let label = crate::i18n::t_resolved("Generate clean notes", cx);
         centered()
             .flex()
             .flex_col()
