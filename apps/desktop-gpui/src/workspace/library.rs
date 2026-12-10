@@ -1234,12 +1234,14 @@ fn heading(label: Arc<str>, colors: Theme) -> gpui::Div {
         .pr_1()
         .pb_1()
         .pl_3()
+        .flex()
+        .items_end()
         .bg(colors.background)
-        .text_color(colors.foreground)
-        .font_family(crate::ui::theme::SERIF)
-        .font_weight(crate::ui::theme::SERIF_WEIGHT)
-        .text_size(px(19.))
-        .line_height(px(24.))
+        // A quiet label, so the notes are what the eye lands on.
+        .text_color(colors.muted_foreground)
+        .font_weight(crate::ui::theme::MEDIUM)
+        .text_size(px(12.))
+        .line_height(px(16.))
         .child(gpui::SharedString::from(label))
 }
 
@@ -1880,7 +1882,8 @@ mod tests {
             Some("en")
         );
         assert_eq!(
-            tree.find(Role::Heading, "a week ago").effective_language(),
+            tree.find(Role::Heading, "Previous 7 days")
+                .effective_language(),
             Some("en")
         );
 

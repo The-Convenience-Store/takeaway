@@ -2273,9 +2273,6 @@ msgstr "{0} {noteLabel} deleted"
 msgid "{0}% complete"
 msgstr "{0}% complete"
 
-msgid "{absDays} days ago"
-msgstr "{absDays} days ago"
-
 msgid "{amount} left"
 msgstr "{amount} left"
 
@@ -2491,3 +2488,9 @@ msgstr "Copy link"
 
 msgid "{joined} joined · {months} of {cap} free months earned"
 msgstr "{joined} joined · {months} of {cap} free months earned"
+
+msgid "Previous 7 days"
+msgstr "Previous 7 days"
+
+msgid "Previous 30 days"
+msgstr "Previous 30 days"

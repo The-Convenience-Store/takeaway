@@ -206,13 +206,41 @@ fn bucket_for_locale(
             let text = crate::i18n::t_resolved_for(locale, "Tomorrow");
             (text.text.to_owned(), text.locale)
         }
-        -6..=-2 => {
-            let abs_days = (-days).to_string();
-            crate::i18n::tf_resolved_for(
-                locale,
-                "{absDays} days ago",
-                &[("absDays", abs_days.as_str())],
-            )
+        // Past notes fall into a few calm groups, the way mail and notes apps do it.
+        -7..=-2 => {
+            let text = crate::i18n::t_resolved_for(locale, "Previous 7 days");
+            // A group of several days, so each note shows its date.
+            return (
+                text.text.to_owned(),
+                text.locale,
+                Precision::Date,
+                false,
+                false,
+            );
+        }
+        -30..=-8 => {
+            let text = crate::i18n::t_resolved_for(locale, "Previous 30 days");
+            return (
+                text.text.to_owned(),
+                text.locale,
+                Precision::Date,
+                false,
+                false,
+            );
+        }
+        i64::MIN..=-31 => {
+            let label = if date.year() == today.year() {
+                date.format("%B").to_string()
+            } else {
+                date.format("%B %Y").to_string()
+            };
+            return (
+                label,
+                crate::i18n::SOURCE_LOCALE,
+                Precision::Date,
+                false,
+                false,
+            );
         }
         2..=6 => {
             let abs_days = days.to_string();
@@ -222,7 +250,7 @@ fn bucket_for_locale(
                 &[("absDays", abs_days.as_str())],
             )
         }
-        -27..=27 => {
+        7..=27 => {
             let weeks = (days.unsigned_abs() + 3) / 7;
             let weeks_str = weeks.to_string();
             let (label, resolved_locale) = match (days < 0, weeks) {
@@ -996,7 +1024,7 @@ mod tests {
                 "Review",
                 "now",
                 "Morning notes",
-                "# a week ago",
+                "# Previous 7 days",
                 "Last week"
             ]
         );
@@ -1119,7 +1147,7 @@ mod tests {
                 "now",
                 "# Yesterday",
                 "Yesterday note",
-                "# 4 days ago",
+                "# Previous 7 days",
                 "Older"
             ]
         );
@@ -1252,7 +1280,7 @@ mod tests {
         for (date, twelve_hour, twenty_four_hour) in [
             ("2026-01-15T00:05:00Z", "12:05 AM", "00:05"),
             ("2026-01-15T12:05:00Z", "12:05 PM", "12:05"),
-            ("2026-01-09T23:59:00Z", "11:59 PM", "23:59"),
+            ("2026-01-09T23:59:00Z", "Jan 9, 11:59 PM", "Jan 9, 23:59"),
             ("2026-01-08T13:02:00Z", "Jan 8, 1:02 PM", "Jan 8, 13:02"),
             ("2026-01-21T13:02:00Z", "1:02 PM", "13:02"),
             ("2026-01-22T13:02:00Z", "Jan 22, 1:02 PM", "Jan 22, 13:02"),
@@ -1274,7 +1302,10 @@ mod tests {
         let date = |value: &str| local_time(at(value), zone);
         let previous_year = date("2026-01-01T00:30:00Z");
         let today = date("2026-01-08T00:00:00Z").date_naive();
-        assert_eq!(bucket(previous_year.date_naive(), today).0, "a week ago");
+        assert_eq!(
+            bucket(previous_year.date_naive(), today).0,
+            "Previous 7 days"
+        );
         assert_eq!(time(previous_year, today, false), "Dec 31, 2025, 4:30 PM");
 
         let before = date("2026-03-08T09:59:00Z");
@@ -1299,10 +1330,12 @@ mod tests {
             (0, "Today"),
             (-1, "Yesterday"),
             (1, "Tomorrow"),
-            (-6, "6 days ago"),
-            (-7, "a week ago"),
-            (-11, "2 weeks ago"),
-            (-28, "a month ago"),
+            (-6, "Previous 7 days"),
+            (-7, "Previous 7 days"),
+            (-11, "Previous 30 days"),
+            (-28, "Previous 30 days"),
+            (-60, "July"),
+            (-300, "November 2025"),
             (14, "in 2 weeks"),
         ] {
             assert_eq!(bucket(today + chrono::Duration::days(days), today).0, label);
@@ -1345,7 +1378,7 @@ mod tests {
                     "Review",
                     "now",
                     "Morning notes",
-                    "# a week ago",
+                    "# Previous 7 days",
                     "Last week",
                 ]
             );
@@ -1375,7 +1408,7 @@ mod tests {
                     expected_tomorrow,
                     "Standup",
                     "now",
-                    "# a week ago",
+                    "# Previous 7 days",
                     "Last week"
                 ]
             );

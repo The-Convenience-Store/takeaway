@@ -3446,9 +3446,12 @@ impl Render for NoteView {
             .relative()
             .flex()
             .flex_col()
-            // With the sidebar folded away the note meets the window edge; give it a margin.
+            // Breathing room from the sidebar's edge, and from the window edge when it's folded.
             .when(!self.sidebar_expanded && !self.standalone, |view| {
                 view.px(px(24.))
+            })
+            .when(self.sidebar_expanded && !self.standalone, |view| {
+                view.pl(px(32.)).pr(px(16.))
             })
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 let handled = if event.keystroke.key == "escape" {
