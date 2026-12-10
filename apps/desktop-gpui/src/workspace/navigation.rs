@@ -395,7 +395,8 @@ pub struct SidebarState {
 impl Default for SidebarState {
     fn default() -> Self {
         Self {
-            width: 200.,
+            // Room for meeting names like "Weekly product sync" without cutting them short.
+            width: 240.,
             container_width: 0.,
             proportion: None,
             expanded: true,
@@ -432,7 +433,7 @@ impl SidebarState {
     }
 
     pub fn width(&self) -> f32 {
-        if self.can_resize() { self.width } else { 200. }
+        if self.can_resize() { self.width } else { 240. }
     }
 
     pub fn can_resize(&self) -> bool {
@@ -622,7 +623,7 @@ mod tests {
                 sidebar.resize_container(width);
                 assert!(sidebar.expanded);
             }
-            assert_eq!(sidebar.width(), if manual { 280. } else { 200. });
+            assert_eq!(sidebar.width(), if manual { 280. } else { 240. });
             sidebar.toggle();
             for width in [500., 800.] {
                 sidebar.resize_container(width);
@@ -723,7 +724,7 @@ mod tests {
         let mut sidebar = SidebarState::default();
         sidebar.resize_container(800.);
         sidebar.resize_container(1600.);
-        assert_eq!(sidebar.width(), 200.);
+        assert_eq!(sidebar.width(), 240.);
         sidebar.resize_container(800.);
         sidebar.resize(280.);
         sidebar.resize_container(1600.);
@@ -752,11 +753,11 @@ mod tests {
         sidebar.set_route(&Route::Templates);
         assert!(sidebar.expanded);
         assert!(!sidebar.can_resize());
-        assert_eq!(sidebar.width(), 200.);
+        assert_eq!(sidebar.width(), 240.);
         sidebar.resize(350.);
         sidebar.resize_container(1600.);
         sidebar.set_route(&Route::Folders);
-        assert_eq!(sidebar.width(), 200.);
+        assert_eq!(sidebar.width(), 240.);
         sidebar.resize_container(800.);
         sidebar.set_route(&Route::Empty);
         assert!(!sidebar.expanded);
