@@ -213,6 +213,9 @@ pub struct Notification {
     pub options: Option<Vec<String>>,
     pub footer: Option<NotificationFooter>,
     pub icon: Option<NotificationIcon>,
+    /// The calendar's colour as `#rrggbb`, drawn as a bar beside the title.
+    #[serde(default)]
+    pub accent_color: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -478,6 +481,7 @@ pub struct NotificationBuilder {
     options: Option<Vec<String>>,
     footer: Option<NotificationFooter>,
     icon: Option<NotificationIcon>,
+    accent_color: Option<String>,
 }
 
 impl NotificationBuilder {
@@ -559,6 +563,11 @@ impl NotificationBuilder {
         self
     }
 
+    pub fn accent_color(mut self, color: impl Into<String>) -> Self {
+        self.accent_color = Some(color.into());
+        self
+    }
+
     pub fn build(self) -> Notification {
         let source = self.source;
         let icon = self
@@ -581,6 +590,7 @@ impl NotificationBuilder {
             options: self.options,
             footer: self.footer,
             icon,
+            accent_color: self.accent_color,
         }
     }
 }

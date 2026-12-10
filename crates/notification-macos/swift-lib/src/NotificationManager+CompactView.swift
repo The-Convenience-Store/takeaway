@@ -153,6 +153,17 @@ extension NotificationManager {
       }
     }
 
+    if let accent = notification.payload.accentColor.flatMap(NSColor.init(hex:)) {
+      let bar = NSView()
+      bar.wantsLayer = true
+      bar.layer?.backgroundColor = accent.cgColor
+      bar.layer?.cornerRadius = 1.5
+      bar.translatesAutoresizingMaskIntoConstraints = false
+      bar.widthAnchor.constraint(equalToConstant: 3).isActive = true
+      bar.heightAnchor.constraint(equalToConstant: 30).isActive = true
+      topRow.addArrangedSubview(bar)
+    }
+
     if let iconImageView = createNotificationIconView(for: notification.payload) {
       let iconContainer = NSView()
       iconContainer.wantsLayer = true
@@ -274,5 +285,19 @@ extension NotificationManager {
     NSLayoutConstraint.activate(constraints)
 
     return root
+  }
+}
+
+extension NSColor {
+  /// `#rrggbb` or `rrggbb`; nil for anything else.
+  convenience init?(hex: String) {
+    var text = hex.trimmingCharacters(in: .whitespaces)
+    if text.hasPrefix("#") { text.removeFirst() }
+    guard text.count == 6, let value = UInt32(text, radix: 16) else { return nil }
+    self.init(
+      srgbRed: CGFloat((value >> 16) & 0xFF) / 255,
+      green: CGFloat((value >> 8) & 0xFF) / 255,
+      blue: CGFloat(value & 0xFF) / 255,
+      alpha: 1)
   }
 }

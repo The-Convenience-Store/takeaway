@@ -1,7 +1,7 @@
 import Cocoa
 
 enum Layout {
-  static let notificationWidth: CGFloat = 360
+  static let notificationWidth: CGFloat = 420
   static let notificationHeight: CGFloat = 64
   static let compactFooterHeight: CGFloat = 28
   static let compactIconContainerSize: CGFloat = 36

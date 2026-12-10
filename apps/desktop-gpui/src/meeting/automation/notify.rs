@@ -179,7 +179,36 @@ pub struct ReminderEvent {
     pub id: String,
     pub title: String,
     pub start: DateTime<Utc>,
+    pub end: Option<DateTime<Utc>>,
     pub meeting_link: String,
+    /// The calendar's colour, `#rrggbb` when the provider gave one.
+    pub color: String,
+}
+
+/// "8:30 – 10:00 PM", "11:30 AM – 12:30 PM" or "20:30 – 22:00", in local time.
+fn time_range(start: DateTime<Utc>, end: Option<DateTime<Utc>>, clock_24: bool) -> String {
+    let start = start.with_timezone(&chrono::Local);
+    let end = end
+        .map(|end| end.with_timezone(&chrono::Local))
+        .filter(|end| *end > start);
+    if clock_24 {
+        let start = start.format("%H:%M").to_string();
+        return match end {
+            Some(end) => format!("{start} – {}", end.format("%H:%M")),
+            None => start,
+        };
+    }
+    match end {
+        Some(end) if start.format("%p").to_string() == end.format("%p").to_string() => {
+            format!("{} – {}", start.format("%-I:%M"), end.format("%-I:%M %p"))
+        }
+        Some(end) => format!(
+            "{} – {}",
+            start.format("%-I:%M %p"),
+            end.format("%-I:%M %p")
+        ),
+        None => start.format("%-I:%M %p").to_string(),
+    }
 }
 
 /// Events already reminded about, so each start is announced once.
@@ -189,14 +218,22 @@ pub struct Reminders {
 }
 
 impl Reminders {
-    pub fn due(&mut self, events: &[ReminderEvent], now: DateTime<Utc>) -> Vec<Notification> {
-        self.due_for_locale(events, now, crate::i18n::active_locale())
+    pub fn due(
+        &mut self,
+        events: &[ReminderEvent],
+        now: DateTime<Utc>,
+        clock_24: bool,
+        icons: Option<&Path>,
+    ) -> Vec<Notification> {
+        self.due_for_locale(events, now, clock_24, icons, crate::i18n::active_locale())
     }
 
     pub fn due_for_locale(
         &mut self,
         events: &[ReminderEvent],
         now: DateTime<Utc>,
+        clock_24: bool,
+        icons: Option<&Path>,
         locale: &str,
     ) -> Vec<Notification> {
         self.notified.retain(|_, at| now - *at <= REMINDER_TTL);
@@ -212,36 +249,36 @@ impl Reminders {
                 continue;
             }
             self.notified.insert(key.clone(), now);
-            let minutes = (until.num_milliseconds() + 59_999) / 60_000;
             let link = !event.meeting_link.trim().is_empty();
-            let mut notification = Notification::builder()
+            let platform = apps::link_platform(&event.meeting_link, icons);
+            // The live countdown is drawn in front of this by the notification itself.
+            let mut builder = Notification::builder()
                 .key(key)
                 .title(if event.title.is_empty() {
                     crate::i18n::t_static(locale, "Up next")
                 } else {
                     event.title.as_str()
                 })
-                .message(if minutes == 1 {
-                    crate::i18n::t_static(locale, "Starting in 1 minute").to_owned()
-                } else {
-                    let minutes = minutes.to_string();
-                    crate::i18n::tf_for(
-                        locale,
-                        "Starting in {minutesUntil} minutes",
-                        &[("minutesUntil", &minutes)],
-                    )
-                })
+                .message(time_range(event.start, event.end, clock_24))
                 .source(NotificationSource::CalendarEvent {
                     event_id: event.id.clone(),
                 })
                 .start_time(event.start.timestamp())
-                .action_label(if link {
-                    crate::i18n::t_static(locale, "Join & record")
-                } else {
-                    crate::i18n::t_static(locale, "Start recording")
+                .action_label(match &platform {
+                    Some((name, _)) => {
+                        crate::i18n::tf_for(locale, "Join {app} & record", &[("app", name)])
+                    }
+                    None if link => crate::i18n::t_static(locale, "Join & record").to_owned(),
+                    None => crate::i18n::t_static(locale, "Start recording").to_owned(),
                 })
-                .action(NotificationAction::JoinAndRecord)
-                .build();
+                .action(NotificationAction::JoinAndRecord);
+            if let Some((_, icon)) = platform {
+                builder = builder.icon(icon);
+            }
+            if !event.color.trim().is_empty() {
+                builder = builder.accent_color(event.color.trim());
+            }
+            let mut notification = builder.build();
             notification.action_menu = link.then(|| NotificationActionMenu {
                 label: crate::i18n::t_static(locale, "Open meeting").into(),
                 action: NotificationAction::OpenMeeting,
@@ -381,7 +418,9 @@ mod tests {
             id: "event-1".into(),
             title: String::new(),
             start: now + chrono::TimeDelta::seconds(61),
+            end: Some(now + chrono::TimeDelta::minutes(31)),
             meeting_link: "https://meet.google.com/abc".into(),
+            color: "#9fe1e7".into(),
         };
         let far = ReminderEvent {
             id: "event-2".into(),
@@ -389,17 +428,31 @@ mod tests {
             ..event.clone()
         };
         let mut reminders = Reminders::default();
-        let due = reminders.due(&[event.clone(), far], now);
+        let due = reminders.due_for_locale(&[event.clone(), far], now, true, None, "en");
         assert_eq!(due.len(), 1);
-        assert_eq!(due[0].message, "Starting in 2 minutes");
+        let local =
+            |at: DateTime<Utc>| at.with_timezone(&chrono::Local).format("%H:%M").to_string();
+        assert_eq!(
+            due[0].message,
+            format!("{} – {}", local(event.start), local(event.end.unwrap()))
+        );
+        assert_eq!(
+            due[0].action_label.as_deref(),
+            Some("Join Google Meet & record")
+        );
+        assert_eq!(due[0].accent_color.as_deref(), Some("#9fe1e7"));
         assert_eq!(due[0].action, Some(NotificationAction::JoinAndRecord));
         assert!(due[0].action_menu.is_some());
-        assert!(reminders.due(std::slice::from_ref(&event), now).is_empty());
+        assert!(
+            reminders
+                .due(std::slice::from_ref(&event), now, false, None)
+                .is_empty()
+        );
         let moved = ReminderEvent {
             start: event.start + chrono::TimeDelta::seconds(30),
             ..event
         };
-        assert_eq!(reminders.due(&[moved], now).len(), 1);
+        assert_eq!(reminders.due(&[moved], now, false, None).len(), 1);
     }
 
     #[test]

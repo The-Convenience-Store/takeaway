@@ -87,6 +87,7 @@ struct NotificationPayload<'a> {
     options: Option<&'a [String]>,
     footer: Option<&'a NotificationFooter>,
     icon: Option<&'a NotificationIcon>,
+    accent_color: Option<&'a str>,
 }
 
 fn resolve_default_icon(
@@ -129,6 +130,7 @@ pub fn show(notification: &takeaway_notification_interface::Notification) {
         options: notification.options.as_deref(),
         footer: notification.footer.as_ref(),
         icon: notification.icon.as_ref(),
+        accent_color: notification.accent_color.as_deref(),
     };
 
     let json = serde_json::to_string(&payload).unwrap();

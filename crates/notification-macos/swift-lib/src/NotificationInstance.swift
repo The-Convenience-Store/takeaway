@@ -122,9 +122,12 @@ class NotificationInstance {
     scheduleDismissTimer(after: delay)
   }
 
+  /// A live "In 1:42", followed by the meeting's time range when the app sent one.
   private func compactScheduleText(_ remaining: TimeInterval) -> String {
-    let minutes = max(1, Int(ceil(remaining / 60)))
-    return "Starting in \(minutes) minute\(minutes == 1 ? "" : "s")"
+    let seconds = Int(ceil(remaining))
+    let countdown = "In \(seconds / 60):\(String(format: "%02d", seconds % 60))"
+    let range = payload.message.trimmingCharacters(in: .whitespacesAndNewlines)
+    return range.isEmpty ? countdown : "\(countdown) · \(range)"
   }
 
   private func expandedScheduleText(_ remaining: TimeInterval) -> String {

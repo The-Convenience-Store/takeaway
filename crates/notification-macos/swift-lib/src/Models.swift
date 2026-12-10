@@ -231,6 +231,7 @@ struct NotificationPayload: Codable {
   let options: [String]?
   let footer: NotificationFooter?
   let icon: NotificationIcon?
+  var accentColor: String? = nil
 
   var isPersistent: Bool {
     return timeoutSeconds <= 0

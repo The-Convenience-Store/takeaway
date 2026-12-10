@@ -945,6 +945,9 @@ msgstr "Job title"
 msgid "Join & record"
 msgstr "Join & record"
 
+msgid "Join {app} & record"
+msgstr "Join {app} & record"
+
 msgid "Join scheduled meetings"
 msgstr "Join scheduled meetings"
 
@@ -1755,12 +1758,6 @@ msgstr "Start with a favorite template"
 
 msgid "Start writing..."
 msgstr "Start writing..."
-
-msgid "Starting in 1 minute"
-msgstr "Starting in 1 minute"
-
-msgid "Starting in {minutesUntil} minutes"
-msgstr "Starting in {minutesUntil} minutes"
 
 msgid "Starting microphone…"
 msgstr "Starting microphone…"

@@ -56,18 +56,29 @@ fn main() {
             .as_secs() as i64
             + 70;
 
-        let notification = Notification::builder()
+        let icon = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../apps/desktop-gpui/packaging/resources/notification-icons/zoom.svg"
+        );
+        let mut notification = Notification::builder()
             .key("event:apple-discovery-call")
-            .title("Test Notification")
-            .message("")
+            .title("Discovery call")
+            .message("8:30 – 10:00 PM")
             .source(NotificationSource::CalendarEvent {
                 event_id: "apple-discovery-call".to_string(),
             })
             .participants(participants)
             .event_details(event_details)
-            .action_label("Open Takeaway")
+            .action_label("Join Zoom & record")
+            .action(NotificationAction::JoinAndRecord)
+            .icon(NotificationIcon::Path { path: icon.into() })
+            .accent_color("#9fe1e7")
             .start_time(start_time)
             .build();
+        notification.action_menu = Some(NotificationActionMenu {
+            label: "Open meeting".into(),
+            action: NotificationAction::OpenMeeting,
+        });
 
         show(&notification);
         std::thread::sleep(Duration::from_secs(100));

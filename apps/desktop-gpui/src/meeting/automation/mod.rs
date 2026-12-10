@@ -415,7 +415,12 @@ impl MeetingAutomation {
         if !self.prefs().allows("notification_event") {
             return;
         }
-        for notification in self.reminders.due(events, Utc::now()) {
+        let clock_24 = self.prefs().flag("use_24_hour_time");
+        let icons = apps::notification_icons();
+        for notification in self
+            .reminders
+            .due(events, Utc::now(), clock_24, icons.as_deref())
+        {
             self.post(notification);
         }
     }
@@ -720,8 +725,9 @@ fn reminder_events(runtime: &RuntimeHandle) -> Result<desktop_runtime::Reply<Vec
             .executor
             .execute(
                 format!(
-                    "SELECT e.id, substr(e.title,1,4096) AS title, e.started_at, substr(e.meeting_link,1,4096) AS meeting_link
-                     FROM events e
+                    "SELECT e.id, substr(e.title,1,4096) AS title, e.started_at, e.ended_at,
+                        substr(e.meeting_link,1,4096) AS meeting_link, COALESCE(c.color,'') AS color
+                     FROM events e LEFT JOIN calendars c ON c.id = e.calendar_id
                      WHERE e.deleted_at IS NULL AND e.started_at <> '' AND e.is_all_day = 0
                         AND julianday(e.started_at) BETWEEN julianday('now','-1 day') AND julianday('now','+1 day')
                         AND {NOT_IGNORED}
@@ -738,7 +744,9 @@ fn reminder_events(runtime: &RuntimeHandle) -> Result<desktop_runtime::Reply<Vec
                     id: text(row, "id"),
                     title: text(row, "title"),
                     start: crate::workspace::calendar::parse_instant(&text(row, "started_at"))?,
+                    end: crate::workspace::calendar::parse_instant(&text(row, "ended_at")),
                     meeting_link: text(row, "meeting_link"),
+                    color: text(row, "color"),
                 })
             })
             .collect())

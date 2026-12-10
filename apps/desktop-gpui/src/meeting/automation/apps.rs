@@ -299,6 +299,15 @@ fn app_icon(resources: Option<&Path>, app: &MicApp) -> Option<NotificationIcon> 
     }
 }
 
+/// The call app a meeting link opens, by name, with its icon.
+pub fn link_platform(
+    link: &str,
+    resources: Option<&Path>,
+) -> Option<(&'static str, NotificationIcon)> {
+    let platform = url_platform(link.trim())?;
+    Some((platform.name, platform_icon(resources, platform)))
+}
+
 fn url_platform(value: &str) -> Option<Platform> {
     let url = url::Url::parse(value).ok()?;
     let host = url.host_str()?.to_lowercase();
