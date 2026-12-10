@@ -266,6 +266,14 @@ fn main() {
     capture(&mut cx, window, &out, "search-recent");
     type_text(&mut cx, window, &["down", "down"]);
     capture(&mut cx, window, &out, "search-keyboard");
+    // A word said inside notes, never in a title: the In meetings group finds it. The index
+    // is built now rather than by the background indexer, which the test clock doesn't run.
+    if let Ok(reply) = runtime.sync_search() {
+        let _ = futures::executor::block_on(reply.receive());
+    }
+    type_text(&mut cx, window, &["b", "l", "o", "c", "k", "e", "r", "s"]);
+    settle(&mut cx);
+    capture(&mut cx, window, &out, "search-content");
     type_text(&mut cx, window, &["escape"]);
     meeting(&mut cx, window, profile.path(), &out);
     transcript_files(&mut cx, window, profile.path(), &out);

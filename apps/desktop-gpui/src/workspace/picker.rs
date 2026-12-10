@@ -392,7 +392,12 @@ impl NotePicker {
                     ..SearchFilters::default()
                 },
                 limit: 20,
-                options: SearchOptions::default(),
+                // The matching line comes back only when asked for.
+                options: SearchOptions {
+                    snippets: Some(true),
+                    snippet_max_chars: Some(140),
+                    ..SearchOptions::default()
+                },
             };
             let Ok(result) =
                 crate::chat::search::query(&runtime, request, CancellationToken::new()).await
@@ -409,9 +414,12 @@ impl NotePicker {
                     .filter_map(|hit| {
                         let route = Route::Session(SessionId(hit.document.id.as_str().into()));
                         let note = this.notes.iter().find(|note| note.route == route)?.clone();
-                        let line = hit.content_snippet?.fragment;
+                        let line = hit
+                            .content_snippet
+                            .map(|snippet| snippet.fragment)
+                            .unwrap_or_default();
                         let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
-                        (!line.is_empty()).then(|| (note, Arc::from(line)))
+                        Some((note, Arc::from(line)))
                     })
                     .take(8)
                     .collect();
