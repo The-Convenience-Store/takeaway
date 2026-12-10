@@ -2398,3 +2398,6 @@ msgstr "Not enough was said to write notes."
 
 msgid "Upgrade"
 msgstr "Upgrade"
+
+msgid "Home"
+msgstr "Home"

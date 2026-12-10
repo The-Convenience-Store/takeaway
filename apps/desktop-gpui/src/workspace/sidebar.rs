@@ -198,7 +198,8 @@ pub(super) fn floating_panel_body(colors: Theme) -> gpui::Div {
 }
 
 /// Every part of the app is one click from the sidebar: sections above the notes, settings below.
-const NAV: [(&str, &str, &str); 3] = [
+const NAV: [(&str, &str, &str); 4] = [
+    ("home", "Home", "workspace/Home01Icon.svg"),
     ("calendar", "Calendar", "workspace/Calendar04Icon.svg"),
     ("folders", "Folders", "workspace/Folder01Icon.svg"),
     ("templates", "Templates", "workspace/FileTextIcon.svg"),
@@ -275,6 +276,7 @@ fn upgrade_card(colors: Theme, cx: &mut Context<WorkspaceView>) -> Option<gpui::
 
 fn nav_route(section: &str) -> Route {
     match section {
+        "home" => Route::Empty,
         "calendar" => Route::Calendar,
         "folders" => Route::Folders,
         "templates" => Route::Templates,
@@ -694,6 +696,7 @@ mod tests {
         for (section, label, _) in NAV.iter().chain(FOOTER.iter()) {
             let route = nav_route(section);
             match *section {
+                "home" => assert_eq!(route, Route::Empty),
                 "developers" => assert_eq!(route, Route::Settings("developers".into())),
                 "app" => assert_eq!(route, Route::Settings("app".into())),
                 _ => assert_eq!(route.label(), *label),
