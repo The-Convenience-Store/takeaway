@@ -17,6 +17,43 @@ const TRIALING: &str = "trialing";
 /// The plan the account service reports for an account without one.
 pub const NO_PLAN: &str = "none";
 
+/// Shown when the plan's hours or AI use ran out. Views offer "Choose a plan" next to it.
+pub const PLAN_LIMIT: &str =
+    "You've used everything your plan includes. Choose a plan to keep going.";
+/// Shown when a plan with a daily cap used today's share.
+pub const DAILY_LIMIT: &str = "You've used today's hours. They come back tomorrow.";
+
+/// Turns the hosted API's `limit_reached` refusal into a sentence a person can act on.
+pub fn limit_message(error: &str) -> Option<&'static str> {
+    if error == PLAN_LIMIT || error == DAILY_LIMIT {
+        return None;
+    }
+    error.contains("\"limit_reached\"").then(|| {
+        if error.contains("\"daily_limit\"") {
+            DAILY_LIMIT
+        } else {
+            PLAN_LIMIT
+        }
+    })
+}
+
+/// Opens checkout in the browser. The account refreshes on its own while payment finishes.
+pub fn open_checkout(cx: &App) {
+    if let Some(account) = cx
+        .try_global::<crate::application_services::PlatformAccount>()
+        .cloned()
+    {
+        let open = account.billing(true);
+        cx.background_executor()
+            .spawn(async move {
+                if let Err(error) = open.await {
+                    tracing::warn!(%error, "checkout did not open");
+                }
+            })
+            .detach();
+    }
+}
+
 /// What an account without a plan is offered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Offer {
@@ -186,6 +223,19 @@ pub fn set(account: Account, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_limit_refusal_reads_as_a_sentence() {
+        use super::{DAILY_LIMIT, PLAN_LIMIT, limit_message};
+        let body = r#"unexpected response status 402 Payment Required: {"error":"limit_reached","reason":"limit","plan":"light"}"#;
+        assert_eq!(limit_message(body), Some(PLAN_LIMIT));
+        assert_eq!(
+            limit_message(&body.replace("\"limit\",", "\"daily_limit\",")),
+            Some(DAILY_LIMIT)
+        );
+        assert_eq!(limit_message("timed out"), None);
+        assert_eq!(limit_message(PLAN_LIMIT), None);
+    }
+
     use super::*;
 
     const NOW: i64 = 1_800_000_000;

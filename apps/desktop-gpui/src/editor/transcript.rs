@@ -2960,9 +2960,30 @@ impl Render for TranscriptView {
                             .text_color(colors.muted_foreground)
                             .into_any_element(),
                         crate::i18n::t("Transcription failed", cx),
-                        error,
+                        error.clone(),
                     )
-                    .child(div().mt_6().child(self.retranscribe_button(colors, cx)))
+                    .child(
+                        div()
+                            .mt_6()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .when(&*error == crate::product::account::PLAN_LIMIT, |row| {
+                                row.child(
+                                    button(
+                                        "transcript-checkout",
+                                        colors,
+                                        crate::i18n::t("Choose a plan", cx),
+                                        None,
+                                        true,
+                                    )
+                                    .on_click(|_, _, cx| {
+                                        crate::product::account::open_checkout(cx)
+                                    }),
+                                )
+                            })
+                            .child(self.retranscribe_button(colors, cx)),
+                    )
                     .into_any_element(),
                     Screen::Empty { audio, error: None } => status(
                         colors,

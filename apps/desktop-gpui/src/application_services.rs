@@ -219,7 +219,25 @@ impl PlatformAccount {
                             .issuer
                             .join(path)
                             .map_err(|_| failure("Invalid billing address"))?;
-                        host.open_url(url).await
+                        host.open_url(url).await?;
+                        if action == Action::Checkout {
+                            // Payment lands through a webhook, so watch the plan for a few minutes.
+                            let plan = |account: crate::product::account::Account| {
+                                account.claims.map(|claims| (claims.plan, claims.status))
+                            };
+                            let before = plan(platform.account());
+                            tokio::spawn(async move {
+                                for _ in 0..10 {
+                                    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                                    if platform.refresh_account().await.is_ok()
+                                        && plan(platform.account()) != before
+                                    {
+                                        break;
+                                    }
+                                }
+                            });
+                        }
+                        Ok(())
                     }
                     _ => Err(failure("This isn't available yet.")),
                 }

@@ -1803,10 +1803,11 @@ async fn transcribe_and_retain(
 }
 
 fn message(error: &ServiceError) -> String {
-    match error {
+    let text = match error {
         ServiceError::Failed(message) => message.to_string(),
         error => error.to_string(),
-    }
+    };
+    crate::product::account::limit_message(&text).map_or(text, str::to_owned)
 }
 
 #[cfg(test)]

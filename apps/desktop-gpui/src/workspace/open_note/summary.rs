@@ -688,7 +688,11 @@ impl SummaryJobs {
                     }
                     Err(error) => {
                         if let Some(job) = this.jobs.get_mut(&session) {
-                            job.error = Some(error.to_string());
+                            let text = error.to_string();
+                            job.error = Some(
+                                crate::product::account::limit_message(&text)
+                                    .map_or(text, str::to_owned),
+                            );
                         }
                     }
                 }
@@ -1042,6 +1046,8 @@ impl NoteView {
     fn enhance_error(&self, error: String, colors: Theme, cx: &mut Context<Self>) -> AnyElement {
         let failed = crate::i18n::t_resolved("Couldn't write your notes", cx);
         let retry = crate::i18n::t_resolved("Retry", cx);
+        let plan = (error == crate::product::account::PLAN_LIMIT)
+            .then(|| crate::i18n::t_resolved("Choose a plan", cx));
         centered()
             // 400px plus the scroll box's padding.
             .min_h(px(504.))
@@ -1084,6 +1090,16 @@ impl NoteView {
                             .child(error),
                     ),
             )
+            .when_some(plan, |view, plan| {
+                view.child(
+                    div().mb_2().child(
+                        button("summary-checkout", plan.text, true, false, colors)
+                            .a11y_language(plan.locale)
+                            .shadow_none()
+                            .on_click(|_, _, cx| crate::product::account::open_checkout(cx)),
+                    ),
+                )
+            })
             .child(
                 button("summary-retry", retry.text, true, true, colors)
                     .a11y_language(retry.locale)

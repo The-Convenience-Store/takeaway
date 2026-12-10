@@ -249,7 +249,7 @@ impl ProviderServices {
                 ProviderKind::Llm => access.language,
             };
             if !left {
-                return Err(failure("Your plan has nothing left for Takeaway AI."));
+                return Err(failure(crate::product::account::PLAN_LIMIT));
             }
             // Hosted credentials only travel to the configured first-party API.
             connection.base_url = format!("{}/{}", self.api_url.trim_end_matches('/'), kind.key());
