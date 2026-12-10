@@ -22,14 +22,19 @@ pub const PLAN_LIMIT: &str =
     "You've used everything your plan includes. Choose a plan to keep going.";
 /// Shown when a plan with a daily cap used today's share.
 pub const DAILY_LIMIT: &str = "You've used today's hours. They come back tomorrow.";
+/// The daily cap on notes and Ask anything, which every plan has.
+pub const DAILY_AI_LIMIT: &str =
+    "You've reached today's limit for notes and questions. It resets tomorrow.";
 
 /// Turns the hosted API's `limit_reached` refusal into a sentence a person can act on.
 pub fn limit_message(error: &str) -> Option<&'static str> {
-    if error == PLAN_LIMIT || error == DAILY_LIMIT {
+    if error == PLAN_LIMIT || error == DAILY_LIMIT || error == DAILY_AI_LIMIT {
         return None;
     }
     error.contains("\"limit_reached\"").then(|| {
-        if error.contains("\"daily_limit\"") {
+        if error.contains("\"daily_limit\"") && error.contains("\"ai_tokens\"") {
+            DAILY_AI_LIMIT
+        } else if error.contains("\"daily_limit\"") {
             DAILY_LIMIT
         } else {
             PLAN_LIMIT
@@ -225,12 +230,16 @@ pub fn set(account: Account, cx: &mut App) {
 mod tests {
     #[test]
     fn a_limit_refusal_reads_as_a_sentence() {
-        use super::{DAILY_LIMIT, PLAN_LIMIT, limit_message};
+        use super::{DAILY_AI_LIMIT, DAILY_LIMIT, PLAN_LIMIT, limit_message};
         let body = r#"unexpected response status 402 Payment Required: {"error":"limit_reached","reason":"limit","plan":"light"}"#;
         assert_eq!(limit_message(body), Some(PLAN_LIMIT));
         assert_eq!(
             limit_message(&body.replace("\"limit\",", "\"daily_limit\",")),
             Some(DAILY_LIMIT)
+        );
+        assert_eq!(
+            limit_message(&body.replace("\"limit\",", "\"daily_limit\",\"ranOut\":\"ai_tokens\",")),
+            Some(DAILY_AI_LIMIT)
         );
         assert_eq!(limit_message("timed out"), None);
         assert_eq!(limit_message(PLAN_LIMIT), None);
