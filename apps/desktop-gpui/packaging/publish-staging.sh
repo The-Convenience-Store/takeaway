@@ -29,7 +29,8 @@ echo "== App"
 (cd "$APP" && CARGO_TARGET_DIR="$CACHE/app" cargo build --locked --release)
 
 echo "== Bundle"
-(cd "$APP" && APPLE_SIGNING_IDENTITY=- python3 packaging/bundle.py bundle --channel staging \
+# Ad-hoc unless a Developer ID identity is given; APPLE_NOTARY_PROFILE turns on notarisation.
+(cd "$APP" && APPLE_SIGNING_IDENTITY="${APPLE_SIGNING_IDENTITY:--}" python3 packaging/bundle.py bundle --channel staging \
   --target aarch64-apple-darwin --binary "$CACHE/app/release/desktop-gpui" --version "$VERSION" \
   --meeting-helpers ../../target/meeting-helpers)
 
