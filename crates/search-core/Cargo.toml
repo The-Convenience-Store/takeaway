@@ -14,7 +14,7 @@ specta = ["dep:specta"]
 serde = { workspace = true, features = ["derive"] }
 specta = { workspace = true, features = ["derive"], optional = true }
 takeaway-language = { workspace = true, features = ["detect"] }
-tantivy = "0.25"
+tantivy = "0.26"
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["sync", "time"] }
 tracing = { workspace = true }

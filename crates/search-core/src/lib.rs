@@ -20,7 +20,8 @@ pub use query::build_created_at_range_query;
 pub use schema::{SchemaFields, build_schema, extract_search_document, get_fields, try_get_fields};
 pub use tokenizer::{get_tokenizer_name_for_language, register_tokenizers};
 
-pub const SCHEMA_VERSION: u32 = 2;
+// 3: tantivy 0.26, so indexes written by 0.25 are rebuilt rather than reopened.
+pub const SCHEMA_VERSION: u32 = 3;
 pub const DEFAULT_COLLECTION_NAME: &str = "default";
 pub const DEFAULT_INDEX_PATH: &str = "search_index";
 
