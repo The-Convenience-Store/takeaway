@@ -66,6 +66,8 @@ pub enum Error {
     Base64Decode(#[from] base64::DecodeError),
     #[error(transparent)]
     Utf8(#[from] std::str::Utf8Error),
+    #[error("the update's signature does not cover version {0}")]
+    UnsignedVersion(Version),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -282,7 +284,12 @@ impl UpdateChecker {
             bytes.extend(chunk);
         }
 
-        verify_signature(&bytes, &release.signature, &self.config.pubkey)?;
+        verify_release(
+            &bytes,
+            &release.signature,
+            &self.config.pubkey,
+            &release.version,
+        )?;
 
         Ok(bytes)
     }
@@ -361,6 +368,34 @@ pub fn verify_signature(data: &[u8], release_signature: &str, pubkey: &str) -> R
     let signature = Signature::decode(&signature_decoded)?;
     public_key.verify(data, &signature, true)?;
     Ok(())
+}
+
+/// Verifies the artifact like [`verify_signature`] and that the signed trusted comment names
+/// `version`. The feed's version field is not signed itself, so without this an older signed
+/// build could be served as a newer one.
+pub fn verify_release(
+    data: &[u8],
+    release_signature: &str,
+    pubkey: &str,
+    version: &Version,
+) -> Result<()> {
+    verify_signature(data, release_signature, pubkey)?;
+    let signature = Signature::decode(&base64_to_utf8(release_signature)?)?;
+    let signed = signature
+        .trusted_comment()
+        .split('\t')
+        .filter_map(|field| field.strip_prefix("version:"))
+        .any(|signed| {
+            Version::from_str(signed.trim_start_matches('v'))
+                .ok()
+                .as_ref()
+                == Some(version)
+        });
+    if signed {
+        Ok(())
+    } else {
+        Err(Error::UnsignedVersion(version.clone()))
+    }
 }
 
 fn base64_to_utf8(value: &str) -> Result<String> {
@@ -447,6 +482,35 @@ mod tests {
             replaced.as_str(),
             "https://example.com/update/darwin-aarch64/aarch64/1.2.3?v=1.2.3"
         );
+    }
+
+    #[test]
+    fn a_release_verifies_only_for_the_version_it_signs() {
+        let minisign::KeyPair { pk, sk } =
+            minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+        let pubkey =
+            base64::engine::general_purpose::STANDARD.encode(pk.to_box().unwrap().to_string());
+        let secret = sk.to_box(None).unwrap().to_string();
+        let artifact = b"archive";
+        let version = |v: &str| Version::from_str(v).unwrap();
+
+        let signed = sign_artifact_with_filename(
+            artifact,
+            Some("Takeaway.app.tar.gz"),
+            Some("1.2.3"),
+            &secret,
+            None,
+        )
+        .unwrap();
+        // Clients that predate the version check still verify it.
+        verify_signature(artifact, &signed, &pubkey).unwrap();
+        verify_release(artifact, &signed, &pubkey, &version("1.2.3")).unwrap();
+        assert!(verify_release(artifact, &signed, &pubkey, &version("9.9.9")).is_err());
+
+        let unversioned =
+            sign_artifact_with_filename(artifact, Some("Takeaway.app.tar.gz"), None, &secret, None)
+                .unwrap();
+        assert!(verify_release(artifact, &unversioned, &pubkey, &version("1.2.3")).is_err());
     }
 
     #[test]

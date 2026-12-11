@@ -4,7 +4,7 @@ use futures_util::StreamExt;
 use reqwest::{StatusCode, header};
 use tokio::io::AsyncWriteExt;
 
-use crate::{Error, ResolvedRelease, Result, UpdateChecker, verify_signature};
+use crate::{Error, ResolvedRelease, Result, UpdateChecker, verify_release};
 
 impl UpdateChecker {
     /// Saves partial bytes across process exits and only publishes a verified installer.
@@ -161,10 +161,10 @@ impl UpdateChecker {
 
 async fn verify_file(path: &Path, release: &ResolvedRelease, pubkey: &str) -> Result<()> {
     let path = path.to_owned();
-    let signature = release.signature.clone();
+    let (signature, version) = (release.signature.clone(), release.version.clone());
     let pubkey = pubkey.to_owned();
     tokio::task::spawn_blocking(move || {
-        verify_signature(&std::fs::read(path)?, &signature, &pubkey)
+        verify_release(&std::fs::read(path)?, &signature, &pubkey, &version)
     })
     .await?
 }

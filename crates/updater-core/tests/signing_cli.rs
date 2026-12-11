@@ -25,6 +25,7 @@ fn cli_signs_artifact_and_verifies_against_the_config() {
         .env_remove("UPDATER_SIGNING_PRIVATE_KEY_PATH")
         .env("UPDATER_SIGNING_PRIVATE_KEY", &secret_b64)
         .env("UPDATER_SIGNING_PRIVATE_KEY_PASSWORD", password)
+        .env("UPDATER_RELEASE_VERSION", "1.0.0")
         .output()
         .unwrap();
     assert!(
@@ -33,6 +34,14 @@ fn cli_signs_artifact_and_verifies_against_the_config() {
         String::from_utf8_lossy(&sign_output.stderr)
     );
     assert!(sig_path.is_file());
+    let signature = STANDARD
+        .decode(fs::read_to_string(&sig_path).unwrap())
+        .unwrap();
+    assert!(
+        String::from_utf8(signature)
+            .unwrap()
+            .contains("\tversion:1.0.0\n")
+    );
 
     let standalone_config = dir.path().join("updater.conf.json");
     fs::write(

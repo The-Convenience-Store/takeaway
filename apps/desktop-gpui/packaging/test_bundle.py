@@ -310,16 +310,18 @@ class ConfigAndGeneratorTests(unittest.TestCase):
                 "#!/usr/bin/env python3\n"
                 "import sys\n"
                 "from pathlib import Path\n"
+                "import os\n"
                 "p = Path(sys.argv[1])\n"
-                "p.with_name(p.name + '.sig').write_text('sig-body\\n')\n"
+                "p.with_name(p.name + '.sig').write_text(os.environ['UPDATER_RELEASE_VERSION'] + '\\n')\n"
             )
             signer.chmod(0o755)
             sig = bundle.sign_updater_artifact(
                 artifact,
+                version="1.2.3",
                 env={**os.environ, "UPDATER_SIGNER": f"{sys.executable} {signer}"},
             )
             self.assertEqual(sig, artifact.with_name(artifact.name + ".sig"))
-            self.assertEqual(sig.read_text(), "sig-body\n")
+            self.assertEqual(sig.read_text(), "1.2.3\n")
 
     def test_write_macos_update_feed_points_at_the_archive_beside_it(self):
         with tempfile.TemporaryDirectory() as tmp:

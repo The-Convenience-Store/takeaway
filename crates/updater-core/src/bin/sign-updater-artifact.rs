@@ -17,7 +17,8 @@ Options:
 Environment:
   UPDATER_SIGNING_PRIVATE_KEY
   UPDATER_SIGNING_PRIVATE_KEY_PATH
-  UPDATER_SIGNING_PRIVATE_KEY_PASSWORD";
+  UPDATER_SIGNING_PRIVATE_KEY_PASSWORD
+  UPDATER_RELEASE_VERSION        Release version to sign with the artifact";
 
 struct CliArgs {
     artifact_path: PathBuf,
@@ -43,8 +44,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .file_name()
         .and_then(|name| name.to_str());
 
-    let signature =
-        sign_artifact_with_filename(&artifact, filename, &private_key, password.as_deref())?;
+    let version = env::var("UPDATER_RELEASE_VERSION").ok();
+    let signature = sign_artifact_with_filename(
+        &artifact,
+        filename,
+        version.as_deref(),
+        &private_key,
+        password.as_deref(),
+    )?;
 
     let output_path = args
         .output_path

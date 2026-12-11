@@ -316,9 +316,13 @@ def patch_bundle_type_marker(binary_path: Path, bundle_kind: str) -> bool:
     return True
 
 
-def sign_updater_artifact(artifact_path: Path, env=None) -> Path:
-    """Creates `<artifact>.sig` using `UPDATER_SIGNER` or `updater-core`'s `sign-updater-artifact`."""
+def sign_updater_artifact(artifact_path: Path, version=None, env=None) -> Path:
+    """Creates `<artifact>.sig` using `UPDATER_SIGNER` or `updater-core`'s `sign-updater-artifact`.
+    The signature covers `version` too (passed as `UPDATER_RELEASE_VERSION`); the updater refuses
+    an archive whose signature names a different version than its feed."""
     run_env = dict(os.environ if env is None else env)
+    if version:
+        run_env["UPDATER_RELEASE_VERSION"] = version
     sig_path = artifact_path.with_name(artifact_path.name + ".sig")
     sig_path.unlink(missing_ok=True)
     custom_signer = run_env.get("UPDATER_SIGNER")
@@ -841,7 +845,7 @@ def bundle_macos(
     if not args.no_sign and (
         run_env.get("UPDATER_SIGNER") or run_env.get("UPDATER_SIGNING_PRIVATE_KEY")
     ):
-        sign_updater_artifact(updater, env=run_env)
+        sign_updater_artifact(updater, version=args.version, env=run_env)
         write_macos_update_feed(
             config, args.target, args.version, updater, bundle_dir / "update"
         )
@@ -1107,7 +1111,7 @@ def bundle_linux(
             elif result.returncode != 0:
                 sys.exit(f"dpkg-deb failed: {result.stderr.strip()}")
         if not args.no_sign:
-            sign_updater_artifact(deb_path, env=run_env)
+            sign_updater_artifact(deb_path, version=args.version, env=run_env)
 
     if "appimage" in bundles:
         appimage_dir = bundle_dir / "appimage"
@@ -1179,7 +1183,7 @@ def bundle_linux(
         )
         appimage_path.chmod(appimage_path.stat().st_mode | 0o755)
         if not args.no_sign:
-            sign_updater_artifact(appimage_path, env=run_env)
+            sign_updater_artifact(appimage_path, version=args.version, env=run_env)
 
 
 def nsis_escape(value: str) -> str:
@@ -1383,7 +1387,7 @@ def bundle_windows(
         subprocess.run([makensis, "/NOCD", str(nsi)], env=run_env, check=True)
 
     if not args.no_sign:
-        sign_updater_artifact(output_exe, env=run_env)
+        sign_updater_artifact(output_exe, version=args.version, env=run_env)
 
 
 def bundle(args):

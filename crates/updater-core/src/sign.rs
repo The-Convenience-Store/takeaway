@@ -15,27 +15,37 @@ const MINISIGN_COMMENT_PREFIX: &str = "untrusted comment:";
 /// secret keys and password-encrypted secret keys (defaulting to an empty password
 /// when `password` is `None` or empty, without ever prompting interactively).
 pub fn sign_artifact(data: &[u8], private_key: &str, password: Option<&str>) -> Result<String> {
-    sign_artifact_with_filename(data, None, private_key, password)
+    sign_artifact_with_filename(data, None, None, private_key, password)
 }
 
-/// Signs raw artifact bytes like [`sign_artifact`], optionally recording `filename`
-/// in the minisign trusted comment (`timestamp:<unix>\tfile:<filename>`).
+/// Signs raw artifact bytes like [`sign_artifact`], optionally recording `filename` and the
+/// release `version` in the minisign trusted comment
+/// (`timestamp:<unix>\tfile:<filename>\tversion:<version>`). The signature covers that comment,
+/// so the updater can trust the version it names.
 pub fn sign_artifact_with_filename(
     data: &[u8],
     filename: Option<&str>,
+    version: Option<&str>,
     private_key: &str,
     password: Option<&str>,
 ) -> Result<String> {
     let secret_key = unlock_secret_key(private_key, password)?;
-    let trusted_comment = filename
-        .filter(|name| !name.is_empty() && !name.contains(['\r', '\n']))
-        .map(|name| {
-            let timestamp = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|duration| duration.as_secs())
-                .unwrap_or(0);
-            format!("timestamp:{timestamp}\tfile:{name}")
-        });
+    let usable = |value: &&str| !value.is_empty() && !value.contains(['\r', '\n', '\t']);
+    let file = filename.filter(usable).map(|name| format!("\tfile:{name}"));
+    let version = version
+        .filter(usable)
+        .map(|version| format!("\tversion:{version}"));
+    let trusted_comment = (file.is_some() || version.is_some()).then(|| {
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_secs())
+            .unwrap_or(0);
+        format!(
+            "timestamp:{timestamp}{}{}",
+            file.unwrap_or_default(),
+            version.unwrap_or_default()
+        )
+    });
 
     let signature_box = minisign::sign(
         None,
@@ -132,6 +142,7 @@ mod tests {
             let signature = sign_artifact_with_filename(
                 artifact,
                 Some("Takeaway.app.tar.gz"),
+                None,
                 secret,
                 password,
             )

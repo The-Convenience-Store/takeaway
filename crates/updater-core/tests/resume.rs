@@ -4,14 +4,14 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use updater_core::{ResolvedRelease, UpdateChecker, UpdateConfig, Version};
 
-// check-clean:allow-start public test vector from minisign-verify
-// Public test vector from minisign-verify, signing the four bytes "test".
-const PUBKEY: &str = "untrusted comment: minisign public key
-RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3";
-const SIGNATURE: &str = "untrusted comment: signature from minisign secret key
-RWQf6LRCGA9i59SLOFxz6NxvASXDJeRtuZykwQepbDEGt87ig1BNpWaVWuNrm73YiIiJbq71Wi+dP9eKL8OC351vwIasSSbXxwA=
-trusted comment: timestamp:1555779966\tfile:test
-QtKMXWyYcwdpZAlPF7tE2ENJkRd1ujvKjlj1m9RtHTBnZPa5WKU5uWRs5GoP5M/VqE81QFuMKI5k/SfNQUaOAA==";
+// check-clean:allow-start throwaway public test key and signature, no secret
+// A throwaway test key, signing the four bytes "test" for version 1.0.1.
+const PUBKEY: &str = "untrusted comment: minisign public key: 4CD0D4C6ACECF3C4
+RWTE8+ysxtTQTEpOJjOGMVpxs/esQeG39Bj6cx4hAPqTdOlUBSSo+y/k";
+const SIGNATURE: &str = "untrusted comment: signature from rsign secret key
+RUTE8+ysxtTQTNd1DbxpKkui07uJSHbkJcJJKuyMzHm6A0USnlmMaU6Vuv1eiHvUqURq28CmV5oaFNBpmba/Qu/y7tUBuJq9dAU=
+trusted comment: timestamp:1797031987\tfile:test\tversion:1.0.1
+86ea4+He4S4Bmpf2K8eM8g8hPVq6ILIr3HB92kvw1S4ZkYQCC/BQHlcTBcPktfZQJvdkZKjdUhju+sFXWQCsAQ==";
 // check-clean:allow-end
 
 fn checker(url: &str) -> (UpdateChecker, ResolvedRelease) {
