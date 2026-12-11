@@ -18,7 +18,7 @@ use gpui::{
     AnyElement, App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
     FontStyle, FontWeight, HighlightStyle, Hsla, KeyDownEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollEvent, SharedString, StyledText,
-    Subscription, Task, Window, div, prelude::*, px, rgb, svg,
+    Subscription, Task, Window, div, prelude::*, px, svg,
 };
 use serde_json::{Value, json};
 use takeaway_listener_core::LiveTranscriptSegment;
@@ -124,7 +124,7 @@ pub struct TranscriptView {
 }
 
 pub enum TranscriptEvent {
-    /// The Transcript tab menu's "Resume listening".
+    /// The Transcript tab menu's "Resume recording".
     ResumeListening,
     /// A failed transcription's "Open transcription settings".
     OpenSettings,
@@ -1657,47 +1657,14 @@ fn seekable(word: &SegmentWord) -> bool {
     word.is_final
 }
 
-/// Golden-angle hues in OKLCH, remote speakers rotated 180°.
-fn segment_color(key: &SegmentKey, dark: bool) -> Hsla {
-    let mut index = key.speaker_index.unwrap_or(0) as u32 as f64;
-    if let Some(human) = &key.speaker_human_id {
-        let mut hash = 0u32;
-        for unit in human.encode_utf16() {
-            hash = hash.wrapping_mul(31).wrapping_add(u32::from(unit));
-        }
-        index = f64::from(hash);
-    }
-    let offset = if key.speaker_human_id.is_none() && key.channel == ChannelProfile::RemoteParty {
-        180.
+/// Speakers are told apart by name, not colour: one accent per screen. You, on the
+/// microphone, read in the foreground; everyone else is muted.
+fn segment_color(key: &SegmentKey, colors: &Theme) -> Hsla {
+    if key.speaker_human_id.is_none() && key.channel == ChannelProfile::DirectMic {
+        colors.foreground
     } else {
-        0.
-    };
-    // Speaker one (you, on the microphone) starts at the brand blue rather than a red.
-    let hue = (255. + index * 137.508 + offset) % 360.;
-    oklch(if dark { 0.72 } else { 0.55 }, 0.15, hue)
-}
-
-fn oklch(lightness: f64, chroma: f64, hue: f64) -> Hsla {
-    let (a, b) = (
-        chroma * hue.to_radians().cos(),
-        chroma * hue.to_radians().sin(),
-    );
-    let l = (lightness + 0.396_337_777_4 * a + 0.215_803_757_3 * b).powi(3);
-    let m = (lightness - 0.105_561_345_8 * a - 0.063_854_172_8 * b).powi(3);
-    let s = (lightness - 0.089_484_177_5 * a - 1.291_485_548 * b).powi(3);
-    let channel = |linear: f64| {
-        let linear = linear.clamp(0., 1.);
-        let value = if linear <= 0.003_130_8 {
-            12.92 * linear
-        } else {
-            1.055 * linear.powf(1. / 2.4) - 0.055
-        };
-        (value * 255.).round() as u32
-    };
-    let red = channel(4.076_741_662_1 * l - 3.307_711_591_3 * m + 0.230_969_929_2 * s);
-    let green = channel(-1.268_438_004_6 * l + 2.609_757_401_1 * m - 0.341_319_396_5 * s);
-    let blue = channel(-0.004_196_086_3 * l - 0.703_418_614_7 * m + 1.707_614_701 * s);
-    rgb((red << 16) | (green << 8) | blue).into()
+        colors.muted_foreground
+    }
 }
 
 /// Icon, title and muted description.
@@ -2492,7 +2459,6 @@ impl Render for TranscriptView {
                 .copied()
         });
         let colors = theme(window);
-        let dark = colors.background.l < 0.5;
         let live = self.live(cx);
         if !self.loaded && self.error.is_none() {
             return div().id("note-transcript").size_full();
@@ -2596,7 +2562,6 @@ impl Render for TranscriptView {
                         live_transcript.as_ref(),
                         editing,
                         selected,
-                        dark,
                         colors,
                         cx,
                     );
@@ -3083,11 +3048,10 @@ impl TranscriptView {
         live_transcript: Option<&Arc<str>>,
         editing: bool,
         selected: bool,
-        dark: bool,
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let color = segment_color(&row.key, dark);
+        let color = segment_color(&row.key, &colors);
         let open = self
             .picker
             .as_ref()
@@ -3513,7 +3477,7 @@ impl TranscriptView {
             (TabAction::CopyCleaned, "Copy cleaned", !has_words),
         ];
         if inactive {
-            items.push((TabAction::ResumeListening, "Resume listening", false));
+            items.push((TabAction::ResumeListening, "Resume recording", false));
         }
         if self.audio.is_some() && inactive && !uploads.running(&self.session) {
             items.push((TabAction::Retranscribe, "Re-transcribe", false));
@@ -3829,22 +3793,6 @@ mod tests {
             rendered.segments[1].key.channel,
             ChannelProfile::RemoteParty
         );
-    }
-
-    #[test]
-    fn segment_colors_match_the_oklch_palette() {
-        let key = SegmentKey {
-            channel: ChannelProfile::DirectMic,
-            speaker_index: None,
-            speaker_human_id: None,
-        };
-        // You start at the brand blue; the other side sits opposite it.
-        assert_eq!(segment_color(&key, false), oklch(0.55, 0.15, 255.));
-        let remote = SegmentKey {
-            channel: ChannelProfile::RemoteParty,
-            ..key
-        };
-        assert_eq!(segment_color(&remote, false), oklch(0.55, 0.15, 75.));
     }
 
     fn word(id: Option<&str>, text: &str, final_: bool) -> SegmentWord {

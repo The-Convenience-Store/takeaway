@@ -534,46 +534,47 @@ fn render_block(block: &Block, style: &Style, id: &str) -> AnyElement {
         Block::Code { language, code } => {
             let code = code.trim_end().to_owned();
             let extension = language.clone().unwrap_or_else(|| "txt".into());
-            frame(colors)
-                .gap_2()
+            // One box: a slim header with a quiet language label and the controls, then the code.
+            div()
+                .flex()
+                .flex_col()
+                .rounded(radius::LG)
+                .border_1()
+                .border_color(colors.border)
+                .bg(colors.background)
                 .child(
                     div()
                         .h_8()
+                        .pl_3()
+                        .pr_1()
                         .flex()
                         .items_center()
-                        .ml_1()
-                        .font_family(style.mono.clone())
-                        .text_xs()
-                        .text_color(colors.muted_foreground)
-                        .child(language.clone().unwrap_or_default().to_lowercase()),
-                )
-                .child(
-                    div().h_8().flex().items_center().justify_end().child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .px_2()
-                            .py_1()
-                            .rounded(radius::CONTROL)
-                            .border_1()
-                            .border_color(colors.border)
-                            .child(download_button(
-                                id,
-                                format!("code.{extension}"),
-                                code.clone(),
-                                style,
-                            ))
-                            .child(copy_button(id, code.clone(), style)),
-                    ),
+                        .justify_between()
+                        .child(
+                            div()
+                                .font_family(style.mono.clone())
+                                .text_xs()
+                                .text_color(colors.muted_foreground)
+                                .child(language.clone().unwrap_or_default().to_lowercase()),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(download_button(
+                                    id,
+                                    format!("code.{extension}"),
+                                    code.clone(),
+                                    style,
+                                ))
+                                .child(copy_button(id, code.clone(), style)),
+                        ),
                 )
                 .child(
                     div()
-                        .p_4()
-                        .rounded(radius::MD)
-                        .border_1()
-                        .border_color(colors.border)
-                        .bg(colors.background)
+                        .px_3()
+                        .pb_3()
                         .font_family(style.mono.clone())
                         .child(text_element(
                             &Inline {

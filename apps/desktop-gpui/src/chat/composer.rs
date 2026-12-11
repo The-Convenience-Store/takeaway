@@ -10,7 +10,7 @@ use gpui::{
     FontWeight, GlobalElementId, InspectorElementId, IntoElement, KeyDownEvent, LayoutId,
     MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Render, ScrollHandle, SharedString,
     StyledText, TextRun, UTF16Selection, Window, anchored, canvas, deferred, div, fill, point,
-    prelude::*, px, rgb, size, svg,
+    prelude::*, px, size, svg,
 };
 use serde_json::{Map, Value, json};
 
@@ -1134,22 +1134,7 @@ impl Composer {
     }
 }
 
-/// Avatar background colors, picked by `string_hash`.
-const FACEHASH_BACKGROUNDS: [u32; 10] = [
-    0xfffbeb, 0xfff1f2, 0xf5f3ff, 0xeff6ff, 0xf0fdfa, 0xf0fdf4, 0xecfeff, 0xfdf4ff, 0xeef2ff,
-    0xfefce8,
-];
-
-fn string_hash(value: &str) -> u32 {
-    let hash = value.encode_utf16().fold(0i32, |hash, unit| {
-        hash.wrapping_shl(5)
-            .wrapping_sub(hash)
-            .wrapping_add(i32::from(unit))
-    });
-    hash.unsigned_abs()
-}
-
-/// The chip's 1em avatar: a facehash tile for people, the type icon otherwise.
+/// The chip's 1em avatar: an initial for people, the type icon otherwise.
 fn mention_avatar(node: &NodeRef, colors: &crate::ui::theme::Theme) -> AnyElement {
     let attr = |key| node.attr(key).and_then(Value::as_str).unwrap_or_default();
     let tile = div()
@@ -1166,41 +1151,19 @@ fn mention_avatar(node: &NodeRef, colors: &crate::ui::theme::Theme) -> AnyElemen
                 attr("label")
             };
             let name = if name.is_empty() { "?" } else { name };
-            let background =
-                FACEHASH_BACKGROUNDS[string_hash(name) as usize % FACEHASH_BACKGROUNDS.len()];
-            // Facehash's face at chip size: two eyes over a small initial. The tiles stay pastel in
-            // both themes, so the ink is the always-dark scrim rather than foreground.
-            let ink = colors.scrim;
-            let eye = |left: f32| {
-                div()
-                    .absolute()
-                    .left(px(left))
-                    .top(px(4.))
-                    .w(px(3.))
-                    .h(px(1.))
-                    .bg(ink.opacity(0.7))
-            };
-            tile.relative()
-                .rounded(radius::SM)
-                .bg(rgb(background))
-                .child(eye(5.5))
-                .child(eye(10.5))
+            // Initials on a muted tint, like every avatar; colour stays with the one accent.
+            tile.rounded(radius::ROUND)
+                .bg(colors.muted)
+                .text_size(px(8.))
+                .line_height(px(8.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(colors.muted_foreground)
                 .child(
-                    div()
-                        .absolute()
-                        .left(px(8.))
-                        .top(px(6.))
-                        .text_size(px(4.5))
-                        .line_height(px(4.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(ink.opacity(0.5))
-                        .child(
-                            name.chars()
-                                .next()
-                                .unwrap_or('?')
-                                .to_uppercase()
-                                .to_string(),
-                        ),
+                    name.chars()
+                        .next()
+                        .unwrap_or('?')
+                        .to_uppercase()
+                        .to_string(),
                 )
                 .into_any_element()
         }
@@ -1746,14 +1709,6 @@ mod tests {
             "Quarterly planning r\u{2026}"
         );
         assert_eq!(chip_label("Maya Chen"), "Maya Chen");
-    }
-
-    #[test]
-    fn facehash_backgrounds_follow_its_string_hash() {
-        // Reference values.
-        assert_eq!(string_hash("Maya Chen"), 1_658_687_022);
-        assert_eq!(string_hash("Ana"), 65_972);
-        assert_eq!(string_hash(""), 0);
     }
 
     #[gpui::test]

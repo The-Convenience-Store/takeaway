@@ -137,10 +137,13 @@ fn pill(
                 .text_color(colors.primary_foreground)
                 .hover(move |style| style.bg(hover))
         })
+        // Secondary is outlined; a filled grey with grey text read as disabled.
         .when(!primary, |view| {
-            view.bg(colors.muted)
-                .text_color(colors.muted_foreground)
-                .hover(move |style| style.text_color(foreground))
+            view.border_1()
+                .border_color(colors.input)
+                .bg(colors.background)
+                .text_color(foreground)
+                .hover(move |style| style.bg(hover))
         })
         .a11y_button(label.text)
         .a11y_language(label.locale)

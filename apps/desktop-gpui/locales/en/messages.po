@@ -579,8 +579,8 @@ msgstr "Delete"
 msgid "Delete 1 selected note?"
 msgstr "Delete 1 selected note?"
 
-msgid "Delete Selected ({sessionCount})"
-msgstr "Delete Selected ({sessionCount})"
+msgid "Delete selected ({sessionCount})"
+msgstr "Delete selected ({sessionCount})"
 
 msgid "Delete all recurring events"
 msgstr "Delete all recurring events"

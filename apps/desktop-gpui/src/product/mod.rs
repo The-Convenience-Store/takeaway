@@ -448,7 +448,8 @@ impl ProductPane {
                             }),
                     ),
             );
-        let search = div().pb_2().flex_shrink_0().child(
+        // 12 pt from both sidebar edges, with the window's 4 pt and the sidebar's 4 pt.
+        let search = div().px_2().pb_2().flex_shrink_0().child(
             div()
                 .h(px(32.))
                 .w_full()
@@ -498,6 +499,7 @@ impl ProductPane {
                 }),
         );
         let list = div()
+            .px_2()
             .flex()
             .flex_col()
             .gap_5()
@@ -535,11 +537,11 @@ impl ProductPane {
                         div()
                             .px_3()
                             .pb_1()
-                            .text_size(px(11.))
-                            .line_height(px(16.5))
+                            .text_xs()
+                            .line_height(px(16.))
                             .font_weight(crate::ui::theme::MEDIUM)
-                            .text_color(muted.opacity(0.6))
-                            .child(group_label.text.to_uppercase()),
+                            .text_color(muted)
+                            .child(group_label.text),
                     )
                     .children(pages.into_iter().map(|page| {
                         let active = page.id == self.active.id;

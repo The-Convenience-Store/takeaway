@@ -1011,9 +1011,11 @@ impl TemplatesView {
             .font_weight(crate::ui::theme::MEDIUM)
             .map(|button| {
                 if default {
+                    // A muted badge; green would be a second accent.
                     button
-                        .text_color(colors.success)
-                        .child(icon("CheckIconBold", 14., colors.success))
+                        .bg(colors.muted)
+                        .text_color(colors.muted_foreground)
+                        .child(icon("CheckIconBold", 14., colors.muted_foreground))
                         .child(resolved.text)
                 } else {
                     button
@@ -1081,11 +1083,14 @@ impl TemplatesView {
                                     }),
                             )
                             .child(
+                                // The page title, in the serif headline like every page.
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .text_sm()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .font_family(crate::ui::theme::serif_font(cx))
+                                    .font_weight(crate::ui::theme::SERIF_WEIGHT)
+                                    .text_size(px(22.))
+                                    .line_height(px(28.))
                                     .child(form.title.clone()),
                             ),
                     )
@@ -1470,7 +1475,7 @@ impl TemplatesView {
                     div().flex().child(
                         div()
                             .id("add-section")
-                            .a11y_button("Add Section")
+                            .a11y_button("Add section")
                             .px_4()
                             .py(px(10.))
                             .flex()
@@ -1490,7 +1495,7 @@ impl TemplatesView {
                                 cx.listener(move |this, _, _, cx| this.insert_section(total, cx)),
                             )
                             .child(icon("PlusIcon", 16., colors.foreground))
-                            .child("Add Section"),
+                            .child("Add section"),
                     ),
                 )
             })

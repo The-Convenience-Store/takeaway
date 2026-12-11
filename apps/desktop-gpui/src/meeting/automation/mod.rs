@@ -790,7 +790,7 @@ fn nearby_event(runtime: &RuntimeHandle) -> Result<desktop_runtime::Reply<Option
             NearbyEvent {
                 id: text(row, "id"),
                 title: if title.is_empty() {
-                    "Untitled Event".into()
+                    "Untitled event".into()
                 } else {
                     title
                 },

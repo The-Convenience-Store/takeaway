@@ -1107,6 +1107,13 @@ impl ChatView {
         let max_height = (f32::from(window.viewport_size().height) * 0.6).min(560.);
         let show_recent =
             !self.entries.is_empty() && !self.scroll.is_pinned() && !self.scroll.is_at_bottom();
+        let scrolled = self.scroll.handle().offset().y < px(0.);
+        let more_below = self.scroll.distance_from_bottom() > px(0.5);
+        let surface = if right {
+            colors.card
+        } else {
+            colors.app_floating_chrome
+        };
         div()
             .id("chat-body")
             .relative()
@@ -1132,6 +1139,13 @@ impl ChatView {
                     .when(!right, |view| view.max_h(px(max_height)))
                     .child(content),
             )
+            // Messages fade out under the header and above the composer rather than being cut.
+            .when(scrolled, |view| {
+                view.child(crate::ui::scroll::edge_fade(true, surface))
+            })
+            .when(more_below, |view| {
+                view.child(crate::ui::scroll::edge_fade(false, surface))
+            })
             .when(show_recent, |view| {
                 let recent_label = crate::i18n::t_resolved("Go to recent", cx);
                 view.child(

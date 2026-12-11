@@ -1438,10 +1438,7 @@ fn calendar_depth(
     click(cx, window, prompt.0 + 88., prompt.1 + 120.);
     click(cx, window, main.0 + 160., main.1 + 117.);
     capture(cx, window, out, "calendar-manage");
-    // The folder picker keeps focus after it closes, so Escape would leave the calendar.
-    // Reopening the popover from its chip (the first click only closes it) focuses it again.
-    click(cx, window, chip.0 + 40., chip.1 + 7.);
-    click(cx, window, chip.0 + 40., chip.1 + 7.);
+    // The calendar takes the keys back when the folder picker closes, so Escape closes the popover.
     type_text(cx, window, &["escape"]);
     capture(cx, window, out, "calendar-escape");
     if let Some(cell) = calendar_cell(today) {

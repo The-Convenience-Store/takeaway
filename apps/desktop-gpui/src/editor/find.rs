@@ -157,19 +157,15 @@ pub fn highlight_ranges(text: &str, query: &str, options: FindOptions) -> Vec<Ra
     merged
 }
 
-/// The find match color. Next/previous never move the selection, so the note shows every
-/// match alike.
+/// The find match color, an accent tint: the yellow highlighter turned olive in Night and
+/// was a second accent. Next/previous never move the selection, so every match looks alike.
 pub fn editor_match_color(colors: &Theme) -> Hsla {
-    colors.highlight
+    colors.primary.opacity(0.3)
 }
 
-/// The transcript's current word on the full highlight, other matches on half of it.
+/// The transcript's current match on the stronger tint, other matches on a lighter one.
 pub fn transcript_match_color(active: bool, colors: &Theme) -> Hsla {
-    if active {
-        colors.highlight
-    } else {
-        colors.highlight.opacity(0.5)
-    }
+    colors.primary.opacity(if active { 0.35 } else { 0.15 })
 }
 
 /// What the bar searches: the shown memo or summary editor, or the transcript.

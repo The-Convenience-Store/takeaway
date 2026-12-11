@@ -905,7 +905,7 @@ fn template_route_writes_keep_stored_json_and_settings_consistent() {
             .iter()
             .find(|template| template.id == id)
             .unwrap();
-        assert_eq!(created.title.as_ref(), "New Template");
+        assert_eq!(created.title.as_ref(), "New template");
         assert_eq!(
             created.icon,
             super::resource_list::Glyph::template_default()

@@ -141,8 +141,6 @@ const ICONS: &[(&str, &[u8])] = &[
         include_bytes!("icons/catalog/ChartLineData01Icon.svg"),
     ),
     ("CheckIcon", include_bytes!("icons/catalog/CheckIcon.svg")),
-    // Hand-drawn: the conic-gradient custom color swatch.
-    ("ColorWheel", include_bytes!("icons/catalog/ColorWheel.svg")),
     (
         "CheckIconBold",
         include_bytes!("icons/catalog/CheckIconBold.svg"),

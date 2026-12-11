@@ -1273,12 +1273,15 @@ impl PreferencesView {
             .border_color(colors.border)
             .cursor_text()
             .children(badges)
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(colors.muted_foreground)
-                    .child(search_apps.text),
-            )
+            // The open menu has the live search field; one is enough.
+            .when(self.menu != Some(MENU), |view| {
+                view.child(
+                    div()
+                        .text_sm()
+                        .text_color(colors.muted_foreground)
+                        .child(search_apps.text),
+                )
+            })
             .when(writable, |view| {
                 view.on_click(cx.listener(move |this, _, window, cx| {
                     this.menu = Some(MENU);

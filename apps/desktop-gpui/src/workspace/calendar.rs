@@ -10,10 +10,10 @@ use futures::{
     future::{Either, select},
 };
 use gpui::{
-    Animation, AnimationExt, App, Context, Entity, EventEmitter, FocusHandle, FontWeight, Hsla,
-    KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render, ScrollEvent, ScrollHandle,
-    SharedString, Subscription, Task, Transformation, Window, anchored, canvas, deferred, div,
-    percentage, point, prelude::*, px, rgb, svg,
+    Animation, AnimationExt, App, Context, Entity, EventEmitter, FocusHandle, Hsla, KeyDownEvent,
+    MouseButton, MouseDownEvent, Pixels, Point, Render, ScrollEvent, ScrollHandle, SharedString,
+    Subscription, Task, Transformation, Window, anchored, canvas, deferred, div, percentage, point,
+    prelude::*, px, rgb, svg,
 };
 use serde_json::{Value, json};
 
@@ -37,6 +37,9 @@ const HEADER_HEIGHT: f32 = 48.;
 const WEEKDAY_HEIGHT: f32 = 33.;
 // Cell border (1) + vertical padding (2 × 6) + day badge (28) + its bottom margin (4).
 const CELL_CHROME: f32 = 45.;
+/// Narrower day cells drop the chip's start time so the title gets the width; the
+/// popover and the chip's label still carry the time.
+const TIMED_CHIP_MIN_CELL: f32 = 170.;
 const CHIP_HEIGHT: f32 = 15.;
 const ALL_DAY_CHIP_HEIGHT: f32 = 19.;
 const CHIP_GAP: f32 = 2.;
@@ -793,6 +796,9 @@ pub struct CalendarView {
     /// A chip's right-click menu, at the pointer.
     menu: Option<(Point<Pixels>, ChipMenu)>,
     focus: FocusHandle,
+    /// A picker's search field had the keys; take them back on the next frame so Escape
+    /// closes the popover instead of reaching the workspace.
+    refocus: bool,
     sync: Entity<CalendarSync>,
     snap: Option<Task<()>>,
     folder_picker: Entity<FolderPicker>,
@@ -879,6 +885,7 @@ impl CalendarView {
             folder_at_open: "".into(),
             menu: None,
             focus: cx.focus_handle(),
+            refocus: false,
             sync,
             snap: None,
             folder_picker,
@@ -1181,6 +1188,7 @@ impl CalendarView {
     fn close_picker(&mut self) {
         self.picker_closed = true;
         self.panel = Panel::Main;
+        self.refocus = true;
     }
 
     fn open_templates(&mut self, item: &CalendarItem, window: &mut Window, cx: &mut Context<Self>) {
@@ -1218,6 +1226,7 @@ impl CalendarView {
                 self.panel = Panel::Main;
             }
         }
+        self.refocus = true;
         cx.notify();
     }
 
@@ -1566,6 +1575,7 @@ impl CalendarView {
         &self,
         day: NaiveDate,
         item: &CalendarItem,
+        timed: bool,
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
@@ -1644,7 +1654,7 @@ impl CalendarView {
                     marker.bg(color)
                 })
                 .child(div().min_w_0().truncate().child(title))
-                .when_some(start, |chip, start| {
+                .when_some(start.filter(|_| timed), |chip, start| {
                     chip.child(
                         div()
                             .ml_auto()
@@ -2236,7 +2246,7 @@ impl CalendarView {
     ) -> gpui::Stateful<gpui::Div> {
         let rows = items
             .iter()
-            .map(|item| self.chip(day, item, colors, cx))
+            .map(|item| self.chip(day, item, true, colors, cx))
             .collect::<Vec<_>>();
         div()
             .id("calendar-more-popover")
@@ -2284,6 +2294,7 @@ impl CalendarView {
             cell_height.map(|height| height - CELL_CHROME),
         );
         let hidden = items.len() - shown;
+        let timed = self.compact_day_width() >= TIMED_CHIP_MIN_CELL;
         let popover_here = self.popover.as_ref().filter(|popover| popover.day() == day);
         // An item opened from the "+N more" list stays anchored there.
         let detached = popover_here.and_then(|popover| match popover {
@@ -2345,7 +2356,7 @@ impl CalendarView {
                     .children(
                         items[..shown]
                             .iter()
-                            .map(|item| self.chip(day, item, colors, cx)),
+                            .map(|item| self.chip(day, item, timed, colors, cx)),
                     )
                     .when(hidden > 0, |list| {
                         let popover = Popover::More(day);
@@ -2409,9 +2420,10 @@ impl CalendarView {
                         div()
                             .id("calendar-title")
                             .a11y_heading(title.clone(), 1)
-                            .text_sm()
-                            .line_height(px(20.))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_family(crate::ui::theme::serif_font(cx))
+                            .font_weight(crate::ui::theme::SERIF_WEIGHT)
+                            .text_size(px(22.))
+                            .line_height(px(28.))
                             .text_color(colors.foreground)
                             .child(title),
                     )
@@ -2727,6 +2739,9 @@ impl CalendarView {
 impl Render for CalendarView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme(window);
+        if std::mem::take(&mut self.refocus) && self.popover.is_some() {
+            self.focus.focus(window, cx);
+        }
         self.today = self.clock.today();
         let entity = cx.entity().downgrade();
         let columns = self.columns;
@@ -3569,6 +3584,85 @@ mod tests {
         after_delete.find(Role::Button, "Default template Default (Auto)");
 
         // Suspend watches before shutdown so background tasks release the runtime cleanly.
+        window.update_view(|view, _, _| view.suspend());
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[test]
+    fn closing_the_folder_picker_gives_escape_back_to_the_popover() {
+        use gpui::Role;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("calendar_picker_focus.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let clock = Clock {
+            use_24_hour_time: false,
+            timezone: Some(chrono_tz::UTC),
+        };
+        let today = clock.today();
+        let (start, end) = (format!("{today}T10:00:00Z"), format!("{today}T10:30:00Z"));
+        futures::executor::block_on(
+            runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO events (id,tracking_id_event,calendar_id,title,started_at,ended_at)
+                             VALUES ('ev-one','t-one','cal','Design review',?,?)"
+                                .into(),
+                            vec![json!(start), json!(end)],
+                        )
+                        .await
+                        .map_err(failure)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+
+        let view_runtime = runtime.clone();
+        let window = crate::ui::a11y::TestA11yWindow::open(
+            gpui::size(px(900.), px(600.)),
+            |cx| cx.set_global(crate::i18n::LocaleState::new("en")),
+            move |_, cx| {
+                let sync = cx.new(|_| super::super::calendar_accounts::CalendarSync::new());
+                let mut view = CalendarView::new(view_runtime, sync, cx);
+                view.set_clock(clock, cx);
+                view.load(cx);
+                view
+            },
+        );
+        for _ in 0..400 {
+            window.platform.dispatcher.run_until_parked();
+            if window.update_view(|view, _, _| view.page.is_some()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        window.update_view(|view, window, cx| {
+            view.toggle_popover(Popover::Item(today, "ev-one".into()), window, cx);
+        });
+        let tree = window.draw_tree();
+        window.press(tree.find(Role::Button, "Add to folder").id);
+        window.draw_tree();
+        let focused = |window: &crate::ui::a11y::TestA11yWindow<CalendarView>| {
+            window.update_view(|view, window, _| view.focus.is_focused(window))
+        };
+        // The picker's search field has the keys while it is open.
+        assert!(!focused(&window));
+
+        window.update_view(|view, _, cx| {
+            view.folder_picker
+                .update(cx, |_, cx| cx.emit(FolderPickerEvent::Dismiss));
+        });
+        window.draw_tree();
+        assert!(window.update_view(|view, _, _| view.popover.is_some()));
+        assert!(focused(&window));
+
         window.update_view(|view, _, _| view.suspend());
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }

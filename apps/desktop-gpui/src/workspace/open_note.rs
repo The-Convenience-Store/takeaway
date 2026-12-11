@@ -87,7 +87,7 @@ pub struct NoteView {
     batch: Option<Job>,
     /// Whether the open note has content, read when the note menu opens.
     menu_note_content: bool,
-    /// Subscriptions owned by the active `TranscriptView` (Resume listening and draft-state observer).
+    /// Subscriptions owned by the active `TranscriptView` (Resume recording and draft-state observer).
     transcript_events: Vec<Subscription>,
     /// Cached `(has_blocking_drafts, edit_mode)` from `self.transcript` so the Transcript tab stays
     /// reachable whenever conflicted or unsaved drafts exist and the header toggle stays in sync.
@@ -1433,7 +1433,7 @@ impl NoteView {
                 crate::i18n::t("Stop listening", cx),
             )
         } else if self.details.has_transcript || self.audio.is_some() {
-            ("editor/Mic01Icon.svg", "Resume listening")
+            ("editor/Mic01Icon.svg", "Resume recording")
         } else {
             ("editor/Mic01Icon.svg", "Start recording")
         };

@@ -695,11 +695,14 @@ impl FoldersView {
                                     }),
                             )
                             .child(
+                                // The page title, in the serif headline like every page.
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .text_sm()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .font_family(crate::ui::theme::serif_font(cx))
+                                    .font_weight(crate::ui::theme::SERIF_WEIGHT)
+                                    .text_size(px(22.))
+                                    .line_height(px(28.))
                                     .when(self.busy, |view| view.opacity(0.5))
                                     .on_key_down(cx.listener(
                                         |this, event: &KeyDownEvent, window, cx| {

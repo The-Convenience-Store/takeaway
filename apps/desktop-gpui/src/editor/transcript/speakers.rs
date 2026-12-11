@@ -704,9 +704,8 @@ impl TranscriptView {
                 )
                 .into_any_element()
         };
-        let participants_heading: SharedString =
-            crate::i18n::t("Participants", cx).to_uppercase().into();
-        let people_heading: SharedString = crate::i18n::t("People", cx).to_uppercase().into();
+        let participants_heading: SharedString = crate::i18n::t("Participants", cx).into();
+        let people_heading: SharedString = crate::i18n::t("People", cx).into();
         let mut rows: Vec<AnyElement> = Vec::new();
         for (title, people) in [
             (participants_heading, &participants),
@@ -720,7 +719,7 @@ impl TranscriptView {
                 rows.push(option(
                     format!("speaker-{}", person.id).into(),
                     Choice::Person(person.id.clone()),
-                    facehash(&person.name, 28.).into_any_element(),
+                    facehash(&person.name, 28., &colors).into_any_element(),
                     person.name.clone(),
                     person.email.clone(),
                     cx,

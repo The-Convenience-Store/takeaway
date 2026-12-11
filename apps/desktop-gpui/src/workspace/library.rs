@@ -5,7 +5,7 @@ use chrono::{Datelike, Utc};
 use chrono_tz::Tz;
 use desktop_runtime::{LibraryPage, SessionId};
 use gpui::{
-    Context, EventEmitter, FocusHandle, Hsla, ListAlignment, ListOffset, ListState, Pixels, Render,
+    Context, EventEmitter, FocusHandle, ListAlignment, ListOffset, ListState, Pixels, Render,
     Window, div, list, prelude::*, px, svg,
 };
 
@@ -44,7 +44,8 @@ pub struct LibraryView {
     show_folder: bool,
     show_tags: bool,
     /// A row `scroll_row_to` anchored at the top, centred once its neighbours are measured.
-    centring: Option<(usize, f32, bool)>,
+    /// The row being centred and the frame of the move: 0 jumps, 1 centres, 2 snaps.
+    centring: Option<(usize, f32, u8)>,
     /// The open note's row has not loaded yet; reveal it when it does.
     reveal_active: bool,
     now_hovered: bool,
@@ -73,7 +74,7 @@ impl NoteMenu {
         if self.bulk {
             let count = self.ids.len().to_string();
             vec![crate::i18n::tf(
-                "Delete Selected ({sessionCount})",
+                "Delete selected ({sessionCount})",
                 &[("sessionCount", count.as_str())],
                 cx,
             )]
@@ -396,8 +397,10 @@ impl LibraryView {
     fn reveal_row(&mut self, row: usize) {
         let viewport = self.scroll.viewport_bounds();
         let margin = px(12.);
+        // A row under the pinned heading is hidden, not visible.
+        let top = margin.max(self.covered());
         let visible = self.scroll.bounds_for_item(row).is_some_and(|item| {
-            item.top() >= viewport.top() + margin && item.bottom() <= viewport.bottom() - margin
+            item.top() >= viewport.top() + top && item.bottom() <= viewport.bottom() - margin
         });
         if !visible {
             self.scroll_row_to(row, 0.45);
@@ -506,18 +509,18 @@ impl LibraryView {
             item_ix: row,
             offset_in_item: px(0.),
         });
-        self.centring = Some((row, ratio, false));
+        self.centring = Some((row, ratio, 0));
     }
 
     fn centre_row(&mut self, window: &mut Window) {
         match self.centring.take() {
-            Some((row, ratio, false)) => {
-                self.centring = Some((row, ratio, true));
+            Some((row, ratio, 0)) => {
+                self.centring = Some((row, ratio, 1));
                 window.request_animation_frame();
             }
             // Measured from where the row landed: near the end the list clamps the anchor, so
             // the row is not necessarily at the top.
-            Some((row, ratio, true)) => {
+            Some((row, ratio, 1)) => {
                 if let Some(bounds) = self.scroll.bounds_for_item(row) {
                     let viewport = self.scroll.viewport_bounds();
                     self.scroll.scroll_by(
@@ -526,8 +529,35 @@ impl LibraryView {
                             - viewport.size.height * ratio,
                     );
                 }
+                self.centring = Some((row, ratio, 2));
+                window.request_animation_frame();
             }
+            Some(_) => self.snap_under_heading(),
             None => {}
+        }
+    }
+
+    /// How far down the pinned heading covers the list.
+    fn covered(&self) -> Pixels {
+        // Only the height is read; the colours do not matter.
+        self.sticky_heading(Theme::light())
+            .map_or(px(0.), |(_, height)| height)
+    }
+
+    /// Scrolls back the note cut by the pinned heading's edge, so a jump never lands with a
+    /// row half hidden under it.
+    fn snap_under_heading(&self) {
+        let edge = self.scroll.viewport_bounds().top() + self.covered();
+        let first = self.scroll.logical_scroll_top().item_ix;
+        let cut = (first..first + 4).find_map(|ix| {
+            let bounds = self.scroll.bounds_for_item(ix)?;
+            (matches!(self.timeline.rows.get(ix), Some(Row::Item { .. }))
+                && bounds.top() < edge
+                && bounds.bottom() > edge)
+                .then_some(bounds.top() - edge)
+        });
+        if let Some(cut) = cut {
+            self.scroll.scroll_by(cut);
         }
     }
 
@@ -1198,9 +1228,10 @@ impl LibraryView {
             }))
     }
 
-    /// The sticky bucket heading: one pins at a time, and the next bucket pushes it up
-    /// and out of the timeline, which clips it.
-    fn sticky_heading(&self, colors: Theme) -> Option<gpui::Div> {
+    /// The sticky bucket heading and how far down it covers. Once the bucket's last row hides
+    /// behind it, it gives way to a plain mask down to the next heading: a label over no rows
+    /// read as an empty group, and without the mask that row would peek out sliced.
+    fn sticky_heading(&self, colors: Theme) -> Option<(gpui::Div, Pixels)> {
         let top = self.scroll.logical_scroll_top();
         if top.item_ix == 0 && top.offset_in_item <= px(0.) {
             return None;
@@ -1209,28 +1240,33 @@ impl LibraryView {
         if index == top.item_ix && top.offset_in_item <= px(0.) {
             return None;
         }
+        let layer = || {
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .bg(colors.background)
+        };
+        // The heading, its `pb_1` and the hairline.
+        let pinned = px(HEADING_HEIGHT + 5.);
         let viewport = self.scroll.viewport_bounds();
-        let shift = end
+        let next = end
             .and_then(|end| self.scroll.bounds_for_item(end))
-            .map_or(px(0.), |bounds| {
-                (bounds.top() - viewport.top() - px(HEADING_HEIGHT)).min(px(0.))
-            });
-        Some(
-            div().absolute().inset_0().overflow_hidden().child(
-                div()
-                    .absolute()
-                    .top(shift)
-                    .left_0()
-                    .right_0()
-                    // A hairline and a little room under the pinned heading, so the row
-                    // scrolling beneath it disappears cleanly instead of peeking out.
-                    .pb_1()
-                    .bg(colors.background)
-                    .border_b_1()
-                    .border_color(colors.border)
-                    .child(heading(label.clone(), colors)),
-            ),
-        )
+            .map(|bounds| bounds.top() - viewport.top())
+            .filter(|next| *next < pinned);
+        if let Some(next) = next {
+            let height = next.max(px(0.));
+            return Some((layer().h(height), height));
+        }
+        Some((
+            layer()
+                .pb_1()
+                .border_b_1()
+                .border_color(colors.border)
+                .child(heading(label.clone(), colors)),
+            pinned,
+        ))
     }
 }
 
@@ -1271,17 +1307,6 @@ fn chip(id: &'static str, colors: Theme) -> gpui::Stateful<gpui::Div> {
 
 fn chip_icon(path: &'static str, size: f32) -> gpui::Svg {
     svg().path(path).size(px(size)).flex_shrink_0()
-}
-
-/// A hairline along the bottom edge while more notes sit below it.
-fn more_below(color: Hsla) -> gpui::Div {
-    div()
-        .absolute()
-        .left_0()
-        .right_0()
-        .bottom_0()
-        .h(px(1.))
-        .bg(color)
 }
 
 #[derive(Clone, Copy)]
@@ -1387,9 +1412,10 @@ impl Render for LibraryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.centre_row(window);
         let colors = theme(window);
-        let (_, remaining) = self.scroll_offset();
+        let (offset, remaining) = self.scroll_offset();
         let (chips, bottom_now) = self.chips(colors, cx);
         let sticky = self.sticky_heading(colors);
+        let covered = sticky.as_ref().map_or(px(0.), |(_, height)| *height);
         let now_indicator = self.now_indicator(colors, cx);
         div()
             .id("timeline")
@@ -1473,10 +1499,14 @@ impl Render for LibraryView {
                 .size_full(),
             )
             .when_some(now_indicator, |view, layer| view.child(layer))
-            .when(remaining > px(12.), |view| {
-                view.child(more_below(colors.border))
+            // Rows fade out at both clipped edges rather than being cut by a hard line.
+            .when(offset > px(0.), |view| {
+                view.child(crate::ui::scroll::edge_fade(true, colors.background).top(covered))
             })
-            .when_some(sticky, |view, sticky| view.child(sticky))
+            .when(remaining > px(0.5), |view| {
+                view.child(crate::ui::scroll::edge_fade(false, colors.background))
+            })
+            .when_some(sticky, |view, (sticky, _)| view.child(sticky))
             .when_some(chips, |view, chips| view.child(chips))
             .when_some(bottom_now, |view, chip| view.child(chip))
             .when_some(self.menu.clone(), |view, menu| {

@@ -827,7 +827,8 @@ pub fn render_row(
         if row.kind == "codeBlock" {
             run.font.family = crate::ui::theme::monospace_font(cx);
         }
-        if row.kind == "heading" {
+        // The title keeps the serif's one weight; asking Newsreader for bold fell back to the sans.
+        if row.kind == "heading" && !title {
             run.font.weight = if row.level == 1 {
                 FontWeight::BOLD
             } else {

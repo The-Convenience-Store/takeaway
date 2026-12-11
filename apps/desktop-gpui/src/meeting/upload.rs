@@ -1296,12 +1296,12 @@ impl Uploads {
         cx: &mut Context<Self>,
     ) {
         let (label, extensions, prompt) = if audio {
-            ("Audio", &AUDIO_EXTENSIONS[..], "Upload Audio")
+            ("Audio", &AUDIO_EXTENSIONS[..], "Upload audio")
         } else {
             (
                 "Transcript",
                 &TRANSCRIPT_EXTENSIONS[..],
-                "Upload Transcript",
+                "Upload transcript",
             )
         };
         let request = Picker {

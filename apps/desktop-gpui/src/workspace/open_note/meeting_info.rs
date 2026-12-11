@@ -928,7 +928,7 @@ impl MeetingInfo {
                     .font_weight(MEDIUM)
                     .text_color(colors.foreground)
                     .child(if event.title.is_empty() {
-                        "Untitled Event".to_owned()
+                        "Untitled event".to_owned()
                     } else {
                         event.title.clone()
                     }),

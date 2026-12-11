@@ -4878,7 +4878,7 @@ impl Render for EditorPane {
                 .child(
                     div()
                         .id("spell-ignore")
-                        .a11y_menu_item("Ignore Spelling")
+                        .a11y_menu_item("Ignore spelling")
                         .a11y_press(cx, |this, window, cx| this.ignore_spelling(window, cx))
                         .h(px(28.))
                         .px_3()
@@ -4896,12 +4896,12 @@ impl Render for EditorPane {
                                 cx.stop_propagation();
                             }),
                         )
-                        .child("Ignore Spelling"),
+                        .child("Ignore spelling"),
                 )
                 .child(
                     div()
                         .id("spell-learn")
-                        .a11y_menu_item("Add to Dictionary")
+                        .a11y_menu_item("Add to dictionary")
                         .a11y_press(cx, |this, window, cx| this.learn_spelling(window, cx))
                         .h(px(28.))
                         .px_3()
@@ -4919,7 +4919,7 @@ impl Render for EditorPane {
                                 cx.stop_propagation();
                             }),
                         )
-                        .child("Add to Dictionary"),
+                        .child("Add to dictionary"),
                 )
         });
         let weak_focus = cx.weak_entity();

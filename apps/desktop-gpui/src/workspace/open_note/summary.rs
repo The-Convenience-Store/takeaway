@@ -1192,12 +1192,14 @@ impl NoteView {
         }
         frame
             .child(
+                // The serif headline the finished summary's title uses.
                 div()
                     .mb_4()
-                    .min_h(px(30.))
-                    .text_size(px(24.))
-                    .line_height(px(30.))
-                    .font_weight(FontWeight::BOLD)
+                    .min_h(px(36.))
+                    .font_family(crate::ui::theme::serif_font(cx))
+                    .font_weight(crate::ui::theme::SERIF_WEIGHT)
+                    .text_size(px(30.))
+                    .line_height(px(36.))
                     .map(|view| {
                         if title.trim().is_empty() {
                             view.child(pulse(

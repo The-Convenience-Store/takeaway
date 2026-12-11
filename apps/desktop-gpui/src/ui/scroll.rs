@@ -1,6 +1,28 @@
-use gpui::{Pixels, ScrollEvent, ScrollHandle, Window, point, px};
+use gpui::{
+    Div, Hsla, Pixels, ScrollEvent, ScrollHandle, Window, div, linear_color_stop, linear_gradient,
+    point, prelude::*, px,
+};
 
 const ANCHOR_TOLERANCE: Pixels = px(1.);
+
+/// How far content fades out at a scroll area's clipped edge.
+pub const EDGE_FADE: Pixels = px(12.);
+
+/// A strip along a scroll area's top or bottom edge that fades into its `background`, so a row
+/// leaves the edge softly instead of looking sliced. It takes no clicks; the parent must be
+/// `relative`.
+pub fn edge_fade(top: bool, background: Hsla) -> Div {
+    // Solid for the first few points, so a glyph's last sliver at the edge is hidden too.
+    let solid = linear_color_stop(background, 0.4);
+    let clear = linear_color_stop(background.opacity(0.), 1.);
+    // 180 degrees runs from the top edge down; 0 from the bottom edge up.
+    let strip = div().absolute().left_0().right_0().h(EDGE_FADE);
+    if top {
+        strip.top_0().bg(linear_gradient(180., solid, clear))
+    } else {
+        strip.bottom_0().bg(linear_gradient(0., solid, clear))
+    }
+}
 
 /// Bottom-anchored scroll state: follows newly appended
 /// content while pinned to the bottom anchor, releases immediately on upward user scroll,
@@ -118,7 +140,7 @@ impl BottomAnchor {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{TestAppContext, div, point, prelude::*, px};
+    use gpui::{TestAppContext, div, point, px};
 
     use super::*;
 

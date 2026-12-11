@@ -1777,7 +1777,7 @@ impl ApplicationView {
             toasts::Toast::error(format!("Quit paused: {error}"))
                 .id("quit")
                 .sticky()
-                .action("Quit Anyway", move |_, cx| {
+                .action("Quit anyway", move |_, cx| {
                     if app
                         .update(cx, |this, cx| this.force_quit_after_drain(cx))
                         .is_err()
@@ -1818,7 +1818,7 @@ impl ApplicationView {
     }
 
     /// Notes stay read-only once the runtime began shutting down. The drain keeps running and
-    /// the app quits when it finishes; once the drain deadline is exceeded, "Quit Anyway" or a
+    /// the app quits when it finishes; once the drain deadline is exceeded, "Quit anyway" or a
     /// second explicit quit exits immediately without waiting further.
     fn finish_drain(&mut self, error: ServiceError, cx: &mut Context<Self>) {
         self.drain_timed_out = true;
