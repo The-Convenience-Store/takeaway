@@ -98,12 +98,24 @@ pub fn parse(
 
     let mut profile = None;
     let mut urls = Vec::new();
+    // Windows substitutes a link into the command line as raw text, so a quote in it splits off
+    // more arguments. Nothing after a link or `--` is read as a flag.
+    let mut links_only = false;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let Some(text) = arg.to_str() else {
             tracing::warn!(argument = ?arg, "ignoring a launch argument that is not UTF-8");
             continue;
         };
+        if links_only || text == "--" || is_deep_link(text) {
+            links_only = true;
+            if is_deep_link(text) {
+                urls.push(text.to_owned());
+            } else if text != "--" {
+                tracing::warn!(argument = text, "ignoring an argument after a link");
+            }
+            continue;
+        }
         match text {
             "--help" => return Ok(Launch::Help),
             text if text == std::hint::black_box(PRINT_PACKAGE_ARG_BYTES) => {
@@ -117,7 +129,6 @@ pub fn parse(
             }
             // The app starts normally at login too; the flag only marks the login item.
             "--background" => {}
-            text if is_deep_link(text) => urls.push(text.to_owned()),
             text => tracing::warn!(argument = text, "ignoring an unknown launch argument"),
         }
     }
@@ -146,7 +157,7 @@ pub fn parse(
 /// so a restart drops them instead of opening them again.
 pub fn relaunch_args(args: impl IntoIterator<Item = OsString>) -> Vec<OsString> {
     args.into_iter()
-        .filter(|arg| !arg.to_str().is_some_and(is_deep_link))
+        .take_while(|arg| !arg.to_str().is_some_and(|arg| arg == "--" || is_deep_link(arg)))
         .collect()
 }
 
@@ -253,13 +264,34 @@ mod tests {
     }
 
     #[test]
+    fn a_link_never_becomes_a_flag() {
+        // How Windows splits `"<exe>" "%1"` for the link `takeaway://x" --profile "\\attacker\share`.
+        for values in [
+            &["takeaway://x", "--profile", "\\\\attacker\\share"][..],
+            &["--", "takeaway://x", "--profile", "\\\\attacker\\share"][..],
+            &["--", "--profile", "/tmp/p", "takeaway://x"][..],
+        ] {
+            assert_eq!(
+                run(values, Some("stable"), false).unwrap(),
+                Launch::Run {
+                    mode: Mode::Channel(Channel::Stable),
+                    urls: vec!["takeaway://x".into()],
+                },
+                "{values:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_restart_does_not_open_the_launch_link_again() {
         assert_eq!(
             relaunch_args(args(&[
                 "--profile",
                 "/tmp/p",
-                "takeaway://onboarding-demo/complete",
                 "--background",
+                "takeaway://onboarding-demo/complete",
+                "--profile",
+                "/tmp/attacker",
             ])),
             args(&["--profile", "/tmp/p", "--background"])
         );

@@ -1218,7 +1218,7 @@ def render_nsis_script(
                 f'  WriteRegStr HKCU "Software\\Classes\\{esc}" "" "URL:{nsis_escape(product)}"',
                 f'  WriteRegStr HKCU "Software\\Classes\\{esc}" "URL Protocol" ""',
                 f'  WriteRegStr HKCU "Software\\Classes\\{esc}\\DefaultIcon" "" "$INSTDIR\\{nsis_escape(exe)}.exe,0"',
-                f'  WriteRegStr HKCU "Software\\Classes\\{esc}\\shell\\open\\command" "" \'"$INSTDIR\\{nsis_escape(exe)}.exe" "%1"\'',
+                f'  WriteRegStr HKCU "Software\\Classes\\{esc}\\shell\\open\\command" "" \'"$INSTDIR\\{nsis_escape(exe)}.exe" -- "%1"\'',
             ]
         )
         scheme_uninstall.append(f'  DeleteRegKey HKCU "Software\\Classes\\{esc}"')
