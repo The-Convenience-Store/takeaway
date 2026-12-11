@@ -202,7 +202,7 @@ pub fn dispatch(runtime: &RuntimeHandle, trigger: Trigger, session: SessionId) {
         if endpoints.is_empty() {
             return Ok(());
         }
-        let Some(body) = payload(&pool, event, &session.0.to_string()).await? else {
+        let Some(body) = payload(&pool, event, session.0.as_ref()).await? else {
             return Ok(());
         };
         let body: Arc<str> = body.into();
