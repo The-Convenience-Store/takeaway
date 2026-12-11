@@ -1543,11 +1543,6 @@ fn separator(colors: Theme) -> gpui::Div {
 fn floating(width: f32, colors: Theme, content: impl IntoElement) -> gpui::Div {
     div()
         .w(px(width))
-        .p(px(2.))
-        .rounded(radius::XL)
-        .border_1()
-        .border_color(colors.app_floating_border)
-        .bg(colors.app_floating_chrome)
         .text_color(colors.popover_foreground)
         .child(
             div()

@@ -1267,17 +1267,9 @@ impl MeetingInfo {
                                     .child(self.input.clone()),
                             ),
                     )
+                    // In flow, so the popover grows to hold the list instead of spilling past it.
                     .when(self.dropdown && typed && !options.is_empty(), |view| {
-                        view.child(
-                            div().absolute().top_full().left_0().child(
-                                gpui::deferred(
-                                    gpui::anchored()
-                                        .snap_to_window()
-                                        .child(self.dropdown_view(&options, selected, colors, cx)),
-                                )
-                                .with_priority(3),
-                            ),
-                        )
+                        view.child(self.dropdown_view(&options, selected, colors, cx))
                     }),
             )
             .into_any_element()

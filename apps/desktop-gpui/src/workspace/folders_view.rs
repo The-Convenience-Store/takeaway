@@ -737,7 +737,7 @@ impl FoldersView {
                                 .when(self.actions_open, |button| {
                                     button.child(dropdown(
                                         Anchor::TopRight,
-                                        floating_menu(128., colors).child(
+                                        floating_menu(128.).child(
                                             floating_menu_body(colors).child(
                                                 menu_item(
                                                     "delete-folder",

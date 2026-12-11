@@ -225,6 +225,8 @@ pub struct Toasts {
     items: Vec<Item>,
     hovered: bool,
     ticker: Option<Task<()>>,
+    /// Sticky notices step aside while the chat is open, so they never cover it.
+    notices_hidden: bool,
 }
 
 struct ToastStore(Entity<Toasts>);
@@ -237,6 +239,7 @@ pub fn install(cx: &mut App) -> Entity<Toasts> {
         items: Vec::new(),
         hovered: false,
         ticker: None,
+        notices_hidden: false,
     });
     cx.set_global(ToastStore(toasts.clone()));
     toasts
@@ -260,6 +263,19 @@ pub fn dismiss(id: &str, cx: &mut App) {
     store.update(cx, |toasts, cx| {
         if toasts.dismiss(id, Instant::now()) {
             toasts.watch(cx);
+            cx.notify();
+        }
+    });
+}
+
+/// Hides or restores the sticky notices; timed toasts always show.
+pub fn hide_notices(hidden: bool, cx: &mut App) {
+    let Some(store) = cx.try_global::<ToastStore>().map(|store| store.0.clone()) else {
+        return;
+    };
+    store.update(cx, |toasts, cx| {
+        if toasts.notices_hidden != hidden {
+            toasts.notices_hidden = hidden;
             cx.notify();
         }
     });
@@ -787,22 +803,34 @@ impl Toasts {
     }
 }
 
+impl Toasts {
+    fn shown(&self) -> Vec<&Item> {
+        self.items
+            .iter()
+            .filter(|item| !(self.notices_hidden && item.toast.duration.is_none()))
+            .collect()
+    }
+}
+
 impl Render for Toasts {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = Instant::now();
-        let start = self.items.len().saturating_sub(VISIBLE);
-        let count = self.items.len() - start;
+        let shown = self.shown();
+        let start = shown.len().saturating_sub(VISIBLE);
+        let count = shown.len() - start;
         let stacked = count > 1 && !self.hovered;
-        if self.items[start..]
+        if shown[start..]
             .iter()
             .any(|item| item.toast.gauge.is_some() || item.deadline.is_some())
         {
             window.request_animation_frame();
         }
-        let cards = (start..self.items.len())
-            .map(|index| {
-                let depth = self.items.len() - index - 1;
-                self.card(&self.items[index], depth, stacked, now, window, cx)
+        let cards = shown[start..]
+            .iter()
+            .enumerate()
+            .map(|(position, item)| {
+                let depth = count - position - 1;
+                self.card(item, depth, stacked, now, window, cx)
             })
             .collect::<Vec<_>>();
         div()
@@ -841,7 +869,22 @@ mod tests {
             items: Vec::new(),
             hovered: false,
             ticker: None,
+            notices_hidden: false,
         }
+    }
+
+    #[test]
+    fn hidden_notices_keep_timed_toasts_visible() {
+        let start = Instant::now();
+        let mut toasts = store();
+        toasts.insert(Toast::info("Set up").id("notice").sticky(), start);
+        toasts.insert(Toast::error("Failed").id("error"), start);
+        toasts.notices_hidden = true;
+        let shown = toasts.shown();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].toast.id.as_ref(), "error");
+        toasts.notices_hidden = false;
+        assert_eq!(toasts.shown().len(), 2);
     }
 
     #[test]

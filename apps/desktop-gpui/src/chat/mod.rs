@@ -311,6 +311,10 @@ impl ChatView {
         if !mode.is_open() {
             self.cancel_voice(cx);
         }
+        // Only the main window shows toasts; a note window's chat leaves them be.
+        if self.note.is_none() {
+            cx.defer(move |cx| crate::application::toasts::hide_notices(mode.is_open(), cx));
+        }
         if was_right == is_right || self.note.is_some() {
             return;
         }

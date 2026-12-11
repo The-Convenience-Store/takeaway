@@ -357,15 +357,9 @@ pub fn empty_list(icon_name: &'static str, message: &'static str, colors: Theme)
         )
 }
 
-/// The floating menu inside its chrome ring.
-pub fn floating_menu(width: f32, colors: Theme) -> gpui::Div {
-    div()
-        .w(px(width))
-        .p(px(2.))
-        .rounded(radius::XL)
-        .border_1()
-        .border_color(colors.app_floating_border)
-        .bg(colors.app_floating_chrome)
+/// The floating menu's frame; the body draws the one hairline.
+pub fn floating_menu(width: f32) -> gpui::Div {
+    div().w(px(width))
 }
 
 pub fn floating_menu_body(colors: Theme) -> gpui::Div {
@@ -415,7 +409,7 @@ pub fn context_menu(colors: Theme) -> gpui::Div {
         .w(px(224.))
         .p_1()
         .rounded(radius::LG)
-        .bg(colors.card)
+        .bg(colors.popover)
         .border_1()
         .border_color(colors.border)
 }
@@ -455,16 +449,19 @@ pub fn dropdown<T: MenuOwner + 'static>(
         .top(px(32.))
         .right_0()
         .child(gpui::deferred(
-            gpui::anchored().anchor(corner).snap_to_window().child(
-                menu.id("dropdown")
-                    .role(gpui::Role::Menu)
-                    .occlude()
-                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_mouse_down_out(cx.listener(|this: &mut T, _, _, cx| {
-                        this.close_menu();
-                        cx.notify();
-                    })),
-            ),
+            gpui::anchored()
+                .anchor(corner)
+                .snap_to_window_with_margin(px(8.))
+                .child(
+                    menu.id("dropdown")
+                        .role(gpui::Role::Menu)
+                        .occlude()
+                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_down_out(cx.listener(|this: &mut T, _, _, cx| {
+                            this.close_menu();
+                            cx.notify();
+                        })),
+                ),
         ))
         .into_any_element()
 }
@@ -476,7 +473,7 @@ pub fn popover<T: MenuOwner + 'static>(content: AnyElement, cx: &mut Context<T>)
         .top(px(34.))
         .left_0()
         .child(gpui::deferred(
-            gpui::anchored().snap_to_window().child(
+            gpui::anchored().snap_to_window_with_margin(px(8.)).child(
                 div()
                     .id("popover")
                     // The popover is a dialog; the content names itself.
@@ -495,6 +492,7 @@ pub fn popover<T: MenuOwner + 'static>(content: AnyElement, cx: &mut Context<T>)
 
 /// A window-wide dimmed backdrop centering `content`.
 pub fn modal(window: &Window, content: AnyElement) -> AnyElement {
+    let scrim = scrim(window);
     gpui::deferred(
         gpui::anchored()
             .position(gpui::point(px(0.), px(0.)))
@@ -504,7 +502,7 @@ pub fn modal(window: &Window, content: AnyElement) -> AnyElement {
                     .w(window.viewport_size().width)
                     .h(window.viewport_size().height)
                     .occlude()
-                    .bg(crate::ui::theme::theme(window).scrim.opacity(0.4))
+                    .bg(scrim)
                     .flex()
                     .items_center()
                     .justify_center()
@@ -515,7 +513,16 @@ pub fn modal(window: &Window, content: AnyElement) -> AnyElement {
     .into_any_element()
 }
 
-/// The glass dialog content; native views cannot blur what is behind them. Callers
+/// A modal backdrop that still separates layers in Night, where the page is already black.
+pub fn scrim(window: &Window) -> gpui::Hsla {
+    if crate::ui::theme::is_dark(window) {
+        gpui::black().opacity(0.6)
+    } else {
+        crate::ui::theme::theme(window).scrim.opacity(0.4)
+    }
+}
+
+/// The dialog card: opaque, since native views cannot blur what is behind them. Callers
 /// name it with its title (`a11y_dialog`).
 pub fn glass_dialog(colors: Theme) -> Stateful<gpui::Div> {
     div()
@@ -528,8 +535,9 @@ pub fn glass_dialog(colors: Theme) -> Stateful<gpui::Div> {
         .flex_col()
         .gap_4()
         .border_1()
-        .border_color(colors.border.opacity(0.45))
-        .bg(colors.card.opacity(0.6))
+        .border_color(colors.border)
+        .bg(colors.popover)
+        .text_color(colors.popover_foreground)
         .occlude()
 }
 

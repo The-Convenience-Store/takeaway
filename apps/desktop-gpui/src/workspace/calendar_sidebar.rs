@@ -231,52 +231,55 @@ pub fn context_menu(
 ) -> impl IntoElement {
     let on_select = Rc::new(on_select);
     deferred(
-        anchored().position(position).snap_to_window().child(
-            div()
-                .id(id)
-                .role(gpui::Role::Menu)
-                .w(px(224.))
-                .p_1()
-                .rounded(radius::LG)
-                .bg(colors.card)
-                .border_1()
-                .border_color(colors.border)
-                .text_color(colors.popover_foreground)
-                .occlude()
-                .on_mouse_down_out(move |_, window, cx| on_dismiss(&(), window, cx))
-                .children(items.into_iter().enumerate().map(|(index, item)| {
-                    let on_select = on_select.clone();
-                    div()
-                        .when(item.separator, |row| {
-                            row.child(div().my_1().h(px(1.)).bg(colors.border))
-                        })
-                        .child(
-                            div()
-                                .id(index)
-                                .a11y_menu_item(item.label.clone())
-                                .a11y_disabled(item.disabled)
-                                .h(px(30.))
-                                .px_3()
-                                .rounded(radius::CONTROL)
-                                .flex()
-                                .items_center()
-                                .text_sm()
-                                .map(|row| {
-                                    if item.disabled {
-                                        row.opacity(0.5)
-                                    } else {
-                                        row.cursor_pointer()
-                                            .hover(|style| style.bg(colors.accent))
-                                            .on_click(move |_, window, cx| {
-                                                cx.stop_propagation();
-                                                on_select(&index, window, cx)
-                                            })
-                                    }
-                                })
-                                .child(item.label),
-                        )
-                })),
-        ),
+        anchored()
+            .position(position)
+            .snap_to_window_with_margin(px(8.))
+            .child(
+                div()
+                    .id(id)
+                    .role(gpui::Role::Menu)
+                    .w(px(224.))
+                    .p_1()
+                    .rounded(radius::LG)
+                    .bg(colors.card)
+                    .border_1()
+                    .border_color(colors.border)
+                    .text_color(colors.popover_foreground)
+                    .occlude()
+                    .on_mouse_down_out(move |_, window, cx| on_dismiss(&(), window, cx))
+                    .children(items.into_iter().enumerate().map(|(index, item)| {
+                        let on_select = on_select.clone();
+                        div()
+                            .when(item.separator, |row| {
+                                row.child(div().my_1().h(px(1.)).bg(colors.border))
+                            })
+                            .child(
+                                div()
+                                    .id(index)
+                                    .a11y_menu_item(item.label.clone())
+                                    .a11y_disabled(item.disabled)
+                                    .h(px(30.))
+                                    .px_3()
+                                    .rounded(radius::CONTROL)
+                                    .flex()
+                                    .items_center()
+                                    .text_sm()
+                                    .map(|row| {
+                                        if item.disabled {
+                                            row.opacity(0.5)
+                                        } else {
+                                            row.cursor_pointer()
+                                                .hover(|style| style.bg(colors.accent))
+                                                .on_click(move |_, window, cx| {
+                                                    cx.stop_propagation();
+                                                    on_select(&index, window, cx)
+                                                })
+                                        }
+                                    })
+                                    .child(item.label),
+                            )
+                    })),
+            ),
     )
     .with_priority(1)
 }

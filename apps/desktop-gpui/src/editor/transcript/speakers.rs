@@ -810,11 +810,11 @@ impl TranscriptView {
                 .when(scope, |view| view.ml_2())
                 .w(px(320.))
                 .occlude()
-                .p(px(2.))
-                .rounded(radius::XL)
+                .rounded(radius::LG)
+                .overflow_hidden()
                 .border_1()
                 .border_color(colors.app_floating_border)
-                .bg(colors.app_floating_chrome)
+                .bg(colors.app_floating_panel)
                 .text_color(colors.popover_foreground)
                 .font_weight(FontWeight::NORMAL)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -841,11 +841,8 @@ impl TranscriptView {
                             div()
                                 .flex()
                                 .flex_col()
-                                .overflow_hidden()
-                                .rounded(radius::LG)
-                                .border_1()
-                                .border_color(colors.app_floating_border)
-                                .bg(colors.app_floating_panel)
+                                .border_b_1()
+                                .border_color(colors.border)
                                 .child(
                                     div().border_b_1().border_color(colors.border).py_1().child(
                                         div()
@@ -888,8 +885,8 @@ impl TranscriptView {
                                 .items_center()
                                 .justify_end()
                                 .gap_3()
-                                .py_1()
-                                .pl_2()
+                                .px_2()
+                                .pb_1()
                                 .when(scope, |footer| {
                                     let checked = picker.apply_all;
                                     footer.child(

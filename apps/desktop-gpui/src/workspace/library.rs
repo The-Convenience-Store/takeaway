@@ -1483,7 +1483,7 @@ impl Render for LibraryView {
                 view.child(gpui::deferred(
                     gpui::anchored()
                         .position(menu.position)
-                        .snap_to_window()
+                        .snap_to_window_with_margin(px(8.))
                         .child(
                             div()
                                 .id("note-context-menu")

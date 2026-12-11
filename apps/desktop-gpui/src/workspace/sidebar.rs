@@ -176,14 +176,8 @@ pub(super) fn brand_bar(colors: Theme) -> gpui::Div {
         )
 }
 
-pub(super) fn floating_panel(width: f32, colors: Theme) -> gpui::Div {
-    div()
-        .w(px(width))
-        .p(px(2.))
-        .rounded(radius::XL)
-        .border_1()
-        .border_color(colors.app_floating_border)
-        .bg(colors.app_floating_chrome)
+pub(super) fn floating_panel(width: f32) -> gpui::Div {
+    div().w(px(width))
 }
 
 pub(super) fn floating_panel_body(colors: Theme) -> gpui::Div {
@@ -425,10 +419,12 @@ impl WorkspaceView {
                         }))
                         .when_some(self.sort_menu, |button, menu| {
                             button.child(div().absolute().top(px(32.)).left_0().child(deferred(
-                                anchored().snap_to_window().child(crate::ui::motion::fade(
-                                    "sort-menu-fade",
-                                    div().child(self.sort_menu(menu, view, colors, cx)),
-                                )),
+                                anchored().snap_to_window_with_margin(px(8.)).child(
+                                    crate::ui::motion::fade(
+                                        "sort-menu-fade",
+                                        div().child(self.sort_menu(menu, view, colors, cx)),
+                                    ),
+                                ),
                             )))
                         }),
                     ),
@@ -505,7 +501,7 @@ impl WorkspaceView {
                 cx.notify();
             }))
             .child(
-                floating_panel(MENU_WIDTH, colors).child(
+                floating_panel(MENU_WIDTH).child(
                     floating_panel_body(colors)
                         .child(grouping_row)
                         .child(ordering_row),
@@ -522,7 +518,7 @@ impl WorkspaceView {
                         .a11y_language(submenu_label.locale)
                         .ml(px(-9.))
                         .mt(px(9. + MENU_ITEM_HEIGHT * row as f32))
-                        .child(floating_panel(SUBMENU_WIDTH, colors).child(
+                        .child(floating_panel(SUBMENU_WIDTH).child(
                             floating_panel_body(colors).children(
                                 SortMenu::options(row).into_iter().enumerate().map(
                                     |(option, (label_msgid, icon))| {

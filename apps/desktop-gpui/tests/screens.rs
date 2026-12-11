@@ -2818,8 +2818,13 @@ fn note_windows(
 }
 
 fn shoot(cx: &mut HeadlessAppContext, window: AnyWindowHandle, out: &std::path::Path, name: &str) {
-    cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
-        .unwrap();
+    // The test platform's resize skips the resize callback, so a widened note window would
+    // lay out at its old width and capture a black band.
+    cx.update_window(window, |_, window, cx| {
+        window.bounds_changed(cx);
+        window.draw(cx).clear(cx)
+    })
+    .unwrap();
     let image = cx.capture_screenshot(window).unwrap();
     let path = out.join(format!("{name}.png"));
     image.save(&path).unwrap();

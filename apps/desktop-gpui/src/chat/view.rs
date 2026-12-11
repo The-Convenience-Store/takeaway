@@ -476,11 +476,6 @@ impl ChatView {
             .a11y_group(gpui::Role::Menu, "Recent chats")
             .occlude()
             .w(px(288.))
-            .p(px(2.))
-            .rounded(radius::XL)
-            .border_1()
-            .border_color(colors.app_floating_border)
-            .bg(colors.app_floating_chrome)
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.history_open = false;
                 cx.notify();

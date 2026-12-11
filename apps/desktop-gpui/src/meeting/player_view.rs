@@ -131,71 +131,76 @@ impl PlayerView {
             .as_ref()
             .is_none_or(|(_, session)| Uploads::global(cx).read(cx).deleting(session));
         gpui::deferred(
-            gpui::anchored().position(position).snap_to_window().child(
-                resource_list::context_menu(colors)
-                    .id("timeline-menu")
-                    .occlude()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                        this.menu = None;
-                        cx.notify();
-                    }))
-                    .children({
-                        let state = self.snapshot.state();
-                        menu_items(state)
-                            .into_iter()
-                            .enumerate()
-                            .map(move |(index, item)| {
-                                let Some((action, label)) = item else {
-                                    return div()
-                                        .id(("timeline-menu-separator", index))
-                                        .mx(px(-4.))
-                                        .my_1()
-                                        .h(px(1.))
-                                        .bg(colors.muted)
-                                        .into_any_element();
-                                };
-                                let localized = match action {
-                                    MenuAction::Play if state == State::Paused => {
-                                        crate::i18n::t_resolved("Resume", cx)
-                                    }
-                                    MenuAction::Pause => crate::i18n::t_resolved("Pause", cx),
-                                    MenuAction::Stop => crate::i18n::t_resolved("Stop", cx),
-                                    _ => crate::i18n::LocalizedText::english(label),
-                                };
-                                let disabled = matches!(action, MenuAction::Delete) && deleting;
-                                crate::i18n::locale_scope(
-                                    ("timeline-menu-locale", index),
-                                    localized.locale,
-                                    div()
-                                        .id(("timeline-menu", index))
-                                        .a11y_menu_item(localized.text)
-                                        .a11y_disabled(disabled)
-                                        .h(px(30.))
-                                        .px_3()
-                                        .rounded(radius::CONTROL)
-                                        .flex()
-                                        .items_center()
-                                        .text_sm()
-                                        .text_color(colors.foreground)
-                                        .when_else(
-                                            disabled,
-                                            |item| item.opacity(0.5),
-                                            |item| {
-                                                item.cursor_pointer()
-                                                    .hover(move |style| style.bg(colors.accent))
-                                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                                        cx.stop_propagation();
-                                                        this.menu_action(action, cx);
-                                                    }))
-                                            },
-                                        )
-                                        .child(localized.text),
-                                )
-                                .into_any_element()
-                            })
-                    }),
-            ),
+            gpui::anchored()
+                .position(position)
+                .snap_to_window_with_margin(px(8.))
+                .child(
+                    resource_list::context_menu(colors)
+                        .id("timeline-menu")
+                        .occlude()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            this.menu = None;
+                            cx.notify();
+                        }))
+                        .children({
+                            let state = self.snapshot.state();
+                            menu_items(state)
+                                .into_iter()
+                                .enumerate()
+                                .map(move |(index, item)| {
+                                    let Some((action, label)) = item else {
+                                        return div()
+                                            .id(("timeline-menu-separator", index))
+                                            .mx(px(-4.))
+                                            .my_1()
+                                            .h(px(1.))
+                                            .bg(colors.muted)
+                                            .into_any_element();
+                                    };
+                                    let localized = match action {
+                                        MenuAction::Play if state == State::Paused => {
+                                            crate::i18n::t_resolved("Resume", cx)
+                                        }
+                                        MenuAction::Pause => crate::i18n::t_resolved("Pause", cx),
+                                        MenuAction::Stop => crate::i18n::t_resolved("Stop", cx),
+                                        _ => crate::i18n::LocalizedText::english(label),
+                                    };
+                                    let disabled = matches!(action, MenuAction::Delete) && deleting;
+                                    crate::i18n::locale_scope(
+                                        ("timeline-menu-locale", index),
+                                        localized.locale,
+                                        div()
+                                            .id(("timeline-menu", index))
+                                            .a11y_menu_item(localized.text)
+                                            .a11y_disabled(disabled)
+                                            .h(px(30.))
+                                            .px_3()
+                                            .rounded(radius::CONTROL)
+                                            .flex()
+                                            .items_center()
+                                            .text_sm()
+                                            .text_color(colors.foreground)
+                                            .when_else(
+                                                disabled,
+                                                |item| item.opacity(0.5),
+                                                |item| {
+                                                    item.cursor_pointer()
+                                                        .hover(move |style| style.bg(colors.accent))
+                                                        .on_click(cx.listener(
+                                                            move |this, _, _, cx| {
+                                                                cx.stop_propagation();
+                                                                this.menu_action(action, cx);
+                                                            },
+                                                        ))
+                                                },
+                                            )
+                                            .child(localized.text),
+                                    )
+                                    .into_any_element()
+                                })
+                        }),
+                ),
         )
         .with_priority(2)
     }
@@ -434,7 +439,7 @@ impl Render for PlayerView {
                                 gpui::deferred(
                                     gpui::anchored()
                                         .anchor(gpui::Anchor::TopLeft)
-                                        .snap_to_window()
+                                        .snap_to_window_with_margin(px(8.))
                                         .child(
                                             div()
                                                 .id("playback-rate-menu")

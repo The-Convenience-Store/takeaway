@@ -416,7 +416,7 @@ impl ApplicationView {
             deferred(
                 anchored()
                     .position(point(px(44. + menu as f32 * 46.), px(40.)))
-                    .snap_to_window()
+                    .snap_to_window_with_margin(px(8.))
                     .child(
                         div()
                             .id("application-menu-popup")

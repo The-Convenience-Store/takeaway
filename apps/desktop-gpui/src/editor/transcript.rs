@@ -2242,17 +2242,23 @@ impl TranscriptView {
                 .bottom(px(60.))
                 .flex()
                 .justify_center()
-                .child(div().relative().child(bar).children(picker.map(|picker| {
+                // Deferred so the bar paints over the app's notices instead of under them.
+                .child(
                     div()
-                        .absolute()
-                        .bottom_full()
-                        .left_0()
-                        .right_0()
-                        .pb_2()
-                        .flex()
-                        .justify_center()
-                        .child(gpui::deferred(picker).with_priority(1))
-                })))
+                        .relative()
+                        .child(gpui::deferred(bar))
+                        .children(picker.map(|picker| {
+                            div()
+                                .absolute()
+                                .bottom_full()
+                                .left_0()
+                                .right_0()
+                                .pb_2()
+                                .flex()
+                                .justify_center()
+                                .child(gpui::deferred(picker).with_priority(1))
+                        })),
+                )
                 .into_any_element(),
         )
     }
@@ -3135,8 +3141,12 @@ impl TranscriptView {
                     .when(open, |view| {
                         view.children(self.speaker_picker(colors, cx).map(|picker| {
                             div().absolute().top(px(-2.)).left_full().child(
-                                gpui::deferred(gpui::anchored().snap_to_window().child(picker))
-                                    .with_priority(1),
+                                gpui::deferred(
+                                    gpui::anchored()
+                                        .snap_to_window_with_margin(px(8.))
+                                        .child(picker),
+                                )
+                                .with_priority(1),
                             )
                         }))
                     }),
@@ -3181,8 +3191,12 @@ impl TranscriptView {
                     )
                     .children(picker.map(|picker| {
                         div().absolute().top_full().left_0().pt_1().child(
-                            gpui::deferred(gpui::anchored().snap_to_window().child(picker))
-                                .with_priority(1),
+                            gpui::deferred(
+                                gpui::anchored()
+                                    .snap_to_window_with_margin(px(8.))
+                                    .child(picker),
+                            )
+                            .with_priority(1),
                         )
                     })),
             )
@@ -3513,54 +3527,57 @@ impl TranscriptView {
     ) -> AnyElement {
         let items = self.tab_menu_items(cx);
         gpui::deferred(
-            gpui::anchored().position(position).snap_to_window().child(
-                resource_list::context_menu(colors)
-                    .id("transcript-tab-menu")
-                    .role(gpui::Role::Menu)
-                    .occlude()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                        this.tab_menu = None;
-                        cx.notify();
-                    }))
-                    .children(items.into_iter().map(|(action, label, disabled)| {
-                        let resolved = match action {
-                            TabAction::Copy | TabAction::Retranscribe => {
-                                crate::i18n::t_resolved(label, cx)
-                            }
-                            _ => crate::i18n::LocalizedText::english(label),
-                        };
-                        crate::i18n::locale_scope(
-                            SharedString::from(format!("transcript-tab-menu-locale:{label}")),
-                            resolved.locale,
-                            div()
-                                .id(label)
-                                .a11y_menu_item(resolved.text)
-                                .a11y_disabled(disabled)
-                                .h(px(30.))
-                                .px_3()
-                                .rounded(crate::ui::theme::radius::CONTROL)
-                                .flex()
-                                .items_center()
-                                .text_sm()
-                                .text_color(colors.foreground)
-                                .when_else(
-                                    disabled,
-                                    |item| item.opacity(0.5),
-                                    |item| {
-                                        item.cursor_pointer()
-                                            .hover(move |style| style.bg(colors.accent))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                cx.stop_propagation();
-                                                this.tab_menu = None;
-                                                this.tab_action(action, cx);
-                                            }))
-                                    },
-                                )
-                                .child(resolved.text),
-                        )
-                    })),
-            ),
+            gpui::anchored()
+                .position(position)
+                .snap_to_window_with_margin(px(8.))
+                .child(
+                    resource_list::context_menu(colors)
+                        .id("transcript-tab-menu")
+                        .role(gpui::Role::Menu)
+                        .occlude()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            this.tab_menu = None;
+                            cx.notify();
+                        }))
+                        .children(items.into_iter().map(|(action, label, disabled)| {
+                            let resolved = match action {
+                                TabAction::Copy | TabAction::Retranscribe => {
+                                    crate::i18n::t_resolved(label, cx)
+                                }
+                                _ => crate::i18n::LocalizedText::english(label),
+                            };
+                            crate::i18n::locale_scope(
+                                SharedString::from(format!("transcript-tab-menu-locale:{label}")),
+                                resolved.locale,
+                                div()
+                                    .id(label)
+                                    .a11y_menu_item(resolved.text)
+                                    .a11y_disabled(disabled)
+                                    .h(px(30.))
+                                    .px_3()
+                                    .rounded(crate::ui::theme::radius::CONTROL)
+                                    .flex()
+                                    .items_center()
+                                    .text_sm()
+                                    .text_color(colors.foreground)
+                                    .when_else(
+                                        disabled,
+                                        |item| item.opacity(0.5),
+                                        |item| {
+                                            item.cursor_pointer()
+                                                .hover(move |style| style.bg(colors.accent))
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    cx.stop_propagation();
+                                                    this.tab_menu = None;
+                                                    this.tab_action(action, cx);
+                                                }))
+                                        },
+                                    )
+                                    .child(resolved.text),
+                            )
+                        })),
+                ),
         )
         .with_priority(2)
         .into_any_element()

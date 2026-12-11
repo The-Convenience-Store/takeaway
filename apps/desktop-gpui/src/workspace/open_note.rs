@@ -125,8 +125,10 @@ pub struct NoteView {
     /// The open "Meeting info" submenu.
     meeting_info: Option<(Entity<MeetingInfo>, Subscription)>,
     export: Option<(Entity<ExportModal>, Subscription)>,
-    /// A note view tab's right-click menu, at the pointer.
+    /// A note view tab's right-click menu, under the tab.
     tab_menu: Option<(Point<Pixels>, TabMenu)>,
+    /// The active tab's window bounds, measured each paint, so its menu opens below it.
+    active_tab: std::rc::Rc<std::cell::Cell<gpui::Bounds<Pixels>>>,
     pending_edits: Entity<super::edit_review::PendingEdits>,
     versions: versions::Versions,
     /// Shown in its own window, which has no "Open in new window" and clears the traffic lights.
@@ -607,6 +609,7 @@ impl NoteView {
             meeting_info: None,
             export: None,
             tab_menu: None,
+            active_tab: Default::default(),
             pending_edits,
             versions: Default::default(),
             standalone: false,
@@ -2360,7 +2363,7 @@ impl NoteView {
                 let popover = crate::i18n::locale_scope(
                     "note-folder-picker-locale",
                     select_folder.locale,
-                    resource_list::floating_menu(224., colors)
+                    resource_list::floating_menu(224.)
                         .id("note-folder-picker")
                         .a11y_dialog(select_folder.text)
                         .pb_0()
@@ -2399,7 +2402,7 @@ impl NoteView {
                                     } else {
                                         gpui::Anchor::TopLeft
                                     })
-                                    .snap_to_window()
+                                    .snap_to_window_with_margin(px(8.))
                                     .child(popover),
                             )
                             .with_priority(1),
@@ -2581,9 +2584,9 @@ impl NoteView {
                             };
                             view.on_mouse_down(
                                 MouseButton::Right,
-                                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                cx.listener(move |this, _: &MouseDownEvent, _, cx| {
                                     this.picker = None;
-                                    this.tab_menu = Some((event.position, menu.clone()));
+                                    this.tab_menu = Some((this.below_active_tab(), menu.clone()));
                                     cx.stop_propagation();
                                     cx.notify();
                                 }),
@@ -2611,10 +2614,11 @@ impl NoteView {
                     .when(active && transcript, |view| {
                         view.on_mouse_down(
                             MouseButton::Right,
-                            cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                            cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| {
+                                let position = this.below_active_tab();
                                 if let Some(transcript) = &this.transcript {
                                     transcript.update(cx, |transcript, cx| {
-                                        transcript.open_tab_menu(event.position, cx)
+                                        transcript.open_tab_menu(position, cx)
                                     });
                                 }
                                 cx.stop_propagation();
@@ -2622,6 +2626,14 @@ impl NoteView {
                         )
                     })
                     .group(group)
+                    .when(active, |view| {
+                        let measured = self.active_tab.clone();
+                        view.child(
+                            canvas(|_, _, _| (), move |bounds, (), _, _| measured.set(bounds))
+                                .absolute()
+                                .size_full(),
+                        )
+                    })
                     .children(tab_icon)
                     .child(
                         div()
@@ -2658,7 +2670,9 @@ impl NoteView {
                                     view.child(
                                         div().absolute().top(px(28.)).left_0().child(
                                             gpui::deferred(
-                                                gpui::anchored().snap_to_window().child(picker),
+                                                gpui::anchored()
+                                                    .snap_to_window_with_margin(px(8.))
+                                                    .child(picker),
                                             )
                                             .with_priority(1),
                                         ),
@@ -3029,11 +3043,6 @@ impl NoteView {
             .right(px(8.))
             .w(px(224.))
             .occlude()
-            .p(px(2.))
-            .rounded(radius::XL)
-            .border_1()
-            .border_color(colors.app_floating_border)
-            .bg(colors.app_floating_chrome)
             .track_focus(&self.menu_focus)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
@@ -3174,7 +3183,7 @@ impl NoteView {
                         separator.into_iter().chain([row])
                     })),
             )
-            // The submenu flips to the menu's left, level with its first row.
+            // The submenu flips to the menu's left with a 4px gap, level with its top.
             .when_some(submenu, |view, info| {
                 let meeting_info = crate::i18n::t_resolved("Meeting info", cx);
                 view.child(
@@ -3183,15 +3192,10 @@ impl NoteView {
                         .a11y_group(gpui::Role::Group, meeting_info.text)
                         .a11y_language(meeting_info.locale)
                         .absolute()
-                        .top(px(9.))
-                        .right(px(217.))
+                        .top_0()
+                        .right(px(228.))
                         .w(px(288.))
                         .occlude()
-                        .p(px(2.))
-                        .rounded(radius::XL)
-                        .border_1()
-                        .border_color(colors.app_floating_border)
-                        .bg(colors.app_floating_chrome)
                         .child(info),
                 )
             })
@@ -3221,6 +3225,12 @@ impl NoteView {
         .with_priority(1)
     }
 
+    /// Where a tab menu opens: 6px under the active tab's left edge.
+    fn below_active_tab(&self) -> Point<Pixels> {
+        let tab = self.active_tab.get();
+        gpui::point(tab.left(), tab.bottom() + px(6.))
+    }
+
     /// The Memos and Summary tabs' right-click menus.
     fn tab_menu_view(
         &self,
@@ -3231,50 +3241,54 @@ impl NoteView {
     ) -> impl IntoElement {
         let items = self.tab_menu_items(&menu, cx);
         gpui::deferred(
-            gpui::anchored().position(position).snap_to_window().child(
-                resource_list::context_menu(colors)
-                    .id("note-tab-menu")
-                    .role(gpui::Role::Menu)
-                    .occlude()
-                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                        this.tab_menu = None;
-                        cx.notify();
-                    }))
-                    .children(items.into_iter().flat_map(|(msgid, disabled, separated)| {
-                        let menu = menu.clone();
-                        let label = crate::i18n::t_resolved(msgid, cx);
-                        let separator = separated
-                            .then(|| div().my_1().h(px(1.)).bg(colors.border).into_any_element());
-                        let row = crate::i18n::locale_scope(
-                            SharedString::from(format!("note-tab-menu-locale-{msgid}")),
-                            label.locale,
-                            div()
-                                .id(SharedString::from(format!("note-tab-menu-{msgid}")))
-                                .a11y_menu_item(label.text)
-                                .a11y_disabled(disabled)
-                                .h(px(30.))
-                                .px_3()
-                                .rounded(radius::CONTROL)
-                                .flex()
-                                .items_center()
-                                .text_sm()
-                                .when_else(
-                                    disabled,
-                                    |row| row.opacity(0.5),
-                                    |row| {
-                                        row.cursor_pointer()
-                                            .hover(|style| style.bg(colors.accent))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.choose_tab_menu(menu.clone(), msgid, cx)
-                                            }))
-                                    },
-                                )
-                                .child(label.text),
-                        )
-                        .into_any_element();
-                        separator.into_iter().chain([row])
-                    })),
-            ),
+            gpui::anchored()
+                .position(position)
+                .snap_to_window_with_margin(px(8.))
+                .child(
+                    resource_list::context_menu(colors)
+                        .id("note-tab-menu")
+                        .role(gpui::Role::Menu)
+                        .occlude()
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            this.tab_menu = None;
+                            cx.notify();
+                        }))
+                        .children(items.into_iter().flat_map(|(msgid, disabled, separated)| {
+                            let menu = menu.clone();
+                            let label = crate::i18n::t_resolved(msgid, cx);
+                            let separator = separated.then(|| {
+                                div().my_1().h(px(1.)).bg(colors.border).into_any_element()
+                            });
+                            let row = crate::i18n::locale_scope(
+                                SharedString::from(format!("note-tab-menu-locale-{msgid}")),
+                                label.locale,
+                                div()
+                                    .id(SharedString::from(format!("note-tab-menu-{msgid}")))
+                                    .a11y_menu_item(label.text)
+                                    .a11y_disabled(disabled)
+                                    .h(px(30.))
+                                    .px_3()
+                                    .rounded(radius::CONTROL)
+                                    .flex()
+                                    .items_center()
+                                    .text_sm()
+                                    .when_else(
+                                        disabled,
+                                        |row| row.opacity(0.5),
+                                        |row| {
+                                            row.cursor_pointer()
+                                                .hover(|style| style.bg(colors.accent))
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.choose_tab_menu(menu.clone(), msgid, cx)
+                                                }))
+                                        },
+                                    )
+                                    .child(label.text),
+                            )
+                            .into_any_element();
+                            separator.into_iter().chain([row])
+                        })),
+                ),
         )
         .with_priority(1)
     }

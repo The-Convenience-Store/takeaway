@@ -919,7 +919,7 @@ impl TemplatesView {
         };
         dropdown(
             Anchor::TopRight,
-            floating_menu(128., colors).child(
+            floating_menu(128.).child(
                 floating_menu_body(colors)
                     .child(option("A to Z", Sort::AToZ, cx))
                     .child(option("Z to A", Sort::ZToA, cx)),
@@ -939,37 +939,40 @@ impl TemplatesView {
         let favorite = id.clone();
         let duplicate = id.clone();
         deferred(
-            anchored().position(position).snap_to_window().child(
-                context_menu(colors)
-                    .id("template-context-menu")
-                    .occlude()
-                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                        this.context = None;
-                        cx.notify();
-                    }))
-                    .child(
-                        context_item(
-                            "favorite",
-                            if pinned { "Unfavorite" } else { "Favorite" },
-                            colors,
+            anchored()
+                .position(position)
+                .snap_to_window_with_margin(px(8.))
+                .child(
+                    context_menu(colors)
+                        .id("template-context-menu")
+                        .occlude()
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            this.context = None;
+                            cx.notify();
+                        }))
+                        .child(
+                            context_item(
+                                "favorite",
+                                if pinned { "Unfavorite" } else { "Favorite" },
+                                colors,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| this.toggle_favorite(favorite.clone(), cx),
+                            )),
                         )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.toggle_favorite(favorite.clone(), cx)
-                        })),
-                    )
-                    .child(div().mx(px(-4.)).my_1().h(px(1.)).bg(colors.border))
-                    .child(
-                        context_item("duplicate", crate::i18n::t("Duplicate", cx), colors)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.duplicate(duplicate.clone(), cx)
-                            })),
-                    )
-                    .child(
-                        context_item("delete", crate::i18n::t("Delete", cx), colors).on_click(
-                            cx.listener(move |this, _, _, cx| this.delete(id.clone(), cx)),
+                        .child(div().mx(px(-4.)).my_1().h(px(1.)).bg(colors.border))
+                        .child(
+                            context_item("duplicate", crate::i18n::t("Duplicate", cx), colors)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.duplicate(duplicate.clone(), cx)
+                                })),
+                        )
+                        .child(
+                            context_item("delete", crate::i18n::t("Delete", cx), colors).on_click(
+                                cx.listener(move |this, _, _, cx| this.delete(id.clone(), cx)),
+                            ),
                         ),
-                    ),
-            ),
+                ),
         )
         .with_priority(1)
         .into_any_element()
@@ -1486,7 +1489,7 @@ impl TemplatesView {
         };
         dropdown(
             Anchor::TopRight,
-            floating_menu(160., colors).child(
+            floating_menu(160.).child(
                 floating_menu_body(colors)
                     .child(item("insert-above", "Insert above", false, false).on_click(
                         cx.listener(move |this, _, _, cx| this.insert_section(index, cx)),
@@ -1538,7 +1541,7 @@ impl TemplatesView {
         let duplicate = id.clone();
         dropdown(
             Anchor::TopRight,
-            floating_menu(128., colors).child(
+            floating_menu(128.).child(
                 floating_menu_body(colors)
                     .child(
                         menu_item(
@@ -1674,7 +1677,7 @@ impl TemplatesView {
                                     .when(menu_open, |button| {
                                         button.child(dropdown(
                                             Anchor::TopRight,
-                                            floating_menu(224., colors).child(
+                                            floating_menu(224.).child(
                                                 floating_menu_body(colors).child(
                                                     menu_item(
                                                         "reset-format",
