@@ -328,6 +328,14 @@ fn declined(mut value: Value) -> Value {
     value
 }
 
+fn stale(mut value: Value) -> Value {
+    value["status"] = json!("stale");
+    value["message"] = json!(
+        "The meetings changed while waiting for approval. Nothing was moved. Read them again and retry."
+    );
+    value
+}
+
 /// Finds the matches, asks `confirm(session, title, old, new)`, then commits.
 pub async fn apply<Confirm, Decision>(
     runtime: &RuntimeHandle,
@@ -704,6 +712,15 @@ where
             .map(|row| (text(row, "body"), text(row, "updated_at")))
     };
     let (source_seen, target_seen) = (seen(&source_note_id), seen(&target_note_id));
+    // The merge came from the earlier read; a save between the two reads makes it stale too.
+    let merged_from = |meeting: &takeaway_agent_access::Meeting| {
+        meeting.note.as_ref().map(|note| note.updated_at.clone())
+    };
+    if source_seen.as_ref().map(|(_, at)| at.clone()) != merged_from(&source_meeting)
+        || target_seen.as_ref().map(|(_, at)| at.clone()) != merged_from(&target_meeting)
+    {
+        return Ok(stale(ids.clone()));
+    }
     if !confirm(source_meeting.title.clone(), target_meeting.title.clone()).await? {
         return Ok(declined(ids.clone()));
     }
@@ -805,14 +822,7 @@ where
         .receive()
         .await;
     match moved {
-        Ok(None) => {
-            let mut value = ids.clone();
-            value["status"] = json!("stale");
-            value["message"] = json!(
-                "The meetings changed while waiting for approval. Nothing was moved. Read them again and retry."
-            );
-            Ok(value)
-        }
+        Ok(None) => Ok(stale(ids.clone())),
         Ok(Some((transcripts, summaries, action_items))) => Ok(json!({
             "status": "moved",
             "sourceMeetingId": source,
