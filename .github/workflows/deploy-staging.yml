@@ -48,6 +48,16 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/pnpm_install
+      # A cold release build takes about 50 minutes; this keeps compiled dependencies between
+      # runs. Keyed on the lockfiles so it is saved once per dependency change, not every run.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/Library/Caches/takeaway-staging-ci
+          key: staging-rust-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'apps/desktop-gpui/Cargo.lock', 'rust-toolchain*') }}
+          restore-keys: staging-rust-${{ runner.os }}-
       - run: xcodebuild -downloadComponent MetalToolchain
       # The Developer ID certificate lives in a throwaway keychain for this run only, so
       # updates keep the app's permissions and keychain access.
