@@ -250,7 +250,8 @@ async fn execute(
             )
             .await
         }
-        MeetingTool::ListMeetings(input) => {
+        MeetingTool::ListMeetings(mut input) => {
+            input.include_locked = true;
             pooled(runtime, cancellation, |pool| async move {
                 takeaway_agent_access::list_meetings(&pool, input)
                     .await
@@ -276,7 +277,8 @@ async fn execute(
             })
             .await
         }
-        MeetingTool::GetRecurringMeetingHistory(input) => {
+        MeetingTool::GetRecurringMeetingHistory(mut input) => {
+            input.include_locked = true;
             pooled(runtime, cancellation, |pool| async move {
                 readable(&pool, &input.meeting_id).await.map_err(failure)?;
                 takeaway_agent_access::get_recurring_meeting_history(&pool, input)
@@ -476,20 +478,7 @@ pub(super) async fn readable(
     session: &str,
 ) -> std::result::Result<(), takeaway_agent_access::Error> {
     let open = crate::meeting::access::param();
-    let readable = sqlx::query_scalar::<_, i64>(
-        "SELECT 1 FROM sessions WHERE id = ? AND deleted_at IS NULL AND (locked = 0 OR id IN (SELECT value FROM json_each(?)))",
-    )
-    .bind(session)
-    .bind(open.as_str().unwrap_or("[]"))
-    .fetch_optional(pool)
-    .await
-    .map_err(|source| takeaway_agent_access::Error::Database {
-        action: "load meeting",
-        source,
-    })?;
-    readable
-        .map(|_| ())
-        .ok_or_else(|| takeaway_agent_access::Error::NotFound(format!("meeting '{session}'")))
+    takeaway_agent_access::readable(pool, session, open.as_str().unwrap_or("[]")).await
 }
 
 pub(super) async fn load_meeting(

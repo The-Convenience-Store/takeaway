@@ -165,6 +165,16 @@ pub async fn export(db: &takeaway_db_core::Db, id: &str, database_only: bool) ->
     } else {
         recording_locations(db)?.remove(id).unwrap_or_default()
     };
+    let locked = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM sessions WHERE id = ? AND locked != 0)",
+    )
+    .bind(id)
+    .fetch_one(db.pool())
+    .await
+    .map_err(failure)?;
+    if locked {
+        return Err(Error::NotFound(format!("meeting '{id}'")));
+    }
     let mut tx = db.pool().begin().await.map_err(failure)?;
     let tables = takeaway_db_app::local_hold_tables(&mut tx)
         .await
@@ -271,6 +281,20 @@ impl<W: Write> Stream<W> {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn a_locked_meeting_is_not_exported() {
+        let db = takeaway_db_core::Db::connect_memory_plain().await.unwrap();
+        takeaway_db_app::prepare_schema(&db).await.unwrap();
+        sqlx::query("INSERT INTO sessions (id, title, locked) VALUES ('locked', 'Private', 1)")
+            .execute(db.pool())
+            .await
+            .unwrap();
+        assert!(matches!(
+            super::export(&db, "locked", true).await,
+            Err(crate::Error::NotFound(_))
+        ));
+    }
+
     #[tokio::test]
     async fn orphaned_capture_markers_stay_discoverable_and_exportable() {
         let db = takeaway_db_core::Db::connect_memory_plain().await.unwrap();

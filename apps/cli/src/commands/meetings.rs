@@ -6,6 +6,15 @@ use takeaway_agent_access::{
 };
 
 pub async fn run(db: &takeaway_db_core::Db, command: MeetingCommand, json: bool) -> Result<()> {
+    // A locked meeting reads as missing: a lock hides a note from coding agents too.
+    if let MeetingCommand::Get { id }
+    | MeetingCommand::Note { id, .. }
+    | MeetingCommand::Transcript { id, .. }
+    | MeetingCommand::History { id, .. }
+    | MeetingCommand::Export { id, .. } = &command
+    {
+        takeaway_agent_access::readable(db.pool(), id, "[]").await?;
+    }
     match command {
         MeetingCommand::Import { .. } | MeetingCommand::ImportStatus { .. } => {
             unreachable!("handled before opening read-only source")
@@ -52,6 +61,7 @@ pub async fn run(db: &takeaway_db_core::Db, command: MeetingCommand, json: bool)
                     folder_path: folder,
                     limit: Some(limit),
                     offset: Some(offset),
+                    include_locked: false,
                 },
             )
             .await?;
@@ -175,6 +185,7 @@ pub async fn run(db: &takeaway_db_core::Db, command: MeetingCommand, json: bool)
                     meeting_id: id,
                     limit: Some(limit),
                     offset: Some(offset),
+                    include_locked: false,
                 },
             )
             .await?;

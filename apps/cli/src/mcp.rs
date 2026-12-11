@@ -35,6 +35,13 @@ impl TakeawayMcpServer {
     fn new(db: Arc<takeaway_db_core::Db>) -> Self {
         Self { db }
     }
+
+    /// A locked meeting reads as missing: a lock hides a note from coding agents too.
+    async fn readable(&self, meeting_id: &str) -> std::result::Result<(), McpError> {
+        access::readable(self.db.pool(), meeting_id, "[]")
+            .await
+            .map_err(command_error)
+    }
 }
 
 #[tool_router]
@@ -130,6 +137,7 @@ impl TakeawayMcpServer {
         &self,
         Parameters(input): Parameters<access::GetMeetingInput>,
     ) -> std::result::Result<CallToolResult, McpError> {
+        self.readable(&input.meeting_id).await?;
         let meeting = access::get_meeting(self.db.pool(), input)
             .await
             .map_err(command_error)?;
@@ -154,6 +162,7 @@ impl TakeawayMcpServer {
         &self,
         Parameters(input): Parameters<access::GetMeetingTranscriptInput>,
     ) -> std::result::Result<CallToolResult, McpError> {
+        self.readable(&input.meeting_id).await?;
         let page = access::get_meeting_transcript(self.db.pool(), input)
             .await
             .map_err(command_error)?;
@@ -175,6 +184,7 @@ impl TakeawayMcpServer {
         &self,
         Parameters(input): Parameters<access::GetRecurringMeetingHistoryInput>,
     ) -> std::result::Result<CallToolResult, McpError> {
+        self.readable(&input.meeting_id).await?;
         let page = access::get_recurring_meeting_history(self.db.pool(), input)
             .await
             .map_err(command_error)?;
@@ -196,6 +206,7 @@ impl TakeawayMcpServer {
         &self,
         Parameters(input): Parameters<access::GetMeetingInput>,
     ) -> std::result::Result<CallToolResult, McpError> {
+        self.readable(&input.meeting_id).await?;
         let export = access::get_meeting_export(self.db.pool(), input.meeting_id)
             .await
             .map_err(command_error)?;
@@ -379,6 +390,7 @@ impl ServerHandler for TakeawayMcpServer {
                 folder_path: None,
                 limit: Some(access::DEFAULT_LIST_LIMIT),
                 offset: Some(offset),
+                ..Default::default()
             },
         )
         .await
@@ -433,6 +445,7 @@ impl ServerHandler for TakeawayMcpServer {
         let request = parse_resource_uri(&params.uri)?;
         let contents = match request {
             ResourceRequest::Meeting { meeting_id } => {
+                self.readable(&meeting_id).await?;
                 let meeting =
                     access::get_meeting(self.db.pool(), access::GetMeetingInput { meeting_id })
                         .await
@@ -445,6 +458,7 @@ impl ServerHandler for TakeawayMcpServer {
                 offset,
                 limit,
             } => {
+                self.readable(&meeting_id).await?;
                 let page = access::get_meeting_transcript(
                     self.db.pool(),
                     access::GetMeetingTranscriptInput {
@@ -467,6 +481,7 @@ impl ServerHandler for TakeawayMcpServer {
                         folder_path: None,
                         limit: Some(100),
                         offset: Some(0),
+                        ..Default::default()
                     },
                 )
                 .await
@@ -635,6 +650,7 @@ mod tests {
                 folder_path: Some("Clients".to_string()),
                 limit: None,
                 offset: None,
+                ..Default::default()
             }))
             .await
             .unwrap();
@@ -674,6 +690,93 @@ mod tests {
             }))
             .await;
         assert!(invalid.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_locked_meeting_is_hidden_from_every_tool() {
+        let db = takeaway_db_core::Db::connect_memory_plain().await.unwrap();
+        takeaway_db_app::prepare_schema(&db).await.unwrap();
+        sqlx::query(
+            "INSERT INTO sessions (id, title, started_at, series_id, locked)
+             VALUES ('open', 'Planning', '2026-07-13', 's', 0),
+                    ('locked', 'Private', '2026-07-12', 's', 1)",
+        )
+        .execute(db.pool())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO session_proposals (id, session_id, kind, current_markdown, proposed_markdown)
+             VALUES ('p1', 'locked', 'memo_replace', 'secret', 'secret 2')",
+        )
+        .execute(db.pool())
+        .await
+        .unwrap();
+        let server = TakeawayMcpServer::new(Arc::new(db));
+        let id = || access::GetMeetingInput {
+            meeting_id: "locked".into(),
+        };
+
+        let listed = server
+            .list_meetings(Parameters(access::ListMeetingsInput::default()))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(listed["meetings"].as_array().unwrap().len(), 1);
+        assert_eq!(listed["meetings"][0]["id"], "open");
+        let history = server
+            .get_recurring_meeting_history(Parameters(access::GetRecurringMeetingHistoryInput {
+                meeting_id: "open".into(),
+                limit: None,
+                offset: None,
+                include_locked: false,
+            }))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(history["meetings"].as_array().unwrap().len(), 1);
+
+        assert!(server.get_meeting(Parameters(id())).await.is_err());
+        assert!(server.export_meeting(Parameters(id())).await.is_err());
+        assert!(
+            server
+                .get_meeting_transcript(Parameters(access::GetMeetingTranscriptInput {
+                    meeting_id: "locked".into(),
+                    offset: None,
+                    limit: None,
+                    cleaned: None,
+                }))
+                .await
+                .is_err()
+        );
+        let proposals = server
+            .list_proposals(Parameters(access::ListProposalsInput {
+                status: Some("all".into()),
+                ..Default::default()
+            }))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(proposals["proposals"].as_array().unwrap().len(), 0);
+        assert!(
+            server
+                .get_proposal(Parameters(access::GetProposalInput {
+                    proposal_id: "p1".into(),
+                }))
+                .await
+                .is_err()
+        );
+        assert!(
+            server
+                .propose_memo_edit(Parameters(ProposeMemoInput {
+                    meeting_id: "locked".into(),
+                    content: "new".into(),
+                }))
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]

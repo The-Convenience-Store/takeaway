@@ -59,6 +59,9 @@ pub struct ListMeetingsInput {
     pub limit: Option<u32>,
     #[schemars(description = "Number of results to skip; defaults to 0")]
     pub offset: Option<u32>,
+    /// Lists locked meetings too. Only the desktop chat sets it, which opens them on reveal.
+    #[serde(skip)]
+    pub include_locked: bool,
 }
 
 #[derive(
@@ -108,6 +111,8 @@ pub struct GetRecurringMeetingHistoryInput {
     pub limit: Option<u32>,
     #[schemars(description = "Number of meetings to skip; defaults to 0")]
     pub offset: Option<u32>,
+    #[serde(skip)]
+    pub include_locked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, utoipa::ToSchema)]
@@ -305,6 +310,7 @@ pub async fn list_meetings(pool: &SqlitePool, input: ListMeetingsInput) -> Resul
             query: input.query.as_deref(),
             series_id: input.series_id.as_deref(),
             folder_path: folder_path.as_deref(),
+            include_locked: input.include_locked,
             limit: limit + 1,
             offset,
         },
@@ -475,9 +481,29 @@ pub async fn get_recurring_meeting_history(
             folder_path: None,
             limit: Some(limit),
             offset: Some(offset),
+            include_locked: input.include_locked,
         },
     )
     .await
+}
+
+/// Fails with "not found", as for a missing meeting, unless the meeting is live and unlocked or
+/// its id is in `open`, a JSON array of revealed ids. Coding agents pass `[]`: a lock hides a
+/// note from them for good, and from the desktop chat until it is revealed.
+pub async fn readable(pool: &SqlitePool, meeting_id: &str, open: &str) -> Result<()> {
+    sqlx::query_scalar::<_, i64>(
+        "SELECT 1 FROM sessions WHERE id = ? AND deleted_at IS NULL AND (locked = 0 OR id IN (SELECT value FROM json_each(?)))",
+    )
+    .bind(meeting_id)
+    .bind(open)
+    .fetch_optional(pool)
+    .await
+    .map_err(|source| Error::Database {
+        action: "load meeting",
+        source,
+    })?
+    .map(|_| ())
+    .ok_or_else(|| Error::NotFound(format!("meeting '{meeting_id}'")))
 }
 
 /// Local-only capture metadata. Cloud/API/MCP meeting contracts do not expose
@@ -1342,6 +1368,7 @@ mod tests {
                 meeting_id: "meeting-1".to_string(),
                 limit: None,
                 offset: None,
+                include_locked: false,
             },
         )
         .await

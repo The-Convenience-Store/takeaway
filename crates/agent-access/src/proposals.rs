@@ -98,6 +98,7 @@ pub async fn create_proposal(pool: &SqlitePool, input: CreateProposalInput) -> R
         )));
     }
     let source = normalize_source(input.source.as_deref());
+    crate::readable(pool, &input.meeting_id, "[]").await?;
     let session = takeaway_db_app::get_session(pool, &input.meeting_id)
         .await
         .map_err(|source| Error::Database {
@@ -132,16 +133,7 @@ pub async fn create_proposal(pool: &SqlitePool, input: CreateProposalInput) -> R
 
 pub async fn list_proposals(pool: &SqlitePool, input: ListProposalsInput) -> Result<ProposalPage> {
     if let Some(meeting_id) = input.meeting_id.as_deref() {
-        let exists = takeaway_db_app::get_session(pool, meeting_id)
-            .await
-            .map_err(|source| Error::Database {
-                action: "load meeting",
-                source,
-            })?
-            .is_some();
-        if !exists {
-            return Err(Error::NotFound(format!("meeting '{meeting_id}'")));
-        }
+        crate::readable(pool, meeting_id, "[]").await?;
     }
 
     let status = match input
@@ -321,14 +313,19 @@ async fn resolve_target(
 }
 
 async fn load_proposal(pool: &SqlitePool, proposal_id: &str) -> Result<Proposal> {
-    takeaway_db_app::get_session_proposal(pool, proposal_id)
+    let not_found = || Error::NotFound(format!("proposal '{proposal_id}'"));
+    let proposal = takeaway_db_app::get_session_proposal(pool, proposal_id)
         .await
         .map_err(|source| Error::Database {
             action: "load proposal",
             source,
         })?
         .map(Proposal::from)
-        .ok_or_else(|| Error::NotFound(format!("proposal '{proposal_id}'")))
+        .ok_or_else(not_found)?;
+    match crate::readable(pool, &proposal.meeting_id, "[]").await {
+        Err(Error::NotFound(_)) => Err(not_found()),
+        result => result.map(|()| proposal),
+    }
 }
 
 fn normalize_kind(kind: &str) -> Result<&'static str> {
