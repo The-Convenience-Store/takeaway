@@ -30,8 +30,11 @@ const platform = env.PLATFORM as unknown as {
   >;
 };
 
-async function token(claims: Partial<AccessClaims> = {}) {
-  const { kty, crv, x, y, d, kid } = JSON.parse(env.TEST_SIGNING_KEY);
+async function token(
+  claims: Partial<AccessClaims> = {},
+  signer: string = env.TEST_SIGNING_KEY,
+) {
+  const { kty, crv, x, y, d, kid } = JSON.parse(signer);
   const key = await crypto.subtle.importKey(
     "jwk",
     { kty, crv, x, y, d },
@@ -93,6 +96,7 @@ function fakeSoniox(
     auth: "",
     request: {} as Record<string, unknown>,
     uploaded: 0,
+    jobs: 0,
     deleted: [] as string[],
   };
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -113,6 +117,7 @@ function fakeSoniox(
     }
     if (url.pathname === "/v1/transcriptions") {
       seen.request = JSON.parse(String(init?.body));
+      seen.jobs++;
       return Response.json({ id: "job_1", status: "queued" }, { status: 201 });
     }
     if (url.pathname === "/v1/transcriptions/job_1") await fail.until;
@@ -338,6 +343,11 @@ describe("Soniox words", () => {
       "开会",
       "吧。",
     ]);
+  });
+
+  it("split Thai, which has no spaces either, into its pieces", () => {
+    const words = toWords([piece("สวัสดี", 0), piece("ครับ", 100)]);
+    expect(words.map((w) => w.punctuated_word)).toEqual(["สวัสดี", "ครับ"]);
   });
 });
 
@@ -647,6 +657,166 @@ describe("routes", () => {
     );
     await ledger("usr_logs", 2);
     expect(logged.join("\n")).not.toMatch(/ProjectFalcon|Hello|Falcon/);
+  });
+});
+
+describe("audit fixes", () => {
+  it("accept a new signing key from the issuer's JWKS, at most once a minute", async () => {
+    const newKey = async (kid: string) => {
+      const pair = (await crypto.subtle.generateKey(
+        { name: "ECDSA", namedCurve: "P-256" },
+        true,
+        ["sign", "verify"],
+      )) as CryptoKeyPair;
+      const jwk = (await crypto.subtle.exportKey(
+        "jwk",
+        pair.privateKey,
+      )) as JsonWebKey;
+      return { ...jwk, kid };
+    };
+    const rotated = await newKey("test2");
+    const later = await newKey("test3");
+    const asked: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      asked.push(String(input));
+      const { kty, crv, x, y, kid } = rotated;
+      return Response.json({ keys: [{ kty, crv, x, y, kid }] });
+    });
+    const me = async (signer: object) =>
+      exports.default.fetch(
+        new Request(`${ORIGIN}/me`, {
+          headers: {
+            Authorization: `Bearer ${await token({ sub: "usr_rot" }, JSON.stringify(signer))}`,
+          },
+        }),
+      );
+    expect((await me(rotated)).status).toBe(200);
+    expect(asked).toEqual(["http://localhost:8790/.well-known/jwks.json"]);
+    // Known now, and the configured key still works.
+    expect((await me(rotated)).status).toBe(200);
+    expect((await call("/me")).status).toBe(200);
+    // Another unknown key within the minute is refused without asking again.
+    expect((await me(later)).status).toBe(401);
+    expect(asked).toHaveLength(1);
+  });
+
+  it("refuse a chat or invite body with no length or too large, before reading it", async () => {
+    const upstream = vi.spyOn(globalThis, "fetch");
+    const stream = () =>
+      new ReadableStream({
+        start(c) {
+          c.enqueue(enc.encode('{"messages":[]}'));
+          c.close();
+        },
+      });
+    for (const [path, max] of [
+      ["/llm/messages", 4 * 1024 * 1024],
+      ["/invites", 16 * 1024],
+    ] as const) {
+      const auth = {
+        Authorization: `Bearer ${await token({ sub: "usr_body" })}`,
+      };
+      const chunked = await exports.default.fetch(
+        new Request(ORIGIN + path, {
+          method: "POST",
+          headers: auth,
+          body: stream(),
+        }),
+      );
+      expect(chunked.status).toBe(411);
+      const big = await exports.default.fetch(
+        new Request(ORIGIN + path, {
+          method: "POST",
+          headers: { ...auth, "content-length": String(max + 1) },
+          body: "{}",
+        }),
+      );
+      expect(big.status).toBe(413);
+    }
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it("hold about a minute for a minute of the app's MP3, so two chunks fit in three minutes", async () => {
+    await platform.setLimit("usr_chunks", 180);
+    let finish!: () => void;
+    const soniox = fakeSoniox(60, {
+      until: new Promise<void>((done) => (finish = done)),
+    });
+    let answered = 0;
+    // Two 60 s chunks of 128 kbps MP3 at once.
+    const chunks = Array.from({ length: 2 }, () =>
+      call("/stt/listen", {
+        method: "POST",
+        headers: { "content-type": "audio/mpeg" },
+        claims: { sub: "usr_chunks" },
+        body: "x".repeat(960_000),
+      }).then((res) => (answered++, res)),
+    );
+    // Each one is either at Soniox or already refused.
+    await vi.waitFor(() => expect(soniox.jobs + answered).toBe(2));
+    finish();
+    const statuses = (await Promise.all(chunks)).map((res) => res.status);
+    expect(statuses).toEqual([200, 200]);
+  });
+
+  it("show a fresh allowance, not the cached one, right after a purchase", async () => {
+    const claims = { sub: "usr_bought" };
+    await platform.setLimit("usr_bought", 0);
+    expect(
+      ((await (await call("/allowance", { claims })).json()) as any).remaining
+        .transcribe_seconds,
+    ).toBe(0);
+    await platform.setLimit("usr_bought", 54000);
+    expect(
+      ((await (await call("/allowance", { claims })).json()) as any).remaining
+        .transcribe_seconds,
+    ).toBe(54000);
+  });
+
+  it("pass on only the model provider's request errors, never its billing or limits", async () => {
+    const replies: Record<string, Response> = {};
+    for (const status of [400, 402, 403, 429]) {
+      vi.spyOn(globalThis, "fetch").mockImplementation(
+        async () =>
+          new Response(`provider says ${status}: insufficient credits`, {
+            status,
+          }),
+      );
+      replies[status] = await call("/llm/messages", {
+        method: "POST",
+        claims: { sub: "usr_upstream", scope: "takeaway:write" },
+        body: JSON.stringify({ messages: [{ role: "user", content: "Hi" }] }),
+      });
+    }
+    expect(replies[400].status).toBe(400);
+    expect(replies[402].status).toBe(502);
+    expect(replies[403].status).toBe(502);
+    expect(replies[429].status).toBe(503);
+    expect(replies[429].headers.get("Retry-After")).toBeTruthy();
+    for (const status of [402, 403, 429])
+      expect(await replies[status].text()).not.toMatch(/provider|credits/);
+  });
+
+  it("send usage again when the ledger send fails once", async () => {
+    fakeSoniox(60);
+    vi.spyOn(env.PLATFORM_LEDGER, "sendBatch").mockRejectedValueOnce(
+      new Error("queue unavailable"),
+    );
+    expect((await transcribe("usr_retry")).status).toBe(200);
+    expect(await ledger("usr_retry", 2)).toEqual([
+      ["usage", "transcribe_batch_seconds", 60],
+      ["event", "meeting.recorded", undefined],
+    ]);
+  });
+
+  it("bill each chunk to the nearest second, not always up", async () => {
+    fakeSoniox(60.4);
+    expect((await transcribe("usr_round")).status).toBe(200);
+    expect((await ledger("usr_round", 2))[0]).toEqual([
+      "usage",
+      "transcribe_batch_seconds",
+      60,
+    ]);
   });
 });
 

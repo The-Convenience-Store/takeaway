@@ -6,12 +6,14 @@ import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 
 import {
   REVOCATION_TTL_SECONDS,
+  TokenError,
   isRevoked,
   revokedInKv,
   verifyAccessToken,
   type AccessClaims,
   type Allowance,
   type AppApiRpc,
+  type Jwks,
   type LedgerMessage,
   type PlatformHooks as Hooks,
   type Revocation,
@@ -31,8 +33,8 @@ const ORPHAN_AGE_MS = 30 * 60_000;
 
 const ALLOWANCE_CACHE_MS = 5 * 60_000;
 
-/** 16 kbps, about as small as speech compresses, so a recording's length is guessed long. */
-const AUDIO_BYTES_PER_SECOND = 2_000;
+/** The apps' 128 kbps MP3. The real length is counted once Soniox has it. */
+const AUDIO_BYTES_PER_SECOND = 16_000;
 /** A long meeting. The real length is counted once Soniox has it. */
 const MAX_HOLD_SECONDS = 4 * 3600;
 /** Two devices recording at once is real use; more is not. */
@@ -41,6 +43,11 @@ const MAX_RECORDINGS_AT_ONCE = 2;
 const LLM_MAX_TOKENS = 16000;
 /** About four bytes a token, so a request's input is guessed from its body. */
 const BYTES_PER_TOKEN = 4;
+/** A four-hour transcript is well under 1 MB. */
+const MAX_LLM_BODY_BYTES = 4 * 1024 * 1024;
+const MAX_INVITES_BODY_BYTES = 16 * 1024;
+/** How often an unknown signing key may send us to the issuer for its keys. */
+const JWKS_REFETCH_MS = 60_000;
 
 /** A request's share of a pool, kept from admission until its usage is on the ledger. */
 interface Hold {
@@ -189,11 +196,12 @@ export interface Word {
   speaker: number | null;
 }
 
-/** Chinese and Japanese have no spaces, so each Han or kana piece is a word of its own. */
-const CJK = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+/** Chinese, Japanese, Thai, Lao, Khmer and Burmese have no spaces, so each such piece is a word of its own. */
+const UNSPACED =
+  /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
 
 /**
- * Soniox sends word pieces; a piece that starts with a space, a CJK piece or a new speaker starts a
+ * Soniox sends word pieces; a piece that starts with a space, an unspaced-script piece or a new speaker starts a
  * new word. Speakers "1".. become 0..
  */
 export function toWords(tokens: SonioxToken[]): Word[] {
@@ -207,7 +215,7 @@ export function toWords(tokens: SonioxToken[]): Word[] {
     if (
       last &&
       !token.text.startsWith(" ") &&
-      !CJK.test(text) &&
+      !UNSPACED.test(text) &&
       last.speaker === speaker
     ) {
       last.punctuated_word += text;
@@ -356,7 +364,8 @@ async function transcribe(
     }
     const { tokens } = await transcript.json<{ tokens: SonioxToken[] }>();
 
-    const seconds = Math.ceil((job.audio_duration_ms ?? 0) / 1000);
+    // Rounded, not up, since a meeting arrives as many chunks.
+    const seconds = Math.round((job.audio_duration_ms ?? 0) / 1000);
     const meeting = query.get("meeting_id") ?? "";
     const ref = /^[\w-]{1,64}$/.test(meeting)
       ? meeting
@@ -385,11 +394,10 @@ async function transcribe(
         subject: { type: "meeting", id: ref },
       },
     ];
-    // At-least-once is fine: the platform drops repeats by id.
     ctx.waitUntil(
-      env.PLATFORM_LEDGER.sendBatch(messages.map((body) => ({ body }))).catch(
-        (e) => console.error("ledger send failed", e),
-      ),
+      twice(() =>
+        env.PLATFORM_LEDGER.sendBatch(messages.map((body) => ({ body }))),
+      ).catch((e) => console.error("ledger send failed", e)),
     );
 
     const words = toWords(tokens);
@@ -430,6 +438,9 @@ async function transcribe(
     );
   }
 }
+
+/** One retry for a ledger send. At-least-once is fine: the platform drops repeats by id. */
+const twice = <T>(send: () => Promise<T>) => send().catch(() => send());
 
 async function removeAtSoniox(env: Env, path: string) {
   const res = await fetch(`${SONIOX}/${path}`, {
@@ -687,29 +698,34 @@ async function ask(
     body: JSON.stringify(body),
   });
   if (!upstream.ok || !upstream.body) {
-    // 4xx is the app's request and worth showing it. Anything else is ours, and says nothing.
-    const theirs =
-      upstream.status >= 400 &&
-      upstream.status < 500 &&
-      upstream.status !== 401;
-    return new Response(theirs ? upstream.body : "the model is unavailable", {
-      status: theirs ? upstream.status : 502,
-    });
+    // These are about the app's request and worth showing it. The rest, such as the operator's
+    // credits, key or rate limit, are ours and say nothing about the provider.
+    if ([400, 404, 413, 422].includes(upstream.status))
+      return new Response(upstream.body, { status: upstream.status });
+    return upstream.status === 429
+      ? new Response("the model is busy, try again shortly", {
+          status: 503,
+          headers: { "Retry-After": "60" },
+        })
+      : new Response("the model is unavailable", { status: 502 });
   }
   const [reply, counted] = upstream.body.tee();
+  const id = crypto.randomUUID();
   meter(
     tokensUsed(counted).then(async (quantity) => {
       if (quantity > 0)
-        await env.PLATFORM_LEDGER.send({
-          v: 1,
-          kind: "usage",
-          id: crypto.randomUUID(),
-          app: "takeaway",
-          userId,
-          metric: "ai_tokens",
-          quantity,
-          at: new Date().toISOString(),
-        });
+        await twice(() =>
+          env.PLATFORM_LEDGER.send({
+            v: 1,
+            kind: "usage",
+            id,
+            app: "takeaway",
+            userId,
+            metric: "ai_tokens",
+            quantity,
+            at: new Date().toISOString(),
+          }),
+        );
       return quantity;
     }),
   );
@@ -738,6 +754,52 @@ export function inviteEmails(body: unknown): string[] | null {
     : null;
 }
 
+/** 411 without a Content-Length, 413 over `max`, so nothing unbounded is read into memory. */
+function unboundedBody(req: Request, max: number): Response | undefined {
+  const size = Number(req.headers.get("content-length") ?? NaN);
+  if (!Number.isSafeInteger(size) || size < 0)
+    return new Response("send the request with a Content-Length", {
+      status: 411,
+    });
+  if (size > max)
+    return new Response("the request is too large", { status: 413 });
+}
+
+/** Keys fetched from the issuer after a rotation, added to the configured ones. */
+let fetchedKeys: { keys: Jwks["keys"]; at: number } = { keys: [], at: 0 };
+
+/**
+ * Checks a token against the configured keys and any fetched since. A key id neither knows sends
+ * us to the issuer's JWKS, at most once a minute, so a rotation doesn't sign everyone out.
+ */
+async function verify(token: string, env: Env): Promise<AccessClaims> {
+  const check = () =>
+    verifyAccessToken(token, {
+      jwks: {
+        keys: [...JSON.parse(env.PLATFORM_JWKS).keys, ...fetchedKeys.keys],
+      },
+      issuer: env.PLATFORM_ISSUER,
+      audience: env.AUDIENCE,
+    });
+  try {
+    return await check();
+  } catch (e) {
+    if (
+      !(e instanceof TokenError && e.message === "unknown key") ||
+      Date.now() - fetchedKeys.at < JWKS_REFETCH_MS
+    )
+      throw e;
+  }
+  // Marked before the fetch, so requests arriving meanwhile don't all fetch too.
+  fetchedKeys = { ...fetchedKeys, at: Date.now() };
+  const res = await fetch(
+    new URL("/.well-known/jwks.json", env.PLATFORM_ISSUER),
+  );
+  const { keys } = res.ok ? await res.json<Partial<Jwks>>() : {};
+  if (Array.isArray(keys)) fetchedKeys = { keys, at: fetchedKeys.at };
+  return check();
+}
+
 const signIn = () =>
   new Response("sign in again", {
     status: 401,
@@ -751,11 +813,7 @@ export default {
     try {
       token =
         req.headers.get("Authorization")?.match(/^Bearer (.+)$/)?.[1] ?? "";
-      claims = await verifyAccessToken(token, {
-        jwks: JSON.parse(env.PLATFORM_JWKS),
-        issuer: env.PLATFORM_ISSUER,
-        audience: env.AUDIENCE,
-      });
+      claims = await verify(token, env);
     } catch {
       return signIn();
     }
@@ -805,14 +863,17 @@ export default {
         return spent(allowance, "transcribe_seconds")
           ? limitReached(env, allowance, "transcribe_seconds")
           : tooMany();
-      try {
-        return await transcribe(req, env, ctx, claims.sub);
-      } finally {
-        await me.release(id).catch(() => {}); // the hold runs out on its own
-      }
+      // Under waitUntil, so the hold is let go even when the app hangs up mid-request.
+      const work = transcribe(req, env, ctx, claims.sub).finally(() =>
+        me.release(id).catch(() => {}),
+      );
+      ctx.waitUntil(work);
+      return work;
     }
     if (route === "POST /llm/messages") {
-      const input = Number(req.headers.get("content-length")) || 0;
+      const refused = unboundedBody(req, MAX_LLM_BODY_BYTES);
+      if (refused) return refused;
+      const input = Number(req.headers.get("content-length"));
       const held = await me.reserve(
         claims,
         "ai_tokens",
@@ -827,7 +888,8 @@ export default {
       return llm(req, env, ctx, claims.sub, (used) => me.release(id, used));
     }
     if (route === "GET /allowance") {
-      const allowance = await me.allowanceFor(claims);
+      // Live, since the app asks right after a purchase.
+      const allowance = await me.allowanceFor(claims, true);
       return allowance ? Response.json(allowance) : signIn();
     }
 
@@ -838,6 +900,8 @@ export default {
     if (route === "GET /referrals")
       return Response.json(await platform(env).referral(claims.sub));
     if (route === "POST /invites") {
+      const refused = unboundedBody(req, MAX_INVITES_BODY_BYTES);
+      if (refused) return refused;
       const emails = inviteEmails(await req.json().catch(() => null));
       if (!emails)
         return new Response(

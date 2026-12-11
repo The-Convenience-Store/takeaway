@@ -25,7 +25,7 @@ Everything below is read in `src/index.ts` and typed in `src/env.d.ts`. `wrangle
 | `AUDIENCE` | The address a token must be made for. A token's `aud` must match it. Build or run the Mac app with `TAKEAWAY_AUDIENCE` set to the same value |
 | `LLM_MODEL` | The model id used for hosted summaries and chat. It replaces whatever model a request names |
 | `LLM_BASE_URL` | Where summary and chat requests go. Any provider that speaks the Anthropic Messages API works, such as `https://api.anthropic.com/v1` or `https://openrouter.ai/api/v1`. Defaults to Anthropic |
-| `PLATFORM_JWKS` | The account service's public signing keys, as JWKS JSON. Tokens are checked against these. Set it in your own copy of the config, or in `.dev.vars` locally |
+| `PLATFORM_JWKS` | The account service's public signing keys, as JWKS JSON. Tokens are checked against these. A token signed with a key not listed here sends the Worker to the issuer's `/.well-known/jwks.json`, at most once a minute, so a key rotation needs no redeploy. Set it in your own copy of the config, or in `.dev.vars` locally |
 
 ### Secrets
 
