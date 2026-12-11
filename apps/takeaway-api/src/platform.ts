@@ -166,6 +166,39 @@ export interface AppApiRpc {
     emails: string[],
     fromName?: string,
   ): Promise<InviteResult>;
+  /** Plan and spend checks before work Takeaway pays its own provider for. A refusal is an answer, never a throw. */
+  admitWork(
+    accessToken: string,
+    work: Work & { limit: string },
+  ): Promise<{ ok: true; allowance: Allowance } | Refused>;
+}
+
+export interface Work {
+  /** Takeaway's: "recorded_transcript". It goes on the ledger entry. */
+  feature: string;
+  /** True when a person is looking at the screen for this result. */
+  waiting: boolean;
+  /** The meeting id. */
+  ref?: string;
+}
+
+export interface Refused {
+  ok: false;
+  /** `paused`: hosted work is stopped for this person or app until the next UTC day. */
+  reason:
+    | "signed_out"
+    | "no_plan"
+    | "limit"
+    | "daily_limit"
+    | "paused"
+    | "unavailable";
+  allowance?: Allowance;
+  /** With `limit` and `daily_limit`, the limit that ran out. */
+  ranOut?: string;
+  /** With `limit` and `daily_limit`, when it fills again. */
+  resetsAt?: string;
+  /** With `no_plan`, `limit` and `daily_limit`, the plan page, absent when no plan gives more. */
+  checkoutUrl?: string;
 }
 
 export interface Referral {
@@ -195,10 +228,22 @@ export type LedgerMessage =
       app: "takeaway";
       userId: string;
       metric:
-        "transcribe_live_seconds" | "transcribe_batch_seconds" | "ai_tokens";
+        | "transcribe_live_seconds"
+        | "transcribe_batch_seconds"
+        | "ai_tokens";
       quantity: number;
       at: string;
       ref?: string;
+      /** Paid work: what it was for, what produced it, and what the provider billed. */
+      feature?: string;
+      provider?: string;
+      model?: string;
+      units?: Partial<
+        Record<
+          "audio_seconds" | "input_tokens" | "output_tokens" | "cached_tokens",
+          number
+        >
+      >;
     }
   | {
       v: 1;

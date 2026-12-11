@@ -73,9 +73,10 @@ A finished recording, transcribed after the meeting. `/stt/listen` is the path t
 - **Response:** a file transcript: `results.channels[0].alternatives[0]` holds `transcript` and `words`, each word with `word`, `punctuated_word`, `start` and `end` in seconds, `confidence` and `speaker` (0, 1, ...).
 - **Errors:**
 
-  | Status | When                                                  |
-  | ------ | ----------------------------------------------------- |
-  | 400    | The body was empty                                    |
-  | 401    | The person signed out or the account was deleted      |
-  | 402    | No transcription time is left                         |
-  | 502    | The speech provider couldn't transcribe it, try again |
+  | Status | When                                                          |
+  | ------ | ------------------------------------------------------------- |
+  | 400    | The body was empty                                            |
+  | 401    | The person signed out or the account was deleted              |
+  | 402    | No transcription time is left                                 |
+  | 502    | The speech provider couldn't transcribe it, try again         |
+  | 503    | Paused until tomorrow (UTC) or unavailable. See `Retry-After` |

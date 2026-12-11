@@ -14,11 +14,14 @@ const { kty, crv, x, y, d } = await crypto.subtle.exportKey(
 
 // Stands in for platform-metering: AppApi with per-user limits the tests set (userId:ai for AI
 // tokens) less what the ledger has received, and the ledger queue's consumer, which keeps what
-// arrives so the tests can read it.
+// arrives so the tests can read it. admitWork answers what a test set for the user, or ok, and keeps
+// what it was asked. OldAppApi is a platform from before admitWork.
 const fakePlatform = `
 import { WorkerEntrypoint } from 'cloudflare:workers';
 const limits = new Map();
 const received = [];
+const admits = new Map();
+const asked = [];
 const allowance = (userId) => {
   const limit = limits.get(userId) ?? 7200;
   const aiLimit = limits.get(userId + ':ai') ?? 200000;
@@ -30,7 +33,7 @@ const allowance = (userId) => {
     remaining: { transcribe_seconds: limit - usedS, ai_tokens: userId === 'usr_no_ai' ? 0 : aiLimit - usedT }, asOf: new Date().toISOString() };
 };
 const proof = (token) => { if (typeof token !== 'string' || token.split('.').length !== 3) throw new Error('needs the access token'); };
-export class AppApi extends WorkerEntrypoint {
+export class OldAppApi extends WorkerEntrypoint {
   async allowance(userId) { return allowance(userId); }
   async startTrial(userId) { return allowance(userId); }
   async user(userId) { return { id: userId, email: 'someone@example.com', name: null }; }
@@ -40,6 +43,16 @@ export class AppApi extends WorkerEntrypoint {
   async deleteAccount(token) { proof(token); return { status: 'deleting' }; }
   async setLimit(userId, seconds) { limits.set(userId, seconds); }
   async received(userId) { return received.filter((m) => m.userId === userId); }
+}
+export class AppApi extends OldAppApi {
+  async admitWork(token, work) {
+    proof(token);
+    const userId = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub;
+    asked.push({ userId, work });
+    return admits.get(userId) ?? { ok: true, allowance: allowance(userId) };
+  }
+  async setAdmit(userId, answer) { admits.set(userId, answer); }
+  async asked(userId) { return asked.filter((a) => a.userId === userId).map((a) => a.work); }
 }
 export default {
   fetch() { return new Response('ok'); },
@@ -60,6 +73,9 @@ export default defineConfig({
           SONIOX_API_KEY: "sx_test",
           LLM_API_KEY: "ant_test",
           LLM_MODEL: "claude-haiku-5-5",
+        },
+        serviceBindings: {
+          OLD_PLATFORM: { name: "platform-metering", entrypoint: "OldAppApi" },
         },
         workers: [
           {

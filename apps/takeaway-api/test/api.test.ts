@@ -1,7 +1,11 @@
+import {
+  createExecutionContext,
+  waitOnExecutionContext,
+} from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import {
+import worker, {
   MAX_UPLOAD_BYTES,
   sweepSoniox,
   toWords,
@@ -18,6 +22,8 @@ const enc = new TextEncoder();
 /** The fake platform-metering from vitest.config.ts. */
 const platform = env.PLATFORM as unknown as {
   setLimit(userId: string, seconds: number): Promise<void>;
+  setAdmit(userId: string, answer: object): Promise<void>;
+  asked(userId: string): Promise<object[]>;
   received(userId: string): Promise<
     {
       kind: string;
@@ -26,6 +32,10 @@ const platform = env.PLATFORM as unknown as {
       quantity?: number;
       ref?: string;
       subject?: { id: string };
+      feature?: string;
+      provider?: string;
+      model?: string;
+      units?: Record<string, number>;
     }[]
   >;
 };
@@ -917,5 +927,115 @@ describe("invite emails", () => {
     expect(
       inviteEmails({ emails: Array(21).fill("a@example.net") }),
     ).toBeNull();
+  });
+});
+
+describe("admitWork", () => {
+  it("asks Platform before each recording and goes ahead when admitted", async () => {
+    const soniox = fakeSoniox(60);
+    expect((await transcribe("usr_admit", "meeting_id=m-7")).status).toBe(200);
+    expect(await platform.asked("usr_admit")).toEqual([
+      {
+        feature: "recorded_transcript",
+        waiting: false,
+        ref: "m-7",
+        limit: "transcribe_seconds",
+      },
+    ]);
+    expect(soniox.jobs).toBe(1);
+  });
+
+  it("answer each refusal the way the apps already understand, before Soniox", async () => {
+    const soniox = fakeSoniox();
+    const resetsAt = "2027-01-01T00:00:00Z";
+    const checkoutUrl =
+      "https://issuer.example.com/billing/checkout?app=takeaway";
+    const cases: [string, object, number][] = [
+      ["signed_out", {}, 401],
+      [
+        "limit",
+        {
+          allowance: { plan: "light" },
+          ranOut: "transcribe_seconds",
+          resetsAt,
+          checkoutUrl,
+        },
+        402,
+      ],
+      [
+        "daily_limit",
+        {
+          allowance: { plan: "light" },
+          ranOut: "transcribe_seconds",
+          resetsAt,
+          checkoutUrl,
+        },
+        402,
+      ],
+      ["no_plan", { checkoutUrl }, 402],
+      ["paused", {}, 503],
+      ["unavailable", {}, 503],
+    ];
+    for (const [reason, rest, status] of cases) {
+      const userId = `usr_refused_${reason}`;
+      await platform.setAdmit(userId, { ok: false, reason, ...rest });
+      const res = await transcribe(userId);
+      expect(res.status, reason).toBe(status);
+      if (status === 402)
+        expect(await res.json()).toEqual({
+          error: "limit_reached",
+          reason,
+          plan: reason === "no_plan" ? "none" : "light",
+          ranOut: "transcribe_seconds",
+          ...(reason === "no_plan" ? {} : { resetsAt }),
+          checkoutUrl,
+        });
+      if (status === 503)
+        expect(Number(res.headers.get("Retry-After"))).toBeGreaterThan(0);
+    }
+    expect(soniox.jobs).toBe(0);
+    expect(soniox.uploaded).toBe(0);
+  });
+
+  it("report the feature, provider, model and billed audio seconds on the ledger", async () => {
+    fakeSoniox(60.4);
+    expect((await transcribe("usr_units")).status).toBe(200);
+    await ledger("usr_units", 2);
+    expect((await platform.received("usr_units"))[0]).toMatchObject({
+      metric: "transcribe_batch_seconds",
+      quantity: 60,
+      feature: "recorded_transcript",
+      provider: "soniox",
+      model: "stt-async-v6",
+      units: { audio_seconds: 60.4 },
+    });
+  });
+
+  it("transcribe on the operator's key with no Platform or one from before admitWork", async () => {
+    for (const [userId, PLATFORM] of [
+      ["usr_self_none", undefined],
+      ["usr_self_old", env.OLD_PLATFORM],
+    ] as const) {
+      const soniox = fakeSoniox(60);
+      const ctx = createExecutionContext();
+      const res = await worker.fetch(
+        new Request(`${ORIGIN}/stt/listen`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${await token({ sub: userId })}`,
+            "content-type": "audio/mpeg",
+            "content-length": "14",
+          },
+          body: "recorded audio",
+        }),
+        { ...env, PLATFORM } as Env,
+        ctx,
+      );
+      expect(res.status, userId).toBe(200);
+      await waitOnExecutionContext(ctx);
+      expect(soniox.auth).toBe("Bearer sx_test");
+      expect(await ledger(userId, 2)).toHaveLength(2);
+      vi.restoreAllMocks();
+    }
   });
 });

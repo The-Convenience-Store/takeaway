@@ -16,6 +16,7 @@ import {
   type Jwks,
   type LedgerMessage,
   type PlatformHooks as Hooks,
+  type Refused,
   type Revocation,
 } from "./platform";
 
@@ -366,10 +367,7 @@ async function transcribe(
 
     // Rounded, not up, since a meeting arrives as many chunks.
     const seconds = Math.round((job.audio_duration_ms ?? 0) / 1000);
-    const meeting = query.get("meeting_id") ?? "";
-    const ref = /^[\w-]{1,64}$/.test(meeting)
-      ? meeting
-      : `mtg_${crypto.randomUUID()}`;
+    const ref = meetingRef(query) ?? `mtg_${crypto.randomUUID()}`;
     const at = new Date().toISOString();
     const messages: LedgerMessage[] = [
       {
@@ -382,6 +380,10 @@ async function transcribe(
         quantity: seconds,
         at,
         ref,
+        feature: "recorded_transcript",
+        provider: "soniox",
+        model: env.SONIOX_MODEL || SONIOX_MODEL,
+        units: { audio_seconds: (job.audio_duration_ms ?? 0) / 1000 },
       },
       {
         v: 1,
@@ -436,6 +438,75 @@ async function transcribe(
           if (path) await removeAtSoniox(env, path);
       })(),
     );
+  }
+}
+
+const meetingRef = (query: URLSearchParams) => {
+  const meeting = query.get("meeting_id") ?? "";
+  return /^[\w-]{1,64}$/.test(meeting) ? meeting : undefined;
+};
+
+/**
+ * Platform's plan and spend checks before a recording goes to Soniox. Null on a copy without
+ * Platform, or with one older than admitWork, which goes ahead on the operator's own key.
+ */
+async function admitRecording(
+  req: Request,
+  env: Env,
+  token: string,
+): Promise<{ ok: true } | Refused | null> {
+  if (!env.PLATFORM) return null;
+  try {
+    return await platform(env).admitWork(token, {
+      feature: "recorded_transcript",
+      waiting: false,
+      ref: meetingRef(new URL(req.url).searchParams),
+      limit: "transcribe_seconds",
+    });
+  } catch (e) {
+    // Only a missing method means an older Platform. Anything else must not let work through.
+    if (String(e).includes("does not implement")) return null;
+    throw e;
+  }
+}
+
+/** Platform's refusal, in the answers the apps already know. */
+function refusedResponse(refused: Refused): Response {
+  switch (refused.reason) {
+    case "signed_out":
+      return signIn();
+    case "no_plan":
+    case "limit":
+    case "daily_limit":
+      return Response.json(
+        {
+          error: "limit_reached",
+          reason: refused.reason,
+          plan: refused.allowance?.plan ?? "none",
+          ranOut: refused.ranOut ?? "transcribe_seconds",
+          resetsAt: refused.resetsAt,
+          ...(refused.checkoutUrl ? { checkoutUrl: refused.checkoutUrl } : {}),
+        },
+        { status: 402 },
+      );
+    case "paused":
+      return new Response(
+        "hosted transcription is paused until tomorrow, or use your own key",
+        // Until the next UTC midnight.
+        {
+          status: 503,
+          headers: {
+            "Retry-After": String(
+              86400 - (Math.floor(Date.now() / 1000) % 86400),
+            ),
+          },
+        },
+      );
+    default:
+      return new Response("transcription is unavailable, try again", {
+        status: 503,
+        headers: { "Retry-After": "60" },
+      });
   }
 }
 
@@ -849,6 +920,9 @@ export default {
     // platform sees the use only once it reads the queue, seconds later; upgrade to metering as
     // the work runs if that overrun starts to matter.
     if (route === "POST /listen" || route === "POST /stt/listen") {
+      // Before the hold, since a refusal here has nothing to let go of.
+      const admitted = await admitRecording(req, env, token);
+      if (admitted && !admitted.ok) return refusedResponse(admitted);
       const size = Number(req.headers.get("content-length"));
       const held = await me.reserve(
         claims,
