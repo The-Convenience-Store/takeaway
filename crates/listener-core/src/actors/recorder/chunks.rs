@@ -1109,7 +1109,8 @@ pub(crate) fn recover_interrupted_captures_except(
                 let result = result.map(|_| ());
                 on_cleanup(&name, deleting, &result);
                 result
-            } else if uuid::Uuid::parse_str(&name).is_ok() {
+            } else if uuid::Uuid::parse_str(&name).is_ok() || dir.join(RECOVERY_DIR).is_dir() {
+                // Imported notes keep non-UUID ids; a recovery folder marks a session either way.
                 let result = recover_partial_chunks(&dir);
                 on_cleanup(&name, false, &result);
                 result
@@ -1603,8 +1604,15 @@ mod tests {
 
     #[test]
     fn startup_recovers_a_playable_partial_chunk_with_its_overlap_offset() {
+        let uuid = uuid::Uuid::new_v4().to_string();
+        for name in [uuid.as_str(), "Clients/meeting-import:abc"] {
+            recovers_a_partial_chunk(name);
+        }
+    }
+
+    fn recovers_a_partial_chunk(name: &str) {
         let root = tempfile::tempdir().unwrap();
-        let dir = root.path().join(uuid::Uuid::new_v4().to_string());
+        let dir = root.path().join(name);
         let mut sink = new_sink(&dir, 123, 0, true).unwrap();
         let samples = vec![0.1; SAMPLE_RATE as usize];
         for _ in 0..70 {
