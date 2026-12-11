@@ -2,6 +2,8 @@ import { env, exports } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  MAX_UPLOAD_BYTES,
+  sweepSoniox,
   toWords,
   limitReached,
   spent,
@@ -82,7 +84,11 @@ async function call(
 }
 
 /** Plays Soniox: takes the upload, finishes the job and remembers what the Worker asked and deleted. */
-function fakeSoniox(seconds = 125) {
+function fakeSoniox(
+  seconds = 125,
+  fail: { polls?: number; transcript?: boolean } = {},
+) {
+  let polls = fail.polls ?? 0;
   const seen = {
     auth: "",
     request: {} as Record<string, unknown>,
@@ -98,19 +104,30 @@ function fakeSoniox(seconds = 125) {
       return new Response(null, { status: 204 });
     }
     if (url.pathname === "/v1/files") {
-      seen.uploaded = ((init?.body as FormData).get("file") as File).size;
+      // Parsed as Soniox would, which checks the hand-built multipart body too.
+      const form = await new Response(init?.body, {
+        headers: new Headers(init?.headers),
+      }).formData();
+      seen.uploaded = (form.get("file") as File).size;
       return Response.json({ id: "file_1" }, { status: 201 });
     }
     if (url.pathname === "/v1/transcriptions") {
       seen.request = JSON.parse(String(init?.body));
       return Response.json({ id: "job_1", status: "queued" }, { status: 201 });
     }
+    if (url.pathname === "/v1/transcriptions/job_1" && polls-- > 0)
+      return new Response("<html>Bad gateway</html>", { status: 502 });
     if (url.pathname === "/v1/transcriptions/job_1")
       return Response.json({
         id: "job_1",
         status: "completed",
         audio_duration_ms: seconds * 1000,
       });
+    if (
+      url.pathname === "/v1/transcriptions/job_1/transcript" &&
+      fail.transcript
+    )
+      return new Response("<html>Bad gateway</html>", { status: 502 });
     if (url.pathname === "/v1/transcriptions/job_1/transcript")
       return Response.json({
         tokens: [
@@ -275,6 +292,52 @@ describe("Soniox words", () => {
       },
     ]);
   });
+
+  const piece = (text: string, start_ms: number, speaker = "1") => ({
+    text,
+    start_ms,
+    end_ms: start_ms + 100,
+    confidence: 1,
+    speaker,
+  });
+
+  it("split Japanese into its own words and at a speaker change", () => {
+    const words = toWords([
+      piece("東", 0),
+      piece("京", 100),
+      piece("へ", 200),
+      piece("行き", 300),
+      piece("ます", 400),
+      piece("。", 500),
+      piece("は", 600, "2"),
+      piece("い", 700, "2"),
+    ]);
+    expect(words.map((w) => [w.punctuated_word, w.speaker])).toEqual([
+      ["東", 0],
+      ["京", 0],
+      ["へ", 0],
+      ["行き", 0],
+      ["ます。", 0],
+      ["は", 1],
+      ["い", 1],
+    ]);
+  });
+
+  it("split Chinese into its own words", () => {
+    const words = toWords([
+      piece("我", 0),
+      piece("们", 100),
+      piece("开会", 200),
+      piece("吧", 300),
+      piece("。", 400),
+    ]);
+    expect(words.map((w) => w.punctuated_word)).toEqual([
+      "我",
+      "们",
+      "开会",
+      "吧。",
+    ]);
+  });
 });
 
 describe("routes", () => {
@@ -310,6 +373,48 @@ describe("routes", () => {
         "/v1/files/file_1",
       ]),
     );
+  });
+
+  it("wait out a failed poll instead of losing the job", async () => {
+    const soniox = fakeSoniox(60, { polls: 1 });
+    const res = await transcribe("usr_poll");
+    expect(res.status).toBe(200);
+    expect(await ledger("usr_poll", 2)).toHaveLength(2);
+    await vi.waitFor(() => expect(soniox.deleted).toHaveLength(2));
+  });
+
+  it("say transcription is unavailable when the transcript can't be read, and still clean up", async () => {
+    const soniox = fakeSoniox(60, { transcript: true });
+    const res = await transcribe("usr_no_transcript");
+    expect(res.status).toBe(502);
+    expect(await res.text()).toBe("transcription is unavailable, try again");
+    await vi.waitFor(() =>
+      expect(soniox.deleted).toEqual([
+        "/v1/transcriptions/job_1",
+        "/v1/files/file_1",
+      ]),
+    );
+  });
+
+  it("refuse a recording over the upload limit before reading it", async () => {
+    const soniox = fakeSoniox();
+    const res = await call("/stt/listen", {
+      method: "POST",
+      claims: { sub: "usr_big" },
+      headers: { "content-length": String(MAX_UPLOAD_BYTES + 1) },
+      body: "x",
+    });
+    expect(res.status).toBe(413);
+    expect(soniox.uploaded).toBe(0);
+  });
+
+  it("cap how many recordings one account sends a minute", async () => {
+    fakeSoniox();
+    const statuses: number[] = [];
+    for (let i = 0; i < 11; i++)
+      statuses.push((await transcribe("usr_flood")).status);
+    expect(statuses.slice(0, 10).every((s) => s === 200)).toBe(true);
+    expect(statuses[10]).toBe(429);
   });
 
   it("refuse a recording with no time left or no audio", async () => {
@@ -410,7 +515,8 @@ describe("routes", () => {
 
   it("send a bearer token to a provider other than Anthropic", async () => {
     let sent:
-      { url: string; auth: string | null; key: string | null } | undefined;
+      | { url: string; auth: string | null; key: string | null }
+      | undefined;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const headers = new Headers(init?.headers);
       sent = {
@@ -498,6 +604,47 @@ describe("routes", () => {
   });
 });
 
+describe("Soniox sweep", () => {
+  it("delete jobs, then files, left over half an hour, across pages", async () => {
+    const old = new Date(Date.now() - 31 * 60_000).toISOString();
+    const recent = new Date().toISOString();
+    const deleted: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = new URL(String(input));
+      if (init?.method === "DELETE") {
+        deleted.push(url.pathname);
+        return new Response(null, { status: 204 });
+      }
+      if (url.pathname === "/v1/transcriptions")
+        return url.searchParams.get("cursor")
+          ? Response.json({
+              transcriptions: [{ id: "j2", created_at: old }],
+              next_page_cursor: null,
+            })
+          : Response.json({
+              transcriptions: [
+                { id: "j1", created_at: old },
+                { id: "j_live", created_at: recent },
+              ],
+              next_page_cursor: "next",
+            });
+      return Response.json({
+        files: [
+          { id: "f1", created_at: old },
+          { id: "f_live", created_at: recent },
+        ],
+        next_page_cursor: null,
+      });
+    });
+    await sweepSoniox(env);
+    expect(deleted).toEqual([
+      "/v1/transcriptions/j1",
+      "/v1/transcriptions/j2",
+      "/v1/files/f1",
+    ]);
+  });
+});
+
 describe("daily caps", () => {
   const heavy = {
     plan: "heavy",
@@ -551,6 +698,8 @@ describe("invite emails", () => {
     expect(inviteEmails(null)).toBeNull();
     expect(inviteEmails({ emails: [] })).toBeNull();
     expect(inviteEmails({ emails: ["not an email"] })).toBeNull();
-    expect(inviteEmails({ emails: Array(21).fill("a@example.net") })).toBeNull();
+    expect(
+      inviteEmails({ emails: Array(21).fill("a@example.net") }),
+    ).toBeNull();
   });
 });

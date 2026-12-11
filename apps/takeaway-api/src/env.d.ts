@@ -22,6 +22,9 @@ declare namespace Cloudflare {
     /** The model behind hosted summaries and chat. */
     LLM_MODEL: string;
     USERS: DurableObjectNamespace<import("./index").UserState>;
+    /** Per-user request caps from wrangler.jsonc. A copy without them runs uncapped. */
+    STT_LIMITER?: RateLimit;
+    LLM_LIMITER?: RateLimit;
   }
 }
 interface Env extends Cloudflare.Env {}

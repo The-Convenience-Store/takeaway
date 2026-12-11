@@ -24,5 +24,10 @@
     },
   ],
   "queues": { "producers": [{ "binding": "PLATFORM_LEDGER", "queue": "platform-ledger-takeaway-staging" }] },
+  "ratelimits": [
+    { "name": "STT_LIMITER", "namespace_id": "1003", "simple": { "limit": 10, "period": 60 } },
+    { "name": "LLM_LIMITER", "namespace_id": "1004", "simple": { "limit": 60, "period": 60 } },
+  ],
+  "triggers": { "crons": ["0 * * * *"] },
   "observability": { "enabled": true, "redact_query_string": true },
 }

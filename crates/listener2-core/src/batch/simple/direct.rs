@@ -26,7 +26,8 @@ pub(super) const DIRECT_BATCH_TIMEOUT_FLOOR: Duration = Duration::from_secs(15 *
 pub(super) const DIRECT_BATCH_TIMEOUT_CEILING: Duration = Duration::from_secs(6 * 60 * 60);
 const DIRECT_BATCH_TIMEOUT_BUFFER: Duration = Duration::from_secs(5 * 60);
 const DIRECT_BATCH_AUDIO_DURATION_MULTIPLIER: u32 = 2;
-const TAKEAWAY_PROXY_MAX_AUDIO_BYTES: u64 = 512 * 1024 * 1024;
+// Matches the hosted API's upload cap, itself just under Cloudflare's 100 MB request body limit.
+const TAKEAWAY_PROXY_MAX_AUDIO_BYTES: u64 = 95 * 1024 * 1024;
 // Provider quotas are mostly per-minute windows. Segmented uploads fire several
 // requests back to back, so a 429 usually clears within the next minute.
 const RATE_LIMIT_MAX_RETRIES: u32 = 3;

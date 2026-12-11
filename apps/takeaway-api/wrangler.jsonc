@@ -27,6 +27,14 @@
     { "binding": "PLATFORM", "service": "platform-metering", "entrypoint": "AppApi", "props": { "app": "takeaway" } },
   ],
   "queues": { "producers": [{ "binding": "PLATFORM_LEDGER", "queue": "platform-ledger-takeaway" }] },
+  // Per user, keyed by the account id. A recording takes minutes, so ten a minute is already far
+  // past real use; the cap only stops one account firing hundreds of jobs at once.
+  "ratelimits": [
+    { "name": "STT_LIMITER", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } },
+    { "name": "LLM_LIMITER", "namespace_id": "1002", "simple": { "limit": 60, "period": 60 } },
+  ],
+  // Hourly, deletes recordings and jobs left on Soniox by a request that never reached its cleanup.
+  "triggers": { "crons": ["0 * * * *"] },
   // Failures are logged in the operator's account, never meeting content. A recording's query can
   // carry custom words such as names, so request URLs are logged without it.
   "observability": { "enabled": true, "redact_query_string": true },

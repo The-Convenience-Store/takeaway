@@ -23,6 +23,11 @@ const SONIOX_MODEL = "stt-async-v6";
 /** A recording Soniox hasn't finished by then is reported as failed, so the app can retry. */
 const TRANSCRIBE_TIMEOUT_MS = 15 * 60_000;
 const POLL_MS = 1_000;
+const MAX_POLL_MS = 5_000;
+/** Just under Cloudflare's 100 MB request body limit. The apps compress or refuse anything bigger. */
+export const MAX_UPLOAD_BYTES = 95 * 1024 * 1024;
+/** Past the transcription timeout, so anything this old on Soniox lost its request. */
+const ORPHAN_AGE_MS = 30 * 60_000;
 
 const ALLOWANCE_CACHE_MS = 5 * 60_000;
 
@@ -109,14 +114,27 @@ export interface Word {
   speaker: number | null;
 }
 
-/** Soniox sends word pieces; a piece that starts with a space starts a new word. Speakers "1".. become 0.. */
+/** Chinese and Japanese have no spaces, so each Han or kana piece is a word of its own. */
+const CJK = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+
+/**
+ * Soniox sends word pieces; a piece that starts with a space, a CJK piece or a new speaker starts a
+ * new word. Speakers "1".. become 0..
+ */
 export function toWords(tokens: SonioxToken[]): Word[] {
   const words: (Word & { pieces: number })[] = [];
   for (const token of tokens) {
     const text = token.text.trim();
     if (!text) continue;
     const last = words[words.length - 1];
-    if (last && !token.text.startsWith(" ")) {
+    const number = Number(token.speaker);
+    const speaker = Number.isInteger(number) && number > 0 ? number - 1 : null;
+    if (
+      last &&
+      !token.text.startsWith(" ") &&
+      !CJK.test(text) &&
+      last.speaker === speaker
+    ) {
       last.punctuated_word += text;
       last.end = token.end_ms / 1000;
       last.confidence =
@@ -124,7 +142,6 @@ export function toWords(tokens: SonioxToken[]): Word[] {
       last.pieces += 1;
       continue;
     }
-    const speaker = Number(token.speaker);
     words.push({
       word: "",
       punctuated_word: text,
@@ -132,7 +149,7 @@ export function toWords(tokens: SonioxToken[]): Word[] {
       end: token.end_ms / 1000,
       confidence: token.confidence,
       channel: 0,
-      speaker: Number.isInteger(speaker) && speaker > 0 ? speaker - 1 : null,
+      speaker,
       pieces: 1,
     });
   }
@@ -146,7 +163,8 @@ export function toWords(tokens: SonioxToken[]): Word[] {
 
 /**
  * A finished recording, sent as the request body. Soniox transcribes it with speaker labels and the
- * meeting's own words, and both the uploaded file and the job are deleted on Soniox before we answer.
+ * meeting's own words, and both the uploaded file and the job are deleted on Soniox once it's done.
+ * The body is streamed through, never held whole, so a long recording fits in the Worker's memory.
  */
 async function transcribe(
   req: Request,
@@ -154,28 +172,55 @@ async function transcribe(
   ctx: ExecutionContext,
   userId: string,
 ): Promise<Response> {
-  const audio = await req.arrayBuffer();
-  if (!audio.byteLength)
+  const size = Number(req.headers.get("content-length") ?? NaN);
+  if (!req.body || size === 0)
     return new Response("send the recording as the request body", {
       status: 400,
     });
+  if (!Number.isSafeInteger(size) || size < 0)
+    return new Response("send the recording with a Content-Length", {
+      status: 411,
+    });
+  if (size > MAX_UPLOAD_BYTES)
+    return new Response(
+      `the recording is over ${MAX_UPLOAD_BYTES / 1024 / 1024} MB, too large to transcribe`,
+      { status: 413 },
+    );
   const query = new URL(req.url).searchParams;
   const auth = { authorization: `Bearer ${env.SONIOX_API_KEY}` };
   const unavailable = () =>
     new Response("transcription is unavailable, try again", { status: 502 });
 
-  const form = new FormData();
-  form.append(
-    "file",
-    new File([audio], "recording", {
-      type: req.headers.get("content-type") || "application/octet-stream",
-    }),
+  // A multipart body by hand around the stream, since FormData would read it all into memory.
+  const type = req.headers.get("content-type") ?? "";
+  const boundary = `takeaway-${crypto.randomUUID()}`;
+  const head = new TextEncoder().encode(
+    `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="recording"\r\n` +
+      `Content-Type: ${/^[\w.+-]+\/[\w.+-]+$/.test(type) ? type : "application/octet-stream"}\r\n\r\n`,
   );
+  const tail = new TextEncoder().encode(`\r\n--${boundary}--\r\n`);
+  const { readable, writable } = new FixedLengthStream(
+    head.length + size + tail.length,
+  );
+  // Not awaited: if the app sends short, the stream errors and the upload below fails with it.
+  (async () => {
+    const writer = writable.getWriter();
+    await writer.write(head);
+    writer.releaseLock();
+    await req.body!.pipeTo(writable, { preventClose: true });
+    const rest = writable.getWriter();
+    await rest.write(tail);
+    await rest.close();
+  })().catch(() => {});
   const uploaded = await fetch(`${SONIOX}/files`, {
     method: "POST",
-    headers: auth,
-    body: form,
-  });
+    headers: {
+      ...auth,
+      "content-type": `multipart/form-data; boundary=${boundary}`,
+    },
+    body: readable,
+  }).catch(() => null); // the app hung up, or sent less than its Content-Length
+  if (!uploaded) return unavailable();
   if (!uploaded.ok) {
     console.error("soniox upload failed", uploaded.status);
     return unavailable();
@@ -210,24 +255,31 @@ async function transcribe(
     jobId = (await created.json<{ id: string }>()).id;
 
     const until = Date.now() + TRANSCRIBE_TIMEOUT_MS;
-    let job: { status: string; audio_duration_ms?: number };
-    for (;;) {
-      job = await (
-        await fetch(`${SONIOX}/transcriptions/${jobId}`, { headers: auth })
-      ).json();
-      if (job.status === "completed" || job.status === "error") break;
+    let job: { status: string; audio_duration_ms?: number } | undefined;
+    for (let wait = POLL_MS; ; wait = Math.min(wait * 2, MAX_POLL_MS)) {
+      const polled = await fetch(`${SONIOX}/transcriptions/${jobId}`, {
+        headers: auth,
+      });
+      // A failed poll is often a passing gateway error, and the job is already paid for, so wait on.
+      if (polled.ok) job = await polled.json();
+      else console.error("soniox poll failed", polled.status);
+      if (job?.status === "completed" || job?.status === "error") break;
       if (Date.now() > until) return unavailable();
-      await new Promise((done) => setTimeout(done, POLL_MS));
+      await new Promise((done) => setTimeout(done, wait));
     }
     if (job.status !== "completed") {
       console.error("soniox transcription failed");
       return unavailable();
     }
-    const { tokens } = await (
-      await fetch(`${SONIOX}/transcriptions/${jobId}/transcript`, {
-        headers: auth,
-      })
-    ).json<{ tokens: SonioxToken[] }>();
+    const transcript = await fetch(
+      `${SONIOX}/transcriptions/${jobId}/transcript`,
+      { headers: auth },
+    );
+    if (!transcript.ok) {
+      console.error("soniox transcript failed", transcript.status);
+      return unavailable();
+    }
+    const { tokens } = await transcript.json<{ tokens: SonioxToken[] }>();
 
     const seconds = Math.ceil((job.audio_duration_ms ?? 0) / 1000);
     const meeting = query.get("meeting_id") ?? "";
@@ -276,7 +328,11 @@ async function transcribe(
           {
             alternatives: [
               {
-                transcript: words.map((word) => word.punctuated_word).join(" "),
+                // Soniox's own spacing, so Chinese and Japanese read without gaps.
+                transcript: tokens
+                  .map((token) => token.text)
+                  .join("")
+                  .trim(),
                 confidence,
                 words,
               },
@@ -286,20 +342,58 @@ async function transcribe(
       },
     });
   } finally {
-    // The recording leaves Soniox before we answer, whatever happened.
-    const remove = async (path: string) => {
-      const res = await fetch(`${SONIOX}/${path}`, {
-        method: "DELETE",
-        headers: auth,
-      });
-      if (!res.ok && res.status !== 404)
-        throw new Error(`DELETE ${path.split("/")[0]} ${res.status}`);
-    };
-    for (const path of [jobId && `transcriptions/${jobId}`, `files/${fileId}`])
-      if (path)
-        await remove(path).catch((e) =>
-          console.error("soniox cleanup failed", e),
-        );
+    // The recording leaves Soniox whatever happened, even if the app has hung up by now. A request
+    // cut off before this line is caught by the hourly sweep.
+    ctx.waitUntil(
+      (async () => {
+        for (const path of [
+          jobId && `transcriptions/${jobId}`,
+          `files/${fileId}`,
+        ])
+          if (path) await removeAtSoniox(env, path);
+      })(),
+    );
+  }
+}
+
+async function removeAtSoniox(env: Env, path: string) {
+  const res = await fetch(`${SONIOX}/${path}`, {
+    method: "DELETE",
+    headers: { authorization: `Bearer ${env.SONIOX_API_KEY}` },
+  }).catch(() => null);
+  if (res && (res.ok || res.status === 404)) return;
+  console.error(
+    `soniox cleanup failed: DELETE ${path.split("/")[0]}`,
+    res?.status,
+  );
+}
+
+/** Deletes every file and job on Soniox older than any request could still be using. */
+export async function sweepSoniox(env: Env) {
+  const auth = { authorization: `Bearer ${env.SONIOX_API_KEY}` };
+  const before = Date.now() - ORPHAN_AGE_MS;
+  // Jobs first, since a job holds on to its file.
+  for (const kind of ["transcriptions", "files"] as const) {
+    let cursor: string | null | undefined;
+    do {
+      const url = new URL(`${SONIOX}/${kind}`);
+      url.searchParams.set("limit", "1000");
+      if (cursor) url.searchParams.set("cursor", cursor);
+      const res = await fetch(url, { headers: auth });
+      if (!res.ok) {
+        console.error(`soniox sweep failed: GET ${kind}`, res.status);
+        break;
+      }
+      const page = await res.json<
+        { next_page_cursor?: string | null } & {
+          [k in typeof kind]?: { id: string; created_at: string }[];
+        }
+      >();
+      for (const item of page[kind] ?? [])
+        if (Date.parse(item.created_at) < before)
+          await removeAtSoniox(env, `${kind}/${item.id}`);
+      cursor = page.next_page_cursor;
+    } while (cursor);
   }
 }
 
@@ -579,6 +673,17 @@ export default {
         },
       });
     }
+    const limiter =
+      route === "POST /llm/messages"
+        ? env.LLM_LIMITER
+        : route === "POST /listen" || route === "POST /stt/listen"
+          ? env.STT_LIMITER
+          : undefined;
+    if (limiter && !(await limiter.limit({ key: claims.sub })).success)
+      return new Response("too many requests, wait a minute and try again", {
+        status: 429,
+        headers: { "Retry-After": "60" },
+      });
     const me = user(env, claims.sub);
 
     // Through the user's Durable Object, which hears a sign-out within seconds.
@@ -633,5 +738,9 @@ export default {
       return allowance ? Response.json(allowance) : signIn();
     }
     return Response.json(await platform(env).deleteAccount(token)); // DELETE /account, the token is the proof the user asked
+  },
+
+  async scheduled(_controller, env) {
+    await sweepSoniox(env);
   },
 } satisfies ExportedHandler<Env>;
