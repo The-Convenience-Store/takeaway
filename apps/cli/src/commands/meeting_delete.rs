@@ -185,7 +185,9 @@ pub async fn run(args: &Args, id: &str, expected: &str, json: bool) -> Result<()
                 .await
                 .map_err(|_| invalid("cannot open meeting"))?;
         if locked {
-            return Err(invalid("unlock this meeting in Takeaway before deleting it"));
+            return Err(invalid(
+                "unlock this meeting in Takeaway before deleting it",
+            ));
         }
         // A separate read-only pool observes the committed snapshot while our
         // IMMEDIATE transaction prevents all competing writers.

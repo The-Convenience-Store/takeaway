@@ -805,7 +805,10 @@ mod tests {
         let request = super::super::library::OpenNote::Delete(vec![session.clone()].into());
         workspace.update(cx, |workspace, cx| workspace.handle_note(&request, cx));
         cx.run_until_parked();
-        assert!(!deleted(&runtime, &session), "nothing is deleted before the person confirms");
+        assert!(
+            !deleted(&runtime, &session),
+            "nothing is deleted before the person confirms"
+        );
         workspace.update(cx, |workspace, cx| workspace.confirm_delete_selected(cx));
         settle(cx, |_| deleted(&runtime, &session));
         shut_down(&runtime, cx);

@@ -860,7 +860,12 @@ mod tests {
     fn only_terms_in_the_reviewed_text_are_saved() {
         assert_eq!(
             shown_terms(
-                vec!["Kubernetes".into(), "junk".into(), " ".into(), "acme".into()],
+                vec![
+                    "Kubernetes".into(),
+                    "junk".into(),
+                    " ".into(),
+                    "acme".into()
+                ],
                 "Ship Kubernetes for ACME",
             ),
             ["Kubernetes", "acme"]

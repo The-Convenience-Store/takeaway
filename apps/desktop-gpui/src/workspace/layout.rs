@@ -28,7 +28,8 @@ impl WorkspaceView {
                 cx,
             )
         };
-        let description = crate::i18n::t_resolved("Its transcript, recording and chat are deleted too.", cx);
+        let description =
+            crate::i18n::t_resolved("Its transcript, recording and chat are deleted too.", cx);
         let cancel = crate::i18n::t_resolved("Cancel", cx);
         let delete = crate::i18n::t_resolved("Delete", cx);
         crate::i18n::locale_scope(

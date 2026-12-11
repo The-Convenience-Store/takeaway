@@ -157,7 +157,10 @@ pub fn parse(
 /// so a restart drops them instead of opening them again.
 pub fn relaunch_args(args: impl IntoIterator<Item = OsString>) -> Vec<OsString> {
     args.into_iter()
-        .take_while(|arg| !arg.to_str().is_some_and(|arg| arg == "--" || is_deep_link(arg)))
+        .take_while(|arg| {
+            !arg.to_str()
+                .is_some_and(|arg| arg == "--" || is_deep_link(arg))
+        })
         .collect()
 }
 

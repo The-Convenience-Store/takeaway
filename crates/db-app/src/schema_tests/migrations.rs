@@ -72,5 +72,8 @@ async fn migrations_apply_cleanly() {
         .fetch_all(db.pool())
         .await
         .unwrap();
-    assert_eq!(applied, vec![20261206000000, 20261206000100, 20261212000000]);
+    assert_eq!(
+        applied,
+        vec![20261206000000, 20261206000100, 20261212000000]
+    );
 }

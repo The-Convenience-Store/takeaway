@@ -121,7 +121,9 @@ where
             })
             .collect();
         if !confirm(first.to_owned(), titles).await? {
-            return Ok(crate::meeting::correction::declined(json!({"folder_path": path})));
+            return Ok(crate::meeting::correction::declined(
+                json!({"folder_path": path}),
+            ));
         }
     }
     let mut results = Vec::new();
@@ -340,7 +342,12 @@ mod tests {
         ready.receive().await.unwrap();
         let mut ids = Vec::new();
         for title in ["Open", "Private"] {
-            let note = runtime.create_note(title.into()).unwrap().receive().await.unwrap();
+            let note = runtime
+                .create_note(title.into())
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
             ids.push(note.summary.id.0.to_string());
         }
         let locked = ids[1].clone();

@@ -503,7 +503,11 @@ mod tests {
         )
         .await;
         assert!(!delivery.delivered);
-        assert!(!delivery.status.contains("secret-path"), "{}", delivery.status);
+        assert!(
+            !delivery.status.contains("secret-path"),
+            "{}",
+            delivery.status
+        );
     }
 
     #[test]
