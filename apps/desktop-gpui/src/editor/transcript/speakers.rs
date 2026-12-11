@@ -981,6 +981,205 @@ impl TranscriptView {
 mod tests {
     use super::*;
 
+    fn sql(runtime: &desktop_runtime::RuntimeHandle, sql: &str) -> Vec<Value> {
+        let query = sql.to_owned();
+        let reply = runtime
+            .submit(move |services| async move {
+                services
+                    .executor
+                    .execute(query, vec![])
+                    .await
+                    .map_err(failure)
+            })
+            .unwrap();
+        futures::executor::block_on(reply.receive()).unwrap()
+    }
+    fn settle(
+        cx: &mut gpui::VisualTestContext,
+        done: &dyn Fn(&mut gpui::VisualTestContext) -> bool,
+    ) {
+        for _ in 0..400 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+            if done(cx) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("speaker picker test did not settle");
+    }
+
+    #[gpui::test]
+    fn resumed_recording_speaker_names_hold_across_saved_transcripts(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('s', 'Resumed Sync')",
+        );
+        sql(
+            &runtime,
+            "INSERT INTO humans (id, name) VALUES ('alice', 'Alice'), ('bob', 'Bob')",
+        );
+        sql(
+            &runtime,
+            r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+            VALUES
+              ('t1', 's', 0, 1000, '[{"id":"w_remote","text":"Other","start_ms":0,"end_ms":200,"channel":1},{"id":"w1","text":"Before","start_ms":300,"end_ms":500,"channel":0}]'),
+              ('t2', 's', 5000, 6000, '[{"id":"w2","text":"Resumed","start_ms":600,"end_ms":800,"channel":0}]')"#,
+        );
+        let store = TranscriptStore(runtime.clone());
+
+        let runtime_view = runtime.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            TranscriptView::new(runtime_view, desktop_runtime::SessionId("s".into()), cx)
+        });
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| {
+                !view.segments.is_empty() && view.latest_transcript.as_deref() == Some("t2")
+            })
+        });
+
+        // A recording resumed in the same note is a second saved transcript: a row spanning both
+        // splits into one Target per transcript, and each part keeps its own boundary.
+        let (first_segment, first_targets) = view.read_with(cx, |view, cx| {
+            let rows = view.rows(cx);
+            let row1 = rows
+                .iter()
+                .find(|row| row.words.iter().any(|w| w.id.as_deref() == Some("w1")))
+                .expect("original turn w1 should render");
+            let row2 = rows
+                .iter()
+                .find(|row| row.words.iter().any(|w| w.id.as_deref() == Some("w2")))
+                .expect("resumed turn w2 should render");
+            assert_ne!(
+                row1.id, row2.id,
+                "the resumed part must keep its own transcript boundary"
+            );
+
+            let combined = Row {
+                id: "combined".into(),
+                transcript: None,
+                key: row1.key.clone(),
+                label: row1.label.clone(),
+                start_ms: 0,
+                words: [row1.words[0].clone(), row2.words[0].clone()].into(),
+                text: "Before Resumed".into(),
+            };
+            let split_targets = Target::for_row(
+                &combined,
+                &view.word_transcripts,
+                view.latest_transcript.as_ref(),
+            );
+            assert_eq!(split_targets.len(), 2);
+            assert_eq!(split_targets[0].transcript().as_ref(), "t1");
+            assert_eq!(split_targets[0].word_ids(), &["w1"]);
+            assert_eq!(split_targets[1].transcript().as_ref(), "t2");
+            assert_eq!(split_targets[1].word_ids(), &["w2"]);
+
+            (
+                row1.id.clone(),
+                Target::for_row(
+                    row1,
+                    &view.word_transcripts,
+                    view.latest_transcript.as_ref(),
+                ),
+            )
+        });
+
+        // Name the original unnumbered turn with Apply to all; both t1 (w1) and resumed t2 (w2)
+        // must be assigned to Alice immediately and in SQLite.
+        view.update_in(cx, |view, window, cx| {
+            view.open_picker(first_segment, first_targets, window, cx);
+            let picker = view.picker.as_mut().unwrap();
+            assert!(picker.apply_all);
+            picker.selected = Some(Choice::Person("alice".into()));
+            view.confirm_speaker(cx);
+        });
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| {
+                view.picker.is_none()
+                    && view.segments.iter().any(|seg| {
+                        seg.words.iter().any(|w| w.id.as_deref() == Some("w2"))
+                            && seg.speaker_label == "Alice"
+                    })
+            })
+        });
+
+        view.read_with(cx, |view, cx| {
+            let rows = view.rows(cx);
+            let label = |word_id: &str| {
+                rows.iter()
+                    .find(|row| row.words.iter().any(|w| w.id.as_deref() == Some(word_id)))
+                    .map(|row| row.label.to_string())
+                    .unwrap()
+            };
+            assert_eq!(label("w1"), "Alice");
+            assert_eq!(label("w2"), "Alice");
+            assert_ne!(label("w_remote"), "Alice");
+        });
+
+        // Narrowing just the resumed segment (w2) to Bob keeps w1 as Alice.
+        let (resumed_segment, resumed_targets) = view.read_with(cx, |view, cx| {
+            let rows = view.rows(cx);
+            let row2 = rows
+                .iter()
+                .find(|row| row.words.iter().any(|w| w.id.as_deref() == Some("w2")))
+                .unwrap();
+            (
+                row2.id.clone(),
+                Target::for_row(
+                    row2,
+                    &view.word_transcripts,
+                    view.latest_transcript.as_ref(),
+                ),
+            )
+        });
+        view.update_in(cx, |view, window, cx| {
+            view.open_picker(resumed_segment, resumed_targets, window, cx);
+            let picker = view.picker.as_mut().unwrap();
+            picker.apply_all = false;
+            picker.selected = Some(Choice::Person("bob".into()));
+            view.confirm_speaker(cx);
+        });
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| view.picker.is_none())
+        });
+
+        let loaded = futures::executor::block_on(
+            store
+                .load(
+                    desktop_runtime::SessionId("s".into()),
+                    CancellationToken::new(),
+                )
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let persisted_label = |word_id: &str| {
+            loaded
+                .segments
+                .iter()
+                .find(|seg| seg.words.iter().any(|w| w.id.as_deref() == Some(word_id)))
+                .map(|seg| seg.speaker_label.clone())
+                .unwrap()
+        };
+        assert_eq!(persisted_label("w1"), "Alice");
+        assert_eq!(persisted_label("w2"), "Bob");
+        assert_ne!(persisted_label("w_remote"), "Alice");
+        assert_ne!(persisted_label("w_remote"), "Bob");
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
     fn person(id: &str, name: &str, email: &str) -> Person {
         Person {
             id: id.into(),
