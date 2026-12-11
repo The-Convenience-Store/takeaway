@@ -329,10 +329,7 @@ impl MeetingAutomation {
     }
 
     fn capture(cx: &App) -> Option<(Phase, Option<SessionId>)> {
-        let update = cx
-            .try_global::<MeetingServices>()?
-            .capture
-            .take_update(u64::MAX);
+        let update = cx.try_global::<MeetingServices>()?.capture.take_update();
         Some((update.phase, update.session))
     }
 

@@ -1,7 +1,6 @@
 //! The open note's Transcript view: its screens (listening,
 //! finalizing, batch, empty) and the segment list (speaker label in its segment color, then the
-//! words), rendered by the same `takeaway_transcript` segmenter. While a meeting is live, stored
-//! segments merge with the live ones and partial words show faded and italic. Uploads and
+//! words), rendered by the same `takeaway_transcript` segmenter. Uploads and
 //! re-transcription run through `meeting::upload`; the view also owns the Transcript tab's
 //! right-click menu, Space playback and segment selection (⌘⇧↑/↓).
 
@@ -21,10 +20,9 @@ use gpui::{
     Subscription, Task, Window, div, prelude::*, px, svg,
 };
 use serde_json::{Value, json};
-use takeaway_listener_core::LiveTranscriptSegment;
 use takeaway_transcript::{
     ChannelProfile, RenderTranscriptHuman, RenderedTranscriptSegment, SegmentKey, SegmentWord,
-    SpeakerLabeler, reads_as_english, remove_filler_text,
+    reads_as_english, remove_filler_text,
 };
 
 use super::find::FindOptions;
@@ -67,7 +65,6 @@ pub struct TranscriptView {
     /// The newest transcript row for this session, used to target live journaled words
     /// before they are folded into `transcripts.words_json`.
     latest_transcript: Option<Arc<str>>,
-    self_identity: SelfIdentity,
     loaded: bool,
     audio: Option<PathBuf>,
     error: Option<String>,
@@ -363,7 +360,6 @@ impl TranscriptView {
                                 this.word_sources = rendered.word_sources;
                                 this.latest_transcript = rendered.latest_transcript;
                                 this.transcript_revisions = rendered.transcript_revisions;
-                                this.self_identity = rendered.self_identity;
                                 this.clear_refreshed_splits();
                                 this.hovered = None;
                                 this.sync_editors(cx);
@@ -405,7 +401,6 @@ impl TranscriptView {
             word_sources: HashMap::new(),
             transcript_revisions: HashMap::new(),
             latest_transcript: None,
-            self_identity: SelfIdentity::default(),
             loaded: false,
             audio: None,
             error: None,
@@ -1224,7 +1219,6 @@ struct RenderedTranscripts {
     word_sources: HashMap<String, crate::meeting::store::SplitSourceWord>,
     latest_transcript: Option<Arc<str>>,
     transcript_revisions: HashMap<Arc<str>, i64>,
-    self_identity: SelfIdentity,
 }
 
 fn segments(rows: &[Value]) -> Result<RenderedTranscripts, String> {
@@ -1324,7 +1318,6 @@ fn segments(rows: &[Value]) -> Result<RenderedTranscripts, String> {
         word_sources,
         latest_transcript,
         transcript_revisions,
-        self_identity,
     })
 }
 
@@ -1365,7 +1358,6 @@ fn split_range(text: &str, selection: Range<usize>) -> Option<Range<usize>> {
 #[derive(Debug)]
 struct Row {
     id: String,
-    transcript: Option<Arc<str>>,
     key: SegmentKey,
     label: SharedString,
     start_ms: i64,
@@ -1373,199 +1365,19 @@ struct Row {
     text: String,
 }
 
-fn row_transcript(
-    words: &[SegmentWord],
-    word_transcripts: &HashMap<String, Arc<str>>,
-    fallback: Option<&Arc<str>>,
-) -> Option<Arc<str>> {
-    words
+/// One row per stored segment.
+fn merge(stored: &[RenderedTranscriptSegment]) -> Vec<Row> {
+    stored
         .iter()
-        .filter_map(|word| word.id.as_deref())
-        .find_map(|id| word_transcripts.get(id))
-        .or(fallback)
-        .cloned()
-}
-
-/// Merges rendered and live segments, then adjacent speaker segments: stored words
-/// the live stream still carries come from the live side (inheriting persisted speaker
-/// assignments so live edits show immediately), and consecutive segments from one speaker within
-/// the same transcript join.
-fn merge(
-    stored: &[RenderedTranscriptSegment],
-    live: &[Arc<LiveTranscriptSegment>],
-    word_transcripts: &HashMap<String, Arc<str>>,
-    live_transcript: Option<&Arc<str>>,
-    self_identity: Option<&SelfIdentity>,
-) -> Vec<Row> {
-    let live_ids: HashSet<&str> = live.iter().map(|segment| segment.id.as_str()).collect();
-    let live_words: HashSet<&str> = live
-        .iter()
-        .flat_map(|segment| segment.words.iter().filter_map(|word| word.id.as_deref()))
-        .collect();
-    let mut stored_word_speakers: HashMap<&str, (&SegmentKey, &str)> = HashMap::new();
-    for segment in stored {
-        if segment.key.speaker_human_id.is_some() {
-            for word in &segment.words {
-                if let Some(id) = word.id.as_deref() {
-                    stored_word_speakers.insert(id, (&segment.key, segment.speaker_label.as_str()));
-                }
-            }
-        }
-    }
-    let mut labeler = SpeakerLabeler::new();
-    let mut rows: Vec<Row> = Vec::new();
-    for segment in stored {
-        if segment.key.speaker_human_id.is_none() && segment.provisional_speaker.is_none() {
-            labeler.unknown_speaker_number(&segment.key);
-        }
-        if live_ids.contains(segment.id.as_str()) {
-            continue;
-        }
-        let words: Vec<SegmentWord> = segment
-            .words
-            .iter()
-            .filter(|word| !word.id.as_deref().is_some_and(|id| live_words.contains(id)))
-            .cloned()
-            .collect();
-        if words.is_empty() && !segment.words.is_empty() {
-            continue;
-        }
-        let transcript = row_transcript(&words, word_transcripts, None);
-        rows.push(Row {
+        .map(|segment| Row {
             id: segment.id.clone(),
-            transcript,
             key: segment.key.clone(),
             label: segment.speaker_label.clone().into(),
             start_ms: segment.start_ms,
-            words,
+            words: segment.words.clone(),
             text: segment.text.clone(),
-        });
-    }
-    for segment in live {
-        let fallback_label = |rows: &[Row], labeler: &mut SpeakerLabeler| -> SharedString {
-            if segment.key.channel == ChannelProfile::DirectMic
-                && segment.key.speaker_human_id.is_none()
-                && let Some(identity) = self_identity
-            {
-                return SharedString::from(identity.label().to_owned());
-            }
-            if let Some(human_id) = segment.key.speaker_human_id.as_deref()
-                && let Some(identity) = self_identity
-                && identity.human_id.as_deref() == Some(human_id)
-            {
-                return SharedString::from(identity.label().to_owned());
-            }
-            rows.iter()
-                .find(|row| row.key == segment.key)
-                .map(|row| row.label.clone())
-                .unwrap_or_else(|| {
-                    format!("Speaker {}", labeler.unknown_speaker_number(&segment.key)).into()
-                })
-        };
-        let transcript = row_transcript(&segment.words, word_transcripts, live_transcript);
-        if segment.words.is_empty() {
-            let label = fallback_label(&rows, &mut labeler);
-            rows.push(Row {
-                id: segment.id.clone(),
-                transcript,
-                key: segment.key.clone(),
-                label,
-                start_ms: segment.start_ms,
-                words: Vec::new(),
-                text: segment.text.clone(),
-            });
-            continue;
-        }
-        let mut runs: Vec<(SegmentKey, SharedString, Vec<SegmentWord>)> = Vec::new();
-        let mut cached_fallback: Option<SharedString> = None;
-        for word in &segment.words {
-            let resolved = word
-                .id
-                .as_deref()
-                .and_then(|id| stored_word_speakers.get(id))
-                .map(|(key, label)| ((*key).clone(), SharedString::from((*label).to_owned())));
-            let (key, label) = match resolved {
-                Some(found) => found,
-                None if !word.is_final => runs
-                    .last()
-                    .map(|(key, label, _)| (key.clone(), label.clone()))
-                    .unwrap_or_else(|| {
-                        let label = cached_fallback
-                            .get_or_insert_with(|| fallback_label(&rows, &mut labeler))
-                            .clone();
-                        (segment.key.clone(), label)
-                    }),
-                None => {
-                    let label = cached_fallback
-                        .get_or_insert_with(|| fallback_label(&rows, &mut labeler))
-                        .clone();
-                    (segment.key.clone(), label)
-                }
-            };
-            match runs.last_mut() {
-                Some((last_key, last_label, words)) if *last_key == key && *last_label == label => {
-                    words.push(word.clone());
-                }
-                _ => runs.push((key, label, vec![word.clone()])),
-            }
-        }
-        if runs.len() == 1 {
-            let (key, label, words) = runs.into_iter().next().unwrap();
-            rows.push(Row {
-                id: segment.id.clone(),
-                transcript,
-                key,
-                label,
-                start_ms: segment.start_ms,
-                words,
-                text: segment.text.clone(),
-            });
-        } else {
-            for (index, (key, label, words)) in runs.into_iter().enumerate() {
-                let start_ms = words.first().map_or(segment.start_ms, |w| w.start_ms);
-                let text = words
-                    .iter()
-                    .map(|word| word.text.trim())
-                    .filter(|text| !text.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                let run_transcript = row_transcript(&words, word_transcripts, live_transcript);
-                rows.push(Row {
-                    id: if index == 0 {
-                        segment.id.clone()
-                    } else {
-                        format!("{}:{index}", segment.id)
-                    },
-                    transcript: run_transcript,
-                    key,
-                    label,
-                    start_ms,
-                    words,
-                    text,
-                });
-            }
-        }
-    }
-    if live.is_empty() {
-        return rows;
-    }
-    rows.sort_by_key(|row| row.start_ms);
-    let mut merged: Vec<Row> = Vec::new();
-    for row in rows {
-        match merged.last_mut() {
-            Some(last)
-                if last.key == row.key
-                    && last.transcript == row.transcript
-                    && last.label == row.label =>
-            {
-                last.words.extend(row.words);
-                last.text.push(' ');
-                last.text.push_str(&row.text);
-            }
-            _ => merged.push(row),
-        }
-    }
-    merged
+        })
+        .collect()
 }
 
 type RowText = (
@@ -1950,24 +1762,12 @@ impl TranscriptView {
         }
     }
 
-    fn merge_rows(&self, live: Option<&LiveMeeting>) -> Vec<Row> {
-        let live_transcript = live.and(self.latest_transcript.as_ref());
-        merge(
-            &self.segments,
-            &[],
-            &self.word_transcripts,
-            live_transcript,
-            Some(&self.self_identity),
-        )
-    }
-
-    fn rows(&self, cx: &App) -> Vec<Row> {
-        let live = self.live(cx);
-        self.merge_rows(live.as_ref())
+    fn rows(&self) -> Vec<Row> {
+        merge(&self.segments)
     }
 
     fn change_selected_speaker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let rows = self.rows(cx);
+        let rows = self.rows();
         let selected: Vec<&Row> = rows
             .iter()
             .filter(|row| self.selected.contains(&row.id))
@@ -1977,7 +1777,7 @@ impl TranscriptView {
     }
 
     fn merge_selected(&mut self, cx: &mut Context<Self>) {
-        let rows = self.rows(cx);
+        let rows = self.rows();
         let Some((first, transcript)) = merge_target(&rows, &self.selected, &self.word_transcripts)
         else {
             return;
@@ -2009,7 +1809,7 @@ impl TranscriptView {
 
     /// The selected words lose their text.
     fn delete_selected(&mut self, cx: &mut Context<Self>) {
-        let rows = self.rows(cx);
+        let rows = self.rows();
         let selected: Vec<&Row> = rows
             .iter()
             .filter(|row| self.selected.contains(&row.id))
@@ -2239,33 +2039,33 @@ impl TranscriptView {
     pub fn find(&mut self, query: &str, options: FindOptions, cx: &mut Context<Self>) {
         let query = query.trim();
         self.find = (!query.is_empty()).then(|| (query.to_owned(), options, 0));
-        self.reveal_found(cx);
+        self.reveal_found();
         cx.notify();
     }
 
-    pub fn find_status(&self, cx: &App) -> (usize, usize) {
-        let count = self.found(cx).len();
+    pub fn find_status(&self) -> (usize, usize) {
+        let count = self.found().len();
         let active = self.find.as_ref().map_or(0, |find| find.2);
         (active.min(count.saturating_sub(1)), count)
     }
 
     pub fn find_step(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let count = self.found(cx).len();
+        let count = self.found().len();
         if let Some(find) = &mut self.find
             && count > 0
         {
             find.2 = (find.2.min(count - 1) + if forward { 1 } else { count - 1 }) % count;
-            self.reveal_found(cx);
+            self.reveal_found();
             cx.notify();
         }
     }
 
     /// Each match's row and word, in transcript order.
-    fn found(&self, cx: &App) -> Vec<(usize, usize)> {
+    fn found(&self) -> Vec<(usize, usize)> {
         let Some((query, options, _)) = &self.find else {
             return Vec::new();
         };
-        let rows = self.rows(cx);
+        let rows = self.rows();
         let words: Vec<(usize, usize, &str)> = rows
             .iter()
             .enumerate()
@@ -2393,9 +2193,9 @@ impl TranscriptView {
         )
     }
 
-    fn reveal_found(&mut self, cx: &App) {
+    fn reveal_found(&mut self) {
         let active = self.find.as_ref().map_or(0, |find| find.2);
-        if let Some((row, _)) = self.found(cx).get(active)
+        if let Some((row, _)) = self.found().get(active)
             && self.scroll.scroll_to_item(
                 row + usize::from(self.error.is_some()) + usize::from(self.has_detached_drafts()),
             )
@@ -2453,7 +2253,7 @@ impl TranscriptView {
 impl Render for TranscriptView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.found_word = self.find.as_ref().and_then(|find| {
-            let found = self.found(cx);
+            let found = self.found();
             found
                 .get(find.2.min(found.len().saturating_sub(1)))
                 .copied()
@@ -2496,7 +2296,7 @@ impl Render for TranscriptView {
             .on_key_down(cx.listener(Self::key_down));
         let frame = match screen {
             Screen::Ready => {
-                let mut rows = self.merge_rows(live.as_ref());
+                let mut rows = self.rows();
                 // Editing and seeking start only once the meeting is over.
                 let editing = self.edit_mode && live.is_none();
                 if editing {
@@ -2510,7 +2310,6 @@ impl Render for TranscriptView {
                         })
                         .map(|(id, editor)| Row {
                             id: id.clone(),
-                            transcript: Some(editor.transcript.clone()),
                             key: editor.key.clone(),
                             label: editor.label.clone(),
                             start_ms: editor.source_words.first().map_or(0, |word| word.start_ms),
@@ -3807,43 +3606,6 @@ mod tests {
     }
 
     #[test]
-    fn live_words_replace_stored_ones_and_one_speaker_stays_one_segment() {
-        let key = SegmentKey {
-            channel: ChannelProfile::DirectMic,
-            speaker_index: None,
-            speaker_human_id: None,
-        };
-        let stored = vec![RenderedTranscriptSegment {
-            provisional_speaker: None,
-            id: "stored".into(),
-            key: key.clone(),
-            speaker_label: "Speaker 1".into(),
-            start_ms: 0,
-            end_ms: 900,
-            text: "Hello there".into(),
-            words: vec![
-                word(Some("a"), "Hello", true),
-                word(Some("b"), " there", true),
-            ],
-        }];
-        let live = vec![Arc::new(LiveTranscriptSegment {
-            id: "live".into(),
-            key,
-            start_ms: 500,
-            end_ms: 1500,
-            text: String::new(),
-            words: vec![word(Some("b"), " there", true), word(None, " frie", false)],
-        })];
-        let rows = merge(&stored, &live, &HashMap::new(), None, None);
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].label.as_ref(), "Speaker 1");
-        let (text, highlights, _) = row_text(&rows[0], None, None, gpui::yellow(), gpui::black());
-        assert_eq!(text, "Hello there frie");
-        assert_eq!(highlights.len(), 1);
-        assert_eq!(&text[highlights[0].0.clone()], "frie");
-    }
-
-    #[test]
     fn the_played_sentence_is_highlighted_and_words_keep_their_ranges() {
         let key = SegmentKey {
             channel: ChannelProfile::DirectMic,
@@ -3857,7 +3619,6 @@ mod tests {
         };
         let row = Row {
             id: "s".into(),
-            transcript: None,
             key,
             label: "Speaker 1".into(),
             start_ms: 0,
@@ -3935,7 +3696,6 @@ mod tests {
     fn only_adjacent_segments_of_one_channel_merge_into_a_first_segment_with_a_known_speaker() {
         let row = |id: &str, channel, speaker_index| Row {
             id: id.into(),
-            transcript: Some(Arc::from("t")),
             key: SegmentKey {
                 channel,
                 speaker_index,
@@ -5396,8 +5156,8 @@ mod tests {
             view.read_with(cx, |view, _| view.editors.len() == 2)
         });
 
-        let (seg_a_id, seg_a_targets, seg_b_id, seg_b_input) = view.read_with(cx, |view, cx| {
-            let rows = view.rows(cx);
+        let (seg_a_id, seg_a_targets, seg_b_id, seg_b_input) = view.read_with(cx, |view, _| {
+            let rows = view.rows();
             let row_a = rows
                 .iter()
                 .find(|row| row.words.iter().any(|w| w.id.as_deref() == Some("a0")))
@@ -5470,8 +5230,8 @@ mod tests {
 
         // 2. Confirm Segment A's header assignment while blocked, dismiss it, and reopen Segment A's
         // header picker (same segment ID, new picker instance). Completion must leave it open.
-        let (seg_a2_id, seg_a2_targets) = view.read_with(cx, |view, cx| {
-            let rows = view.rows(cx);
+        let (seg_a2_id, seg_a2_targets) = view.read_with(cx, |view, _| {
+            let rows = view.rows();
             let row_a = rows
                 .iter()
                 .find(|row| row.words.iter().any(|w| w.id.as_deref() == Some("a0")))
@@ -6961,9 +6721,9 @@ mod tests {
 
         let wait_labels = |cx: &mut gpui::VisualTestContext, expected: [&str; 2]| {
             settle(cx, &|cx| {
-                view.read_with(cx, |view, cx| {
+                view.read_with(cx, |view, _| {
                     let labels: Vec<String> = view
-                        .rows(cx)
+                        .rows()
                         .into_iter()
                         .map(|row| row.label.to_string())
                         .collect();
@@ -7042,9 +6802,9 @@ mod tests {
 
         let wait_labels = |cx: &mut gpui::VisualTestContext, expected: &[&str]| {
             settle(cx, &|cx| {
-                view.read_with(cx, |view, cx| {
+                view.read_with(cx, |view, _| {
                     let labels: Vec<String> = view
-                        .rows(cx)
+                        .rows()
                         .into_iter()
                         .map(|row| row.label.to_string())
                         .collect();
@@ -7054,10 +6814,6 @@ mod tests {
         };
 
         wait_labels(cx, &["Jane Doe", "Speaker 1"]);
-
-        view.read_with(cx, |view, _| {
-            assert_eq!(view.self_identity.human_id.as_deref(), Some("h-bob"));
-        });
 
         // A newly stored transcript on the same session resolves its own mic as Bob.
         sql(

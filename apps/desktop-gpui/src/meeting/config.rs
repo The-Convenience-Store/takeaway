@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 use desktop_runtime::{Result, RuntimeHandle, ServiceError, SessionId};
 use futures::future::BoxFuture;
 use serde_json::{Value, json};
-use takeaway_listener_core::{TranscriptionMode, actors::SessionParams};
+use takeaway_listener_core::actors::SessionParams;
 use takeaway_listener2_core::{BatchParams, BatchProvider};
 
 use super::{
@@ -337,7 +337,6 @@ impl ProviderServices {
             retain_audio: Some(retention != Retention::Never),
             languages,
             onboarding: false,
-            transcription_mode: TranscriptionMode::Batch,
             model: connection.model,
             base_url,
             api_key: connection.api_key,

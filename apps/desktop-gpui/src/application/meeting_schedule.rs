@@ -168,7 +168,7 @@ impl ApplicationView {
         self.services
             .as_ref()
             .map_or((Phase::Idle, None), |services| {
-                let update = services.capture.take_update(u64::MAX);
+                let update = services.capture.take_update();
                 (update.phase, update.session)
             })
     }
@@ -2681,7 +2681,6 @@ mod tests {
                         retain_audio: Some(true),
                         languages: Vec::new(),
                         onboarding: false,
-                        transcription_mode: takeaway_listener_core::TranscriptionMode::Batch,
                         model: "fixture-batch".into(),
                         base_url: "http://127.0.0.1:1".into(),
                         api_key: String::new(),
@@ -2809,7 +2808,7 @@ mod tests {
             "refused Go while writers paused must not pause playback"
         );
         assert!(capture.active_capture().is_none());
-        assert_eq!(capture.take_update(u64::MAX).phase, Phase::Idle);
+        assert_eq!(capture.take_update().phase, Phase::Idle);
 
         cx.update(|cx| app_entity.update(cx, |app, cx| app.resume_writers(cx)));
 
@@ -2834,7 +2833,7 @@ mod tests {
             "refused Go while closing must not pause playback"
         );
         assert!(capture.active_capture().is_none());
-        assert_eq!(capture.take_update(u64::MAX).phase, Phase::Idle);
+        assert_eq!(capture.take_update().phase, Phase::Idle);
 
         cx.update(|cx| app_entity.update(cx, |app, _| app.closing = false));
 

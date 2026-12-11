@@ -18,7 +18,7 @@ use tokio::time::timeout;
 use transcription_core::listener::actors::{RootActor, RootArgs, RootMsg, SessionParams};
 use transcription_core::listener::{
     ListenerRuntime, SessionDataEvent, SessionErrorEvent, SessionLifecycleEvent,
-    SessionProgressEvent, TranscriptionMode,
+    SessionProgressEvent,
 };
 use transcription_core::meeting::{MeetingAudioRouter, MeetingRuntime};
 
@@ -202,9 +202,8 @@ impl ListenerRuntime for Runtime {
     }
     fn emit_progress(&self, _: SessionProgressEvent) {}
     fn emit_error(&self, event: SessionErrorEvent) {
-        if let SessionErrorEvent::AudioError { error, .. } = event {
-            let _ = self.errors.send(error);
-        }
+        let SessionErrorEvent::AudioError { error, .. } = event;
+        let _ = self.errors.send(error);
     }
     fn emit_data(&self, event: SessionDataEvent) {
         let _ = self.data.send(event);
@@ -217,7 +216,6 @@ fn params(session_id: &str) -> SessionParams {
         retain_audio: Some(true),
         languages: vec![],
         onboarding: false,
-        transcription_mode: TranscriptionMode::Batch,
         model: "cloud".into(),
         base_url: "http://127.0.0.1:9/stt".into(),
         api_key: "test".into(),

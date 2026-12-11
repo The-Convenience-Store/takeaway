@@ -311,7 +311,7 @@ fn capturing(cx: &App) -> Option<SessionId> {
     let update = cx
         .try_global::<crate::meeting::MeetingServices>()?
         .capture
-        .take_update(u64::MAX);
+        .take_update();
     if matches!(
         update.phase,
         Phase::Loading | Phase::Listening | Phase::Finalizing

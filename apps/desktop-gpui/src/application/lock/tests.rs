@@ -854,7 +854,6 @@ fn revealing_locked_note_resumes_deferred_recovery_and_unblocks_recording() {
                         retain_audio: Some(true),
                         languages: Vec::new(),
                         onboarding: false,
-                        transcription_mode: takeaway_listener_core::TranscriptionMode::Batch,
                         model: "fixture-batch".into(),
                         base_url: "http://127.0.0.1:1".into(),
                         api_key: String::new(),
@@ -968,10 +967,7 @@ fn revealing_locked_note_resumes_deferred_recovery_and_unblocks_recording() {
     let stop_capture = || {
         let _ = block_on(capture.stop().unwrap());
         for _ in 0..200 {
-            if matches!(
-                capture.take_update(u64::MAX).phase,
-                Phase::Idle | Phase::Failed
-            ) {
+            if matches!(capture.take_update().phase, Phase::Idle | Phase::Failed) {
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
@@ -1197,7 +1193,6 @@ fn permanent_unlock_keeps_discard_toast_across_app_relock() {
                         retain_audio: Some(true),
                         languages: Vec::new(),
                         onboarding: false,
-                        transcription_mode: takeaway_listener_core::TranscriptionMode::Batch,
                         model: "fixture-batch".into(),
                         base_url: "http://127.0.0.1:1".into(),
                         api_key: String::new(),

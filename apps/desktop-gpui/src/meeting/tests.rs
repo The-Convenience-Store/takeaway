@@ -257,10 +257,6 @@ async fn canonical_provider_settings_cloud_admission_and_local_paths() {
         .await;
     let local = services.capture(fixture.session.clone()).await.unwrap();
     assert!(local.params.api_key.is_empty());
-    assert!(matches!(
-        local.params.effective_transcription_mode(),
-        takeaway_listener_core::TranscriptionMode::Batch
-    ));
     fixture.close().await;
 }
 
@@ -655,7 +651,7 @@ async fn provider_admission_failure_exits_preparing_and_allows_retry() {
             .unwrap()
             .unwrap_err();
         assert!(error.to_string().contains("Choose a provider"));
-        let update = capture.take_update(0);
+        let update = capture.take_update();
         assert_eq!(update.session, Some(fixture.session.clone()));
         assert_eq!(update.phase, super::capture::Phase::Failed);
         assert_eq!(update.status.as_ref(), "Recording could not start.");
@@ -674,7 +670,6 @@ async fn retrying_capture_prepare_replaces_the_lifecycle_marker() {
             retain_audio: Some(true),
             languages: Vec::new(),
             onboarding: false,
-            transcription_mode: takeaway_listener_core::TranscriptionMode::Batch,
             model: "nova-3".into(),
             base_url: String::new(),
             api_key: String::new(),
@@ -788,7 +783,6 @@ async fn retrying_after_a_backward_clock_keeps_the_earlier_pending_target() {
             retain_audio: Some(true),
             languages: Vec::new(),
             onboarding: false,
-            transcription_mode: takeaway_listener_core::TranscriptionMode::Batch,
             model: "nova-3".into(),
             base_url: String::new(),
             api_key: String::new(),
@@ -1560,7 +1554,6 @@ async fn same_millisecond_retry_assigns_distinct_chunk_stamp_and_preserves_earli
             retain_audio: Some(true),
             languages: Vec::new(),
             onboarding: false,
-            transcription_mode: takeaway_listener_core::TranscriptionMode::Batch,
             model: "nova-3".into(),
             base_url: String::new(),
             api_key: String::new(),
@@ -1729,7 +1722,7 @@ async fn dont_save_retry_over_discarded_retained_archive_keeps_catalog_status_di
         .unwrap();
     // Words arrive only after Stop, once the recording is transcribed.
     tokio::time::timeout(std::time::Duration::from_secs(40), async {
-        while capture.take_update(0).amplitude == (0, 0) {
+        while capture.take_update().amplitude == (0, 0) {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
     })
@@ -1738,7 +1731,7 @@ async fn dont_save_retry_over_discarded_retained_archive_keeps_catalog_status_di
     capture.stop().unwrap().await.unwrap().unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(40), async {
         loop {
-            let update = capture.take_update(0);
+            let update = capture.take_update();
             assert_ne!(
                 update.phase,
                 super::capture::Phase::Failed,
@@ -2453,7 +2446,7 @@ async fn healthy_retry_stop_finalizes_immediately_without_waiting_on_slow_inheri
     // inside the slow request.
     tokio::time::timeout(std::time::Duration::from_secs(40), async {
         entered_rx.await.unwrap();
-        while capture.take_update(0).amplitude == (0, 0) {
+        while capture.take_update().amplitude == (0, 0) {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
     })
@@ -2464,7 +2457,7 @@ async fn healthy_retry_stop_finalizes_immediately_without_waiting_on_slow_inheri
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         capture.stop().unwrap().await.unwrap().unwrap();
         loop {
-            let update = capture.take_update(0);
+            let update = capture.take_update();
             assert_ne!(
                 update.phase,
                 super::capture::Phase::Failed,
@@ -2619,14 +2612,14 @@ async fn retry_stop_advances_past_a_full_page_of_failed_inherited_chunks() {
         .unwrap()
         .unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(30), async {
-        while capture.take_update(0).phase != super::capture::Phase::Listening {
+        while capture.take_update().phase != super::capture::Phase::Listening {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
     })
     .await
     .unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(30), async {
-        while capture.take_update(0).amplitude == (0, 0) {
+        while capture.take_update().amplitude == (0, 0) {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
     })
@@ -2635,7 +2628,7 @@ async fn retry_stop_advances_past_a_full_page_of_failed_inherited_chunks() {
     capture.stop().unwrap().await.unwrap().unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(40), async {
         loop {
-            let update = capture.take_update(0);
+            let update = capture.take_update();
             assert_ne!(
                 update.phase,
                 super::capture::Phase::Failed,
@@ -2652,7 +2645,7 @@ async fn retry_stop_advances_past_a_full_page_of_failed_inherited_chunks() {
     .unwrap();
     // The current batch capture transcribed its chunk beyond page 1 and finalized cleanly,
     // while every failed inherited chunk remained on disk.
-    let update = capture.take_update(0);
+    let update = capture.take_update();
     assert_eq!(update.phase, super::capture::Phase::Idle);
     assert!(inherited_paths.iter().all(|path| path.exists()));
     let remaining_current_chunks: Vec<_> = std::fs::read_dir(&chunks)
@@ -2767,7 +2760,7 @@ async fn dont_save_retry_over_retained_archive_survives_startup_cleanup() {
     assert!(!directory.join(".delete-audio-on-stop").exists());
     // Words arrive only after Stop, once the recording is transcribed.
     tokio::time::timeout(std::time::Duration::from_secs(40), async {
-        while capture.take_update(0).amplitude == (0, 0) {
+        while capture.take_update().amplitude == (0, 0) {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
     })
@@ -2776,7 +2769,7 @@ async fn dont_save_retry_over_retained_archive_survives_startup_cleanup() {
     capture.stop().unwrap().await.unwrap().unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(40), async {
         loop {
-            let update = capture.take_update(0);
+            let update = capture.take_update();
             assert_ne!(
                 update.phase,
                 super::capture::Phase::Failed,
@@ -2850,7 +2843,7 @@ async fn dont_save_capture_saves_transcript_and_releases_audio() {
         .unwrap();
     // Words arrive only after Stop, once the recording is transcribed.
     tokio::time::timeout(std::time::Duration::from_secs(40), async {
-        while capture.take_update(0).amplitude == (0, 0) {
+        while capture.take_update().amplitude == (0, 0) {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
     })
@@ -2859,7 +2852,7 @@ async fn dont_save_capture_saves_transcript_and_releases_audio() {
     capture.stop().unwrap().await.unwrap().unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(40), async {
         loop {
-            let update = capture.take_update(0);
+            let update = capture.take_update();
             assert_ne!(
                 update.phase,
                 super::capture::Phase::Failed,
@@ -2933,7 +2926,6 @@ async fn interrupted_mock_capture_recovers_through_configured_batch_provider() {
             let start = start.clone();
             Box::pin(async move {
                 let mut config = start(session).await?;
-                config.params.transcription_mode = takeaway_listener_core::TranscriptionMode::Batch;
                 config.recovery = None;
                 Ok(config)
             })
@@ -2947,14 +2939,14 @@ async fn interrupted_mock_capture_recovers_through_configured_batch_provider() {
         .unwrap()
         .unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(30), async {
-        while capture.take_update(0).phase != super::capture::Phase::Listening {
+        while capture.take_update().phase != super::capture::Phase::Listening {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
     })
     .await
     .unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(30), async {
-        while capture.take_update(0).amplitude == (0, 0) {
+        while capture.take_update().amplitude == (0, 0) {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
     })
@@ -2962,7 +2954,7 @@ async fn interrupted_mock_capture_recovers_through_configured_batch_provider() {
     .unwrap();
     capture.stop().unwrap().await.unwrap().unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(30), async {
-        while capture.take_update(0).phase != super::capture::Phase::Failed {
+        while capture.take_update().phase != super::capture::Phase::Failed {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
     })
@@ -6783,7 +6775,6 @@ async fn native_capture_uses_fixture_audio_and_keeps_unresolved_batch_marker() {
                         retain_audio: Some(true),
                         languages: Vec::new(),
                         onboarding: false,
-                        transcription_mode: takeaway_listener_core::TranscriptionMode::Batch,
                         model: "fixture-batch".into(),
                         base_url: "http://127.0.0.1:1".into(),
                         api_key: String::new(),
@@ -6815,7 +6806,7 @@ async fn native_capture_uses_fixture_audio_and_keeps_unresolved_batch_marker() {
         .unwrap()
         .unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(30), async {
-        while capture.take_update(0).phase != super::capture::Phase::Listening {
+        while capture.take_update().phase != super::capture::Phase::Listening {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
     })
@@ -6834,7 +6825,7 @@ async fn native_capture_uses_fixture_audio_and_keeps_unresolved_batch_marker() {
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     capture.stop().unwrap().await.unwrap().unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(30), async {
-        while capture.take_update(0).phase != super::capture::Phase::Failed {
+        while capture.take_update().phase != super::capture::Phase::Failed {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
     })
@@ -6842,7 +6833,7 @@ async fn native_capture_uses_fixture_audio_and_keeps_unresolved_batch_marker() {
     .unwrap();
     assert!(
         capture
-            .take_update(0)
+            .take_update()
             .error
             .unwrap()
             .to_string()
@@ -6945,10 +6936,6 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
     let capture = services.capture(fixture.session.clone()).await.unwrap();
     assert_eq!(capture.params.base_url, format!("{}/stt", server.url));
     assert_eq!(capture.params.api_key, "paid-token");
-    assert_eq!(
-        capture.params.effective_transcription_mode(),
-        takeaway_listener_core::TranscriptionMode::Batch
-    );
     let batch = services
         .batch(fixture.session.clone(), PathBuf::from("meeting.wav"))
         .await
@@ -6968,10 +6955,6 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
     let openai = services.capture(fixture.session.clone()).await.unwrap();
     assert_eq!(openai.params.base_url, "https://api.openai.com/v1");
     assert_eq!(openai.params.api_key, "byok-key");
-    assert_eq!(
-        openai.params.effective_transcription_mode(),
-        takeaway_listener_core::TranscriptionMode::Batch
-    );
     let openai_batch = services
         .batch(fixture.session.clone(), PathBuf::from("meeting.wav"))
         .await
@@ -7013,11 +6996,6 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
         fixture.setting("current_stt_model", json!(model)).await;
         let capture = services.capture(fixture.session.clone()).await.unwrap();
         assert_eq!(capture.params.base_url, expected_base, "{provider}/{model}");
-        assert_eq!(
-            capture.params.transcription_mode,
-            takeaway_listener_core::TranscriptionMode::Batch,
-            "{provider}/{model}"
-        );
         let batch = services
             .batch(fixture.session.clone(), PathBuf::from("meeting.wav"))
             .await
@@ -7043,10 +7021,6 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
             soniqo.params.base_url,
             takeaway_transcribe_soniqo::LOCAL_BASE_URL
         );
-        assert_eq!(
-            soniqo.params.effective_transcription_mode(),
-            takeaway_listener_core::TranscriptionMode::Batch
-        );
         let soniqo_batch = services
             .batch(fixture.session.clone(), PathBuf::from("meeting.wav"))
             .await
@@ -7068,10 +7042,6 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
     assert_eq!(
         soniqo_batch_capture.params.base_url,
         takeaway_transcribe_soniqo::LOCAL_BASE_URL
-    );
-    assert_eq!(
-        soniqo_batch_capture.params.effective_transcription_mode(),
-        takeaway_listener_core::TranscriptionMode::Batch
     );
     let soniqo_batch_recovery = services
         .batch(fixture.session.clone(), PathBuf::from("meeting.wav"))
@@ -7214,10 +7184,6 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
     assert_eq!(
         speech_client::AdapterKind::from_url_and_languages(&nim.params.base_url, &[], None),
         speech_client::AdapterKind::Nvidia
-    );
-    assert_eq!(
-        nim.params.transcription_mode,
-        takeaway_listener_core::TranscriptionMode::Batch
     );
     fixture
         .setting("spoken_languages", json!(["en", "de"]))

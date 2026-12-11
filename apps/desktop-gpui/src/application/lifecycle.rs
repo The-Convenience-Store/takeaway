@@ -363,9 +363,9 @@ impl Lifecycle {
 }
 
 impl ApplicationView {
-    fn capture_phase(&self) -> Option<(Phase, Option<SessionId>, bool)> {
-        let update = self.services.as_ref()?.capture.take_update(u64::MAX);
-        Some((update.phase, update.session, update.degraded.is_some()))
+    fn capture_phase(&self) -> Option<(Phase, Option<SessionId>)> {
+        let update = self.services.as_ref()?.capture.take_update();
+        Some((update.phase, update.session))
     }
 
     pub fn update_menu(&self) -> UpdateMenu {
@@ -385,7 +385,7 @@ impl ApplicationView {
     }
 
     pub fn tray_model(&self) -> TrayModel {
-        let (phase, session, degraded) = self.capture_phase().unwrap_or((Phase::Idle, None, false));
+        let (phase, session) = self.capture_phase().unwrap_or((Phase::Idle, None));
         let recording = matches!(phase, Phase::Loading | Phase::Listening);
         let recording_title = self
             .lifecycle
@@ -397,7 +397,6 @@ impl ApplicationView {
         TrayModel::new(
             &TrayState {
                 recording,
-                degraded: recording && degraded,
                 update: self.lifecycle.update.clone(),
                 show_events: self.lifecycle.show_events,
                 schedule: self.lifecycle.schedule.clone(),
@@ -558,7 +557,7 @@ impl ApplicationView {
         let session = self
             .capture_phase()
             .filter(|(phase, ..)| matches!(phase, Phase::Loading | Phase::Listening))
-            .and_then(|(_, session, _)| session);
+            .and_then(|(_, session)| session);
         if self.lifecycle.recording_title.as_ref().map(|(id, _)| id) == session.as_ref() {
             return;
         }

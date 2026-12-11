@@ -203,7 +203,7 @@ impl FindTarget {
                 .unwrap_or_default(),
             Self::Transcript(transcript) => transcript
                 .upgrade()
-                .map(|view| view.read(cx).find_status(cx))
+                .map(|view| view.read(cx).find_status())
                 .unwrap_or_default(),
         }
     }

@@ -5,7 +5,7 @@ use std::time::{Instant, SystemTime};
 use takeaway_audio::AudioProvider;
 use takeaway_transcript::IdentityAssignment;
 
-use crate::{ListenerRuntime, TranscriptionMode};
+use crate::ListenerRuntime;
 
 pub const SESSION_SUPERVISOR_PREFIX: &str = "session_supervisor_";
 
@@ -20,8 +20,6 @@ pub struct SessionParams {
     pub retain_audio: Option<bool>,
     pub languages: Vec<takeaway_language::Language>,
     pub onboarding: bool,
-    #[serde(default)]
-    pub transcription_mode: TranscriptionMode,
     pub model: String,
     pub base_url: String,
     pub api_key: String,
@@ -61,35 +59,11 @@ pub struct SessionConfigUpdate {
     pub speaker_assignments: Vec<IdentityAssignment>,
 }
 
-// The single transcription mode policy: every capture path (app capture, listener root,
-// direct listener users) resolves through this function. Takeaway records during the meeting
-// and transcribes the recording when it ends, with every provider and on every plan.
-pub fn resolve_transcription_mode(
-    _requested: TranscriptionMode,
-    _base_url: &str,
-    _model: &str,
-    _languages: &[takeaway_language::Language],
-) -> TranscriptionMode {
-    TranscriptionMode::Batch
-}
-
-impl SessionParams {
-    pub fn effective_transcription_mode(&self) -> TranscriptionMode {
-        resolve_transcription_mode(
-            self.transcription_mode,
-            &self.base_url,
-            &self.model,
-            &self.languages,
-        )
-    }
-}
-
 #[derive(Clone)]
 pub struct SessionContext {
     pub runtime: Arc<dyn ListenerRuntime>,
     pub audio: Arc<dyn AudioProvider>,
     pub capture_id: Option<String>,
-    pub requested_transcription_mode: TranscriptionMode,
     pub params: SessionParams,
     pub app_dir: PathBuf,
     pub started_at_instant: Instant,
@@ -98,26 +72,4 @@ pub struct SessionContext {
 
 pub fn session_supervisor_name(session_id: &str) -> String {
     format!("{}{}", SESSION_SUPERVISOR_PREFIX, session_id)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn deserializes_missing_transcription_mode_as_batch() {
-        let value = serde_json::json!({
-            "session_id": "session",
-            "languages": [],
-            "onboarding": false,
-            "model": "nova-3-general",
-            "base_url": "https://api.deepgram.com/v1",
-            "api_key": "test-key",
-            "keywords": [],
-        });
-
-        let params: SessionParams = serde_json::from_value(value).unwrap();
-
-        assert_eq!(params.transcription_mode, TranscriptionMode::Batch);
-    }
 }

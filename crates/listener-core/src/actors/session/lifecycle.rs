@@ -28,10 +28,6 @@ pub(crate) fn configure_sentry_session_context(params: &SessionParams) {
             params.model.clone().into(),
         );
         session_context.insert(
-            "takeaway.session.transcription_mode".to_string(),
-            format!("{:?}", params.transcription_mode).into(),
-        );
-        session_context.insert(
             "takeaway.session.onboarding".to_string(),
             params.onboarding.into(),
         );

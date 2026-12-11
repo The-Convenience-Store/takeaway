@@ -435,13 +435,11 @@ mod tests {
             runtime: Arc::new(TestRuntime),
             audio: Arc::new(TestRuntime),
             capture_id: None,
-            requested_transcription_mode: crate::TranscriptionMode::Batch,
             params: SessionParams {
                 retain_audio: None,
                 session_id: "session".to_string(),
                 languages: vec![],
                 onboarding: false,
-                transcription_mode: crate::TranscriptionMode::Batch,
                 model: "test-model".to_string(),
                 base_url: "http://localhost:1234".to_string(),
                 api_key: "test-key".to_string(),

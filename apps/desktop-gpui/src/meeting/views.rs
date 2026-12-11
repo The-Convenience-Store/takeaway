@@ -5,10 +5,8 @@ use gpui::{
     Context, Entity, EventEmitter, ListAlignment, ListState, Render, SharedString, Subscription,
     Window, div, list, prelude::*, px,
 };
-use takeaway_listener_core::LiveTranscriptSegment;
-use takeaway_transcript::{ChannelProfile, RenderedTranscriptSegment};
+use takeaway_transcript::RenderedTranscriptSegment;
 
-use super::speaker::SelfIdentity;
 use crate::ui::theme::theme;
 
 #[derive(Clone)]
@@ -90,33 +88,19 @@ struct RowEntry {
 
 pub struct TranscriptView {
     rows: Vec<RowEntry>,
-    indices: HashMap<String, usize>,
     list: ListState,
-    follow: bool,
     active: Option<usize>,
-    self_identity: SelfIdentity,
 }
 
 impl EventEmitter<TranscriptAction> for TranscriptView {}
 
 impl TranscriptView {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        let list = ListState::new(0, ListAlignment::Top, px(300.));
-        list.set_scroll_handler(cx.listener(|this, event: &gpui::ListScrollEvent, _, _| {
-            this.follow = !event.is_scrolled || event.visible_range.end == event.count;
-        }));
+    pub fn new(_cx: &mut Context<Self>) -> Self {
         Self {
             rows: Vec::new(),
-            indices: HashMap::new(),
-            list,
-            follow: true,
+            list: ListState::new(0, ListAlignment::Top, px(300.)),
             active: None,
-            self_identity: SelfIdentity::default(),
         }
-    }
-
-    pub fn set_self_identity(&mut self, self_identity: SelfIdentity) {
-        self.self_identity = self_identity;
     }
 
     pub fn replace(
@@ -130,7 +114,6 @@ impl TranscriptView {
             .drain(..)
             .map(|entry| (entry.entity.read(cx).segment.id.clone(), entry))
             .collect();
-        self.indices.clear();
         for segment in segments {
             let id = segment.id.clone();
             let entry = match previous.remove(&id) {
@@ -143,7 +126,6 @@ impl TranscriptView {
                 }
                 None => self.entry(segment, cx),
             };
-            self.indices.insert(id, self.rows.len());
             self.rows.push(entry);
         }
         self.list.reset(self.rows.len());
@@ -163,71 +145,6 @@ impl TranscriptView {
         RowEntry {
             entity,
             _subscription: subscription,
-        }
-    }
-
-    pub fn live(
-        &mut self,
-        id: String,
-        update: Option<Arc<LiveTranscriptSegment>>,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(segment) = update {
-            let speaker_label = if let Some(human_id) = segment.key.speaker_human_id.as_deref() {
-                if self.self_identity.human_id.as_deref() == Some(human_id) {
-                    self.self_identity.label().to_owned()
-                } else {
-                    human_id.to_owned()
-                }
-            } else if segment.key.channel == ChannelProfile::DirectMic {
-                self.self_identity.label().to_owned()
-            } else {
-                segment
-                    .key
-                    .speaker_index
-                    .map(|index| format!("Speaker {}", index + 1))
-                    .unwrap_or_else(|| "Speaker".into())
-            };
-            let segment = Arc::new(RenderedTranscriptSegment {
-                provisional_speaker: None,
-                id: segment.id.clone(),
-                key: segment.key.clone(),
-                speaker_label,
-                start_ms: segment.start_ms,
-                end_ms: segment.end_ms,
-                text: segment.text.clone(),
-                words: segment.words.clone(),
-            });
-            if let Some(&index) = self.indices.get(&id) {
-                self.rows[index].entity.update(cx, |row, cx| {
-                    row.segment = segment;
-                    cx.notify();
-                });
-                self.list.splice(index..index + 1, 1);
-            } else {
-                let index = self.rows.partition_point(|entry| {
-                    entry.entity.read(cx).segment.start_ms <= segment.start_ms
-                });
-                let entry = self.entry(segment, cx);
-                self.rows.insert(index, entry);
-                self.list.splice(index..index, 1);
-                self.reindex(index, cx);
-            }
-        } else if let Some(index) = self.indices.remove(&id) {
-            self.rows.remove(index);
-            self.list.splice(index..index + 1, 0);
-            self.reindex(index, cx);
-        }
-        if self.follow && !self.rows.is_empty() {
-            self.list.scroll_to_reveal_item(self.rows.len() - 1);
-        }
-        cx.notify();
-    }
-
-    fn reindex(&mut self, start: usize, cx: &Context<Self>) {
-        for (index, entry) in self.rows.iter().enumerate().skip(start) {
-            self.indices
-                .insert(entry.entity.read(cx).segment.id.clone(), index);
         }
     }
 

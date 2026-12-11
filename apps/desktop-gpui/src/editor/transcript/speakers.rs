@@ -1046,8 +1046,8 @@ mod tests {
 
         // A recording resumed in the same note is a second saved transcript: a row spanning both
         // splits into one Target per transcript, and each part keeps its own boundary.
-        let (first_segment, first_targets) = view.read_with(cx, |view, cx| {
-            let rows = view.rows(cx);
+        let (first_segment, first_targets) = view.read_with(cx, |view, _| {
+            let rows = view.rows();
             let row1 = rows
                 .iter()
                 .find(|row| row.words.iter().any(|w| w.id.as_deref() == Some("w1")))
@@ -1063,7 +1063,6 @@ mod tests {
 
             let combined = Row {
                 id: "combined".into(),
-                transcript: None,
                 key: row1.key.clone(),
                 label: row1.label.clone(),
                 start_ms: 0,
@@ -1110,8 +1109,8 @@ mod tests {
             })
         });
 
-        view.read_with(cx, |view, cx| {
-            let rows = view.rows(cx);
+        view.read_with(cx, |view, _| {
+            let rows = view.rows();
             let label = |word_id: &str| {
                 rows.iter()
                     .find(|row| row.words.iter().any(|w| w.id.as_deref() == Some(word_id)))
@@ -1124,8 +1123,8 @@ mod tests {
         });
 
         // Narrowing just the resumed segment (w2) to Bob keeps w1 as Alice.
-        let (resumed_segment, resumed_targets) = view.read_with(cx, |view, cx| {
-            let rows = view.rows(cx);
+        let (resumed_segment, resumed_targets) = view.read_with(cx, |view, _| {
+            let rows = view.rows();
             let row2 = rows
                 .iter()
                 .find(|row| row.words.iter().any(|w| w.id.as_deref() == Some("w2")))

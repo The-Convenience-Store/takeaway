@@ -2894,7 +2894,6 @@ mod tests {
                         retain_audio: Some(true),
                         languages: Vec::new(),
                         onboarding: false,
-                        transcription_mode: takeaway_listener_core::TranscriptionMode::Batch,
                         model: "fixture-batch".into(),
                         base_url: "http://127.0.0.1:1".into(),
                         api_key: String::new(),
@@ -2981,7 +2980,7 @@ mod tests {
         // Start a replacement capture2; a delayed stop for capture1 must not stop capture2.
         let mut idle = false;
         for _ in 0..100 {
-            let phase = capture.take_update(u64::MAX).phase;
+            let phase = capture.take_update().phase;
             if matches!(
                 phase,
                 super::super::capture::Phase::Idle | super::super::capture::Phase::Failed
@@ -3053,7 +3052,6 @@ mod tests {
                         retain_audio: Some(true),
                         languages: Vec::new(),
                         onboarding: false,
-                        transcription_mode: takeaway_listener_core::TranscriptionMode::Batch,
                         model: "fixture-batch".into(),
                         base_url: "http://127.0.0.1:1".into(),
                         api_key: String::new(),

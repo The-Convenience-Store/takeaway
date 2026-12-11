@@ -562,12 +562,10 @@ async fn handle_deferred_start(myself: &ActorRef<RootMsg>, id: u64, state: &mut 
 
 async fn start_session_impl(
     myself: &ActorRef<RootMsg>,
-    mut params: SessionParams,
+    params: SessionParams,
     capture_id: Option<String>,
     state: &mut RootState,
 ) -> Result<(), StartSessionError> {
-    let requested_transcription_mode = params.transcription_mode;
-    params.transcription_mode = params.effective_transcription_mode();
     let session_id = params.session_id.clone();
     let span = session_span(&session_id);
 
@@ -607,7 +605,6 @@ async fn start_session_impl(
             runtime: state.runtime.clone(),
             audio: state.audio.clone(),
             capture_id: capture_id.clone(),
-            requested_transcription_mode,
             params: params.clone(),
             app_dir,
             started_at_instant: Instant::now(),
@@ -629,9 +626,6 @@ async fn start_session_impl(
 
                 let evt = SessionLifecycleEvent::Active {
                     session_id: params.session_id,
-                    requested_transcription_mode,
-                    current_transcription_mode: params.transcription_mode,
-                    error: None,
                 };
 
                 state
@@ -1176,7 +1170,6 @@ mod tests {
             retain_audio,
             languages: vec![],
             onboarding: false,
-            transcription_mode: crate::TranscriptionMode::Batch,
             model: String::new(),
             base_url: String::new(),
             api_key: String::new(),

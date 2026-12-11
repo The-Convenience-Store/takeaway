@@ -85,7 +85,6 @@ pub struct MeetingPane {
     status: Arc<str>,
     error: Option<ServiceError>,
     phase: Phase,
-    capture_revision: u64,
     generation: Generation,
     cancellation: CancellationToken,
     editor: Option<Editor>,
@@ -153,7 +152,6 @@ impl MeetingPane {
             status: "Loading transcript…".into(),
             error: None,
             phase: Phase::Idle,
-            capture_revision: 0,
             generation: Generation::default(),
             cancellation: CancellationToken::new(),
             editor: None,
@@ -198,7 +196,6 @@ impl MeetingPane {
                     Ok(snapshot) => {
                         this.transcripts = snapshot.transcripts;
                         this.transcript.update(cx, |view, cx| {
-                            view.set_self_identity(snapshot.self_identity);
                             view.replace(snapshot.segments, cx);
                         });
                         this.status = "Transcript".into();
@@ -258,17 +255,9 @@ impl MeetingPane {
         let Some(services) = &self.services else {
             return;
         };
-        let update = services.capture.take_update(self.capture_revision);
-        self.capture_revision = update.revision;
+        let update = services.capture.take_update();
         let playback = services.playback.snapshot();
         if update.session == self.session {
-            if update.resync {
-                self.reload(cx);
-            }
-            for (id, segment) in update.changes {
-                self.transcript
-                    .update(cx, |view, cx| view.live(id, segment, cx));
-            }
             if self.phase != update.phase {
                 let was_recording = matches!(self.phase, Phase::Listening | Phase::Finalizing);
                 self.phase = update.phase;

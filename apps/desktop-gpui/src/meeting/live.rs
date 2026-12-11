@@ -44,7 +44,6 @@ impl LiveMeeting {
 #[derive(Default)]
 pub struct LiveState {
     current: Option<LiveMeeting>,
-    revision: u64,
 }
 
 struct LiveGlobal(Entity<LiveState>);
@@ -86,8 +85,7 @@ impl LiveState {
 
     /// Folds the capture's latest state in, notifying observers only when something changed.
     pub fn sync(&mut self, capture: &CaptureService, cx: &mut Context<Self>) {
-        let update = capture.take_update(self.revision);
-        self.revision = update.revision;
+        let update = capture.take_update();
         let next = self.apply(update);
         if next != self.current {
             self.current = next;
@@ -150,13 +148,9 @@ mod tests {
             status: "".into(),
             error: None,
             amplitude: (0, 0),
-            changes: Default::default(),
             revision: 1,
-            resync: false,
             health: Health::default(),
             audio_interrupted: false,
-            degraded: None,
-            stalled: false,
             provider: "takeaway".into(),
         }
     }

@@ -21,28 +21,6 @@ pub struct Snapshot {
     pub finalizing_session_ids: Vec<String>,
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum TranscriptionMode {
-    #[default]
-    Batch,
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[serde(tag = "type")]
-pub enum DegradedError {
-    #[serde(rename = "authentication_failed")]
-    AuthenticationFailed { provider: String },
-    #[serde(rename = "upstream_unavailable")]
-    UpstreamUnavailable { message: String },
-    #[serde(rename = "connection_timeout")]
-    ConnectionTimeout,
-    #[serde(rename = "provider_configuration")]
-    ProviderConfiguration { provider: String, message: String },
-    #[serde(rename = "stream_error")]
-    StreamError { message: String },
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "type")]
 pub enum StartSessionError {

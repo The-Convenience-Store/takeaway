@@ -611,7 +611,7 @@ impl ApplicationView {
                         let Some(services) = self.services.clone() else {
                             return;
                         };
-                        let Some(session) = services.capture.take_update(u64::MAX).session else {
+                        let Some(session) = services.capture.take_update().session else {
                             return;
                         };
                         let active = session.clone();
@@ -668,7 +668,7 @@ impl ApplicationView {
             return;
         };
         self.meeting_host.tick(services, cx);
-        let update = services.capture.take_update(u64::MAX);
+        let update = services.capture.take_update();
         match update.phase {
             Phase::Loading | Phase::Listening | Phase::Finalizing => {
                 if self.capture_session.is_none() && update.session.is_some() {
@@ -1001,7 +1001,7 @@ impl ApplicationView {
             || self.shutdown_begun()
             || self.services.as_ref().is_some_and(|s| {
                 matches!(
-                    s.capture.take_update(u64::MAX).phase,
+                    s.capture.take_update().phase,
                     Phase::Loading | Phase::Listening | Phase::Finalizing
                 )
             })
@@ -1695,12 +1695,12 @@ impl ApplicationView {
                 saved.into_iter().collect::<desktop_runtime::Result<()>>()?;
                 if let Some(services) = services {
                     services.playback.send(playback::Command::Pause)?;
-                    let update = services.capture.take_update(u64::MAX);
+                    let update = services.capture.take_update();
                     if matches!(update.phase, Phase::Loading | Phase::Listening | Phase::Finalizing) {
                         services.capture.stop()?.await.map_err(|_| ServiceError::Closed)??;
                         let deadline = std::time::Instant::now() + Duration::from_secs(30);
                         loop {
-                            let update = services.capture.take_update(u64::MAX);
+                            let update = services.capture.take_update();
                             match update.phase {
                                 Phase::Idle => break,
                                 Phase::Failed => return Err(update.error.unwrap_or(ServiceError::Closed)),

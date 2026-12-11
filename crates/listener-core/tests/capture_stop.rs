@@ -10,7 +10,7 @@ use std::time::Duration;
 use listener_core::actors::{RootActor, RootArgs, RootMsg, SessionParams};
 use listener_core::{
     ListenerRuntime, SessionDataEvent, SessionErrorEvent, SessionLifecycleEvent,
-    SessionProgressEvent, StartSessionError, State, TranscriptionMode,
+    SessionProgressEvent, StartSessionError, State,
 };
 use ractor::{Actor, ActorRef};
 use takeaway_audio::{AudioProvider, CaptureConfig, CaptureStream, Error};
@@ -94,7 +94,6 @@ fn recording(session_id: &str) -> SessionParams {
         retain_audio: None,
         languages: vec![],
         onboarding: false,
-        transcription_mode: TranscriptionMode::Batch,
         model: String::new(),
         base_url: String::new(),
         api_key: String::new(),
