@@ -473,7 +473,8 @@ def notarize_macos_app(app: Path, env: dict):
     transient_re = re.compile(
         r"NSURLErrorDomain\s+Code=-(?:1001|1005|1009)\b|"
         r"HTTPError\(statusCode:\s*(?:Optional\()?(?:429|500|502|503|504)\b|"
-        r"Timeout reached|timed out while waiting",
+        # notarytool says "Timeout of 600 second(s) was reached" when Apple is just slow.
+        r"Timeout reached|Timeout of \d+ second\(s\) was reached|timed out while waiting",
         re.IGNORECASE,
     )
     with tempfile.TemporaryDirectory(prefix="takeaway-notarize-") as tmp:
