@@ -39,6 +39,12 @@ pub async fn run(mut args: Args) -> Result<u8> {
                         "completion check required",
                     ));
                 }
+                let stdin = std::io::stdin();
+                commands::meeting_delete::confirm(
+                    std::io::IsTerminal::is_terminal(&stdin),
+                    &mut stdin.lock(),
+                    id,
+                )?;
                 commands::meeting_delete::run(&args, id, if_export_sha256, json).await?;
                 return Ok(0);
             }

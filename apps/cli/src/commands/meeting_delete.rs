@@ -111,15 +111,36 @@ pub async fn initialize_managed(args: &Args, json: bool) -> Result<()> {
     Ok(())
 }
 
+/// Deletion is permanent, so a person confirms it at a terminal. Piped input, as from a coding
+/// agent, is refused.
+pub fn confirm(is_terminal: bool, input: &mut impl std::io::BufRead, id: &str) -> Result<()> {
+    if !is_terminal {
+        return Err(invalid("run this in a terminal to confirm deletion"));
+    }
+    eprint!("Delete meeting {id} for good? This can't be undone. Type yes to confirm: ");
+    let mut answer = String::new();
+    input
+        .read_line(&mut answer)
+        .map_err(|_| invalid("deletion cancelled"))?;
+    if answer.trim() != "yes" {
+        return Err(invalid("deletion cancelled"));
+    }
+    Ok(())
+}
+
+/// One plain path component, the rule `takeaway_fs_sync_core::is_safe_session_id` applies; that
+/// crate would pull audio code into the CLI. Imported meetings use ids like `meeting-import:<sha>`.
+fn is_safe_session_id(id: &str) -> bool {
+    let mut components = Path::new(id).components();
+    matches!(components.next(), Some(Component::Normal(_)))
+        && components.next().is_none()
+        && !id.contains(['/', '\\'])
+}
+
 pub async fn run(args: &Args, id: &str, expected: &str, json: bool) -> Result<()> {
     if expected.len() != 64
         || !expected.bytes().all(|b| b.is_ascii_hexdigit())
-        || id.is_empty()
-        || id == "."
-        || id == ".."
-        || !id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        || !is_safe_session_id(id)
     {
         return Err(invalid("invalid snapshot identity"));
     }
@@ -157,6 +178,15 @@ pub async fn run(args: &Args, id: &str, expected: &str, json: bool) -> Result<()
         }
         serde_json::from_str::<Vec<String>>(&paths).map_err(|_| invalid("invalid purge journal"))?
     } else {
+        let locked: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM sessions WHERE id=? AND locked!=0)")
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(|_| invalid("cannot open meeting"))?;
+        if locked {
+            return Err(invalid("unlock this meeting in Takeaway before deleting it"));
+        }
         // A separate read-only pool observes the committed snapshot while our
         // IMMEDIATE transaction prevents all competing writers.
         let reader = db::open(args).await?;
@@ -348,6 +378,70 @@ mod tests {
                 .join("sessions/project/meeting-1/audio.wav")
                 .exists()
         );
+    }
+
+    #[test]
+    fn only_a_person_at_a_terminal_confirms_deletion() {
+        assert!(confirm(false, &mut "yes\n".as_bytes(), "meeting-1").is_err());
+        assert!(confirm(true, &mut "no\n".as_bytes(), "meeting-1").is_err());
+        assert!(confirm(true, &mut "".as_bytes(), "meeting-1").is_err());
+        confirm(true, &mut "yes\n".as_bytes(), "meeting-1").unwrap();
+    }
+
+    #[test]
+    fn imported_meeting_ids_are_accepted() {
+        assert!(is_safe_session_id("meeting-import:ab12"));
+        for id in ["", ".", "..", "a/b", "a\\b", "/a"] {
+            assert!(!is_safe_session_id(id), "{id}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_locked_meeting_is_kept() {
+        let (dir, args, hash) = fixture().await;
+        let db = db::open_write(&args).await.unwrap();
+        sqlx::query("UPDATE sessions SET locked=1 WHERE id='meeting-1'")
+            .execute(db.pool())
+            .await
+            .unwrap();
+        db.pool().close().await;
+        assert!(run(&args, "meeting-1", &hash, true).await.is_err());
+        assert!(
+            dir.path()
+                .join("sessions/project/meeting-1/audio.wav")
+                .exists()
+        );
+    }
+
+    #[tokio::test]
+    async fn purge_removes_the_meeting_chat_voiceprints_and_import_job() {
+        let (_dir, args, hash) = fixture().await;
+        let db = db::open_write(&args).await.unwrap();
+        for statement in [
+            "INSERT INTO chat_groups(id,title) VALUES('meeting-1','Raw title'),('other','Keep')",
+            "INSERT INTO chat_messages(id,chat_group_id,content) VALUES('m1','meeting-1','Raw chat'),('m2','other','Keep')",
+            "INSERT INTO local_recording_import_jobs(id,meeting_id,file_path) VALUES('job-1','meeting-1','/tmp/a.m4a')",
+            "INSERT INTO voiceprint_candidates(id,keyring_key,model_provider,model_version,capture_domain,source_session_id,source_transcript_id,source_attachment_id,source_speaker_label,source_end_ms,expires_at) VALUES('c1','c1','p','v','system_audio','meeting-1','transcript-1','a1','Speaker 2',10,'2099-01-01T00:00:00Z')",
+        ] {
+            sqlx::query(statement).execute(db.pool()).await.unwrap();
+        }
+        db.pool().close().await;
+        run(&args, "meeting-1", &hash, true).await.unwrap();
+        let db = db::open(&args).await.unwrap();
+        for (table, expected) in [
+            ("chat_groups", 1),
+            ("chat_messages", 1),
+            ("local_recording_import_jobs", 0),
+            ("voiceprint_candidates", 0),
+        ] {
+            let count: i64 =
+                sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {table}")))
+                    .fetch_one(db.pool())
+                    .await
+                    .unwrap();
+            assert_eq!(count, expected, "{table}");
+        }
+        db.pool().close().await;
     }
 
     #[tokio::test]
