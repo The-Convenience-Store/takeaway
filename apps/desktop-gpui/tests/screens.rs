@@ -236,7 +236,7 @@ fn main() {
     chat_composer(&mut cx, window, &runtime, &out);
     // The note's more button and its tabs, by window position.
     open(&mut cx, window, Route::Session(SessionId("s-sync".into())));
-    click(&mut cx, window, 888., 23.);
+    click(&mut cx, window, NOTE_MORE.0, NOTE_MORE.1);
     capture(&mut cx, window, &out, "note-menu");
     open(
         &mut cx,
@@ -454,7 +454,7 @@ fn zoom(cx: &mut HeadlessAppContext, window: WindowHandle<ApplicationView>, out:
     cx.update_window(bar.into(), |_, window, _| window.remove_window())
         .unwrap();
 
-    let mut live = LiveMeeting::new(SessionId("s-standup".into()), SessionMode::Active);
+    let mut live = recording(SessionId("s-standup".into()), SessionMode::Active);
     live.amplitude = 0.35;
     set_live(cx, Some(live));
     let state = cx.update(|cx| LiveState::global(cx).unwrap());
@@ -501,18 +501,16 @@ fn app_links_and_transcript_selection(
     window: WindowHandle<ApplicationView>,
     out: &std::path::Path,
 ) {
-    // The settings back arrow returns to the workspace.
-    click(cx, window, 90., 23.);
     open(cx, window, Route::Session(SessionId("s-links".into())));
     capture(cx, window, out, "note-app-links");
     open(cx, window, Route::Session(SessionId("s-vendor".into())));
     click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
     click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
-    // The select circles of "It does." (Speaker 2) and the Speaker 3 segment after it.
-    click(cx, window, 229., 436.);
-    click(cx, window, 229., 505.);
+    // The select circles of "It does." (Speaker 1) and the Speaker 2 segment after it.
+    click(cx, window, 301., 473.);
+    click(cx, window, 301., 542.);
     capture(cx, window, out, "transcript-selection-bar");
-    click(cx, window, 497., 521.);
+    click(cx, window, 602., 640.);
     capture(cx, window, out, "transcript-selection-speaker");
     type_text(cx, window, &["escape"]);
     click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
@@ -531,7 +529,7 @@ fn provider_menus(
     type_text(cx, window, &["escape"]);
     click(cx, window, 350., 143.);
     // Deepgram, the fifth provider.
-    click(cx, window, 350., 314.);
+    click(cx, window, 350., 357.);
     click(cx, window, 700., 143.);
     capture(cx, window, out, "settings-transcription-model-menu");
     type_text(cx, window, &["escape"]);
@@ -681,12 +679,13 @@ fn ai_features(
         Route::Session(SessionId("s-ai-followup".into())),
     );
     capture(cx, window, out, "ai-brief-suggestion");
-    click(cx, window, 888., 23.);
+    click(cx, window, NOTE_MORE.0, NOTE_MORE.1);
     click(cx, window, MEETING_INFO.0, MEETING_INFO.1);
     capture(cx, window, out, "ai-meeting-info");
     click(cx, window, ENHANCE_SAM.0, ENHANCE_SAM.1);
     capture(cx, window, out, "ai-contact-enhanced");
-    type_text(cx, window, &["escape"]);
+    // A click outside closes the menus; Escape would reach history when no menu takes it.
+    click(cx, window, 700., 500.);
     click(cx, window, BRIEF.0, BRIEF.1);
     capture(cx, window, out, "ai-brief-streaming");
     BRIEF_GATE.store(true, std::sync::atomic::Ordering::Release);
@@ -750,12 +749,13 @@ fn ai_features(
     });
     settle(cx);
     settle(cx);
+    // Clean notes wait for "Generate clean notes" once the transcript lands.
+    click(cx, window, 672., 340.);
     capture(cx, window, out, "ai-upload-summary-writing");
     WRITING_GATE.store(true, std::sync::atomic::Ordering::Release);
     settle(cx);
     settle(cx);
     capture(cx, window, out, "ai-upload-summary");
-    // Clean notes wait for "Generate clean notes" now, so an upload stops at its transcript.
     SUMMARY_GATE.store(true, std::sync::atomic::Ordering::Release);
     settle(cx);
 
@@ -772,9 +772,9 @@ fn ai_features(
 
 /// The memo's "Create a brief" row, the note menu's Meeting info row and Sam's sparkle, by
 /// window position.
-const BRIEF: (f32, f32) = (300., 104.);
-const MEETING_INFO: (f32, f32) = (790., 65.);
-const ENHANCE_SAM: (f32, f32) = (596., 199.);
+const BRIEF: (f32, f32) = (430., 104.);
+const MEETING_INFO: (f32, f32) = (930., 65.);
+const ENHANCE_SAM: (f32, f32) = (783., 199.);
 /// App toasts, stacked and expanded on hover; a timeline delete's Undo toast and its undo;
 /// and the multi-selection's delete confirmation.
 fn toasts(
@@ -784,17 +784,21 @@ fn toasts(
 ) {
     use desktop_gpui::application::toasts::{self, Toast};
     open(cx, window, Route::Empty);
+    // Opening older notes scrolled the timeline; back to its top.
+    scroll(cx, window, 5000.);
     // "Welcome to Takeaway" in the timeline: Delete Note is its menu's third item.
-    right_click(cx, window, 100., 368.);
+    right_click(cx, window, 100., 544.);
     type_text(cx, window, &["down", "down", "enter"]);
     capture(cx, window, out, "toast-undo");
     pointer(cx, window, 734., 560.);
     capture(cx, window, out, "toast-undo-hover");
-    click(cx, window, 597., 558.);
+    click(cx, window, 821., 611.);
     capture(cx, window, out, "toast-undo-restored");
     open(cx, window, Route::Empty);
-    modified_click(cx, window, 100., 314.);
-    modified_click(cx, window, 100., 368.);
+    scroll(cx, window, 5000.);
+    // "Design standup" and "Welcome to Takeaway".
+    modified_click(cx, window, 100., 490.);
+    modified_click(cx, window, 100., 544.);
     type_text(cx, window, &["backspace"]);
     capture(cx, window, out, "delete-confirm");
     type_text(cx, window, &["escape"]);
@@ -871,7 +875,7 @@ fn detection(
         })],
     );
     capture(cx, window, out, "settings-notifications-detection");
-    click(cx, window, 570., 406.);
+    click(cx, window, 450., 544.);
     capture(cx, window, out, "settings-notifications-exclude");
     type_text(cx, window, &["escape"]);
 }
@@ -1012,7 +1016,7 @@ fn locks(
     );
     open(cx, window, Route::Session(SessionId("s-sync".into())));
     capture(cx, window, out, "lock-timeline");
-    click(cx, window, 888., 23.);
+    click(cx, window, NOTE_MORE.0, NOTE_MORE.1);
     capture(cx, window, out, "lock-note-menu");
     type_text(cx, window, &["escape"]);
     right_click(cx, window, 100., 270.);
@@ -1268,8 +1272,6 @@ fn polish(
     click(cx, window, badge.0, badge.1);
     capture(cx, window, out, "badge-dialog");
     type_text(cx, window, &["escape"]);
-    // Settings' back arrow returns to the workspace.
-    click(cx, window, 94., 23.);
     open(cx, window, Route::Changelog);
     capture(cx, window, out, "changelog");
     open(cx, window, Route::Empty);
@@ -1372,8 +1374,6 @@ fn imports_and_ticket(
     capture(cx, window, out, "settings-ticket");
     click(cx, window, 300., 108.);
     capture(cx, window, out, "settings-ticket-github");
-    // The settings back arrow returns to the workspace.
-    click(cx, window, 90., 23.);
     open(
         cx,
         window,
@@ -1396,7 +1396,7 @@ fn calendar_cell(day: chrono::NaiveDate) -> Option<(f32, f32)> {
     ))
 }
 
-const CALENDAR_LEFT: f32 = 209.;
+const CALENDAR_LEFT: f32 = 249.;
 const CALENDAR_TOP: f32 = 81.;
 
 /// Where an anchored popover of `size` lands for a chip whose top-left is `chip`: below it,
@@ -1441,6 +1441,10 @@ fn calendar_depth(
     click(cx, window, prompt.0 + 88., prompt.1 + 120.);
     click(cx, window, main.0 + 160., main.1 + 117.);
     capture(cx, window, out, "calendar-manage");
+    // The folder picker keeps focus after it closes, so Escape would leave the calendar.
+    // Reopening the popover from its chip (the first click only closes it) focuses it again.
+    click(cx, window, chip.0 + 40., chip.1 + 7.);
+    click(cx, window, chip.0 + 40., chip.1 + 7.);
     type_text(cx, window, &["escape"]);
     capture(cx, window, out, "calendar-escape");
     if let Some(cell) = calendar_cell(today) {
@@ -1487,7 +1491,7 @@ fn timeline_details(
     open(cx, window, Route::Empty);
     pointer(cx, window, 520., 253.);
     capture(cx, window, out, "empty-hover");
-    let mut live = LiveMeeting::new(SessionId("s-standup".into()), SessionMode::Active);
+    let mut live = recording(SessionId("s-standup".into()), SessionMode::Active);
     live.amplitude = 0.35;
     set_live(cx, Some(live));
     pointer(cx, window, 100., 322.);
@@ -1503,7 +1507,7 @@ fn note_depth(
 ) {
     // The active summary tab opens the template picker.
     open(cx, window, Route::Session(SessionId("s-critique".into())));
-    click(cx, window, 270., 23.);
+    click(cx, window, 341., 23.);
     capture(cx, window, out, "summary-picker");
     type_text(cx, window, &["escape"]);
     // A transcript without a summary offers to generate one.
@@ -1515,7 +1519,7 @@ fn note_depth(
     capture(cx, window, out, "transcript-vendor");
     click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
     capture(cx, window, out, "transcript-edit");
-    click(cx, window, 290., 68.);
+    click(cx, window, 327., 128.);
     capture(cx, window, out, "transcript-speaker");
     type_text(cx, window, &["escape"]);
     click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
@@ -1540,8 +1544,6 @@ fn memo_templates_narrow(
         .unwrap();
         settle(cx);
     };
-    // Zoom ends in Settings; its back arrow returns to the workspace.
-    click(cx, window, 94., 23.);
     open(cx, window, Route::Session(SessionId("s-intro".into())));
     resize(cx, 420.);
     capture(cx, window, out, "memo-templates-narrow");
@@ -1567,33 +1569,33 @@ fn note_header(
     out: &std::path::Path,
 ) {
     open(cx, window, Route::Session(SessionId("s-sync".into())));
-    click(cx, window, 260., 23.);
+    click(cx, window, 347., 23.);
     capture(cx, window, out, "folder-picker");
     type_text(cx, window, &["n", "e", "w"]);
     capture(cx, window, out, "folder-picker-create");
     type_text(cx, window, &["escape"]);
     // The more menu's Meeting info submenu: the date and participants of a note without an event.
-    click(cx, window, 888., 23.);
-    click(cx, window, 800., 66.);
+    click(cx, window, NOTE_MORE.0, NOTE_MORE.1);
+    click(cx, window, 930., 65.);
     capture(cx, window, out, "meeting-info");
-    click(cx, window, 560., 139.);
+    click(cx, window, 738., 140.);
     type_text(cx, window, &["p", "r"]);
     capture(cx, window, out, "meeting-info-search");
     type_text(cx, window, &["escape", "escape"]);
     // A calendar event's details with its Join link.
     open(cx, window, Route::Session(SessionId("s-hiring".into())));
-    click(cx, window, 888., 23.);
-    click(cx, window, 800., 66.);
+    click(cx, window, NOTE_MORE.0, NOTE_MORE.1);
+    click(cx, window, 930., 65.);
     capture(cx, window, out, "meeting-info-event");
     type_text(cx, window, &["escape"]);
     open(cx, window, Route::Session(SessionId("s-sync".into())));
-    click(cx, window, 888., 23.);
-    click(cx, window, 800., 180.);
+    click(cx, window, NOTE_MORE.0, NOTE_MORE.1);
+    click(cx, window, 930., 179.);
     capture(cx, window, out, "export-modal");
     type_text(cx, window, &["escape"]);
     // The active summary tab's right-click menu.
     open(cx, window, Route::Session(SessionId("s-critique".into())));
-    right_click(cx, window, 270., 23.);
+    right_click(cx, window, 341., 23.);
     capture(cx, window, out, "summary-tab-menu");
     click(cx, window, 700., 400.);
 }
@@ -1663,21 +1665,21 @@ fn account_states(
         // A new trial opens the app-wide trial dialogs: started, then the payment reminder.
         if name == "billing-trial" {
             capture(cx, window, out, "trial-started");
-            click(cx, window, 455., 371.);
+            click(cx, window, 540., 431.);
             capture(cx, window, out, "trial-reminder");
-            click(cx, window, 383., 371.);
+            click(cx, window, 468., 431.);
         }
         capture(cx, window, out, &format!("settings-{name}"));
     }
     // Recording a dictation shortcut.
     cx.update(|cx| account::set(paid, cx));
     open(cx, window, Route::Settings("dictation".into()));
-    click(cx, window, 817., 156.);
+    click(cx, window, 986., 156.);
     capture(cx, window, out, "settings-dictation-recording");
     type_text(cx, window, &["escape"]);
     cx.update(|cx| account::set(free, cx));
     open(cx, window, Route::Settings("account".into()));
-    click(cx, window, 850., 100.);
+    click(cx, window, 1013., 108.);
     capture(cx, window, out, "settings-account-sign-out");
     cx.update(|cx| account::set(Account::default(), cx));
 }
@@ -1713,10 +1715,10 @@ fn developers(
     });
     open(cx, window, Route::Settings("developers".into()));
     capture(cx, window, out, "developers-installed");
-    click(cx, window, 828., 245.);
+    // The skill menu became one Connect per agent: Codex, whose skill the fixture installed.
+    click(cx, window, 1020., 236.);
     capture(cx, window, out, "developers-skill-menu");
-    click(cx, window, 400., 120.);
-    click(cx, window, 400., 354.);
+    click(cx, window, 453., 598.);
     type_text(
         cx,
         window,
@@ -1725,7 +1727,7 @@ fn developers(
             "t",
         ],
     );
-    click(cx, window, 733., 352.);
+    click(cx, window, 705., 596.);
     capture(cx, window, out, "developers-webhook");
 }
 
@@ -1746,21 +1748,25 @@ fn meeting(
     capture(cx, window, out, "meeting-after-transcript");
 
     let standup = SessionId("s-standup".into());
-    let mut live = LiveMeeting::new(standup.clone(), SessionMode::Active);
+    let mut live = recording(standup.clone(), SessionMode::Active);
     live.amplitude = 0.35;
     set_live(cx, Some(live.clone()));
     open(cx, window, Route::Session(standup.clone()));
     capture(cx, window, out, "meeting-live-memos");
     click(cx, window, TRANSCRIPT_TAB_LIVE.0, TRANSCRIPT_TAB_LIVE.1);
     capture(cx, window, out, "meeting-listening");
-    live.segments = live_segments().into();
-    set_live(cx, Some(live.clone()));
-    capture(cx, window, out, "meeting-live-transcript");
     floating(cx, out, "floating-compact", false, false);
     floating(cx, out, "floating-hover", false, true);
+
+    // Live captions only: the app still draws them, but no meeting transcribes live any more.
+    let mut captions = live.clone();
+    captions.capture = CaptureMode::Live;
+    captions.segments = live_segments().into();
+    set_live(cx, Some(captions.clone()));
+    capture(cx, window, out, "meeting-live-transcript");
     floating(cx, out, "floating-expanded", true, false);
 
-    let mut paused = live.clone();
+    let mut paused = captions;
     paused.capture = CaptureMode::FallbackRecordOnly;
     paused.paused = Some(
         "Live transcript paused because Deepgram is having an outage. Your audio is still being saved, and the missing part will be filled in from the recording."
@@ -1771,16 +1777,13 @@ fn meeting(
     capture(cx, window, out, "meeting-paused");
     floating(cx, out, "floating-warning", true, false);
 
-    let mut batch = LiveMeeting::new(standup.clone(), SessionMode::Active);
-    batch.capture = CaptureMode::RecordOnly;
-    batch.amplitude = 0.35;
-    set_live(cx, Some(batch));
+    set_live(cx, Some(live));
     capture(cx, window, out, "meeting-batch");
     floating(cx, out, "floating-batch", false, false);
 
     set_live(
         cx,
-        Some(LiveMeeting::new(standup.clone(), SessionMode::Finalizing)),
+        Some(recording(standup.clone(), SessionMode::Finalizing)),
     );
     capture(cx, window, out, "meeting-finalizing");
     set_live(cx, None);
@@ -1802,7 +1805,7 @@ fn transcript_files(
     open(cx, window, Route::Session(SessionId("s-voice-memo".into())));
     click(cx, window, TRANSCRIPT_TAB_LIVE.0, TRANSCRIPT_TAB_LIVE.1);
     capture(cx, window, out, "transcript-audio-empty");
-    click(cx, window, 888., 23.);
+    click(cx, window, NOTE_MORE.0, NOTE_MORE.1);
     capture(cx, window, out, "note-menu-audio");
     type_text(cx, window, &["escape"]);
 
@@ -1842,7 +1845,7 @@ fn transcript_files(
         window,
         Route::Session(SessionId("s-blank-upload".into())),
     );
-    click(cx, window, 888., 23.);
+    click(cx, window, NOTE_MORE.0, NOTE_MORE.1);
     capture(cx, window, out, "note-menu-upload");
     type_text(cx, window, &["escape"]);
     // One audio file dragged over the memo shows the drop overlay; it leaves without dropping.
@@ -1867,12 +1870,12 @@ fn transcript_files(
     click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
     right_click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
     capture(cx, window, out, "transcript-tab-menu");
-    right_click(cx, window, 600., 73.);
+    right_click(cx, window, 900., 133.);
     capture(cx, window, out, "timeline-menu");
     click(cx, window, 600., 400.);
     // In edit mode a click selects the second segment; ⌘⇧↓ extends to the last one.
     click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
-    click(cx, window, 230., 191.);
+    click(cx, window, 301., 250.);
     type_text(cx, window, &["cmd-shift-down"]);
     capture(cx, window, out, "transcript-selection");
     type_text(cx, window, &["escape"]);
@@ -1882,15 +1885,25 @@ fn transcript_files(
 type Pending = futures::future::BoxFuture<'static, desktop_runtime::Result<Transcription>>;
 
 /// The empty transcript's Re-transcribe and the batching screen's Stop transcription.
-const RETRANSCRIBE: (f32, f32) = (495., 422.);
-const STOP_TRANSCRIPTION: (f32, f32) = (559., 425.);
+const RETRANSCRIBE: (f32, f32) = (609., 514.);
+const STOP_TRANSCRIPTION: (f32, f32) = (672., 514.);
 
 /// The note views by window position, for a finished meeting (Summary, Clean copy, Full
 /// transcript, My notes) and a live one (Clean copy, Full transcript, My notes).
-const CLEAN_COPY_TAB: (f32, f32) = (369., 23.);
-const TRANSCRIPT_TAB_AFTER: (f32, f32) = (464., 23.);
-const MEMOS_TAB_AFTER: (f32, f32) = (554., 23.);
-const TRANSCRIPT_TAB_LIVE: (f32, f32) = (362., 23.);
+const CLEAN_COPY_TAB: (f32, f32) = (434., 23.);
+const TRANSCRIPT_TAB_AFTER: (f32, f32) = (530., 23.);
+const MEMOS_TAB_AFTER: (f32, f32) = (620., 23.);
+const TRANSCRIPT_TAB_LIVE: (f32, f32) = (437., 23.);
+/// The note header's more button.
+const NOTE_MORE: (f32, f32) = (1042., 23.);
+
+/// A meeting as users see it: recorded now, transcribed after it ends.
+fn recording(session: SessionId, mode: SessionMode) -> LiveMeeting {
+    LiveMeeting {
+        capture: CaptureMode::RecordOnly,
+        ..LiveMeeting::new(session, mode)
+    }
+}
 
 fn set_live(cx: &mut HeadlessAppContext, live: Option<LiveMeeting>) {
     cx.update(|cx| {
@@ -2299,25 +2312,25 @@ fn templates_and_folders(
     click(cx, window, 100., 110.);
     capture(cx, window, out, "templates-auto");
     click(cx, window, 100., 254.);
-    click(cx, window, 154., 23.);
+    click(cx, window, 194., 23.);
     capture(cx, window, out, "templates-sort");
-    click(cx, window, 154., 23.);
-    click(cx, window, 182., 23.);
+    click(cx, window, 194., 23.);
+    click(cx, window, 222., 23.);
     capture(cx, window, out, "templates-new");
     click(cx, window, 100., 146.);
     pointer(cx, window, 500., 200.);
     capture(cx, window, out, "templates-section-hover");
     open(cx, window, Route::Folders);
-    click(cx, window, 182., 23.);
+    click(cx, window, 222., 23.);
     capture(cx, window, out, "folders-new");
     click(cx, window, 10., 590.);
     click(cx, window, 100., 218.);
     capture(cx, window, out, "folders-research");
-    click(cx, window, 231., 24.);
+    click(cx, window, 271., 24.);
     capture(cx, window, out, "folders-picker");
-    click(cx, window, 231., 24.);
-    click(cx, window, 892., 24.);
-    click(cx, window, 840., 66.);
+    click(cx, window, 271., 24.);
+    click(cx, window, 1062., 24.);
+    click(cx, window, 1010., 66.);
     capture(cx, window, out, "folders-delete");
     click(cx, window, 10., 590.);
 }
@@ -2348,7 +2361,7 @@ fn chat_composer(
             cx.remove_global::<desktop_gpui::chat::voice::Voice>();
         }
     });
-    click(cx, window, 858., 561.);
+    click(cx, window, 963., 681.);
     capture(cx, window, out, "chat-voice-unavailable");
     cx.update(|cx| {
         cx.set_global(desktop_gpui::chat::voice::Voice(std::sync::Arc::new(
@@ -2356,8 +2369,8 @@ fn chat_composer(
         )))
     });
     // The toast sits over the microphone; the first click dismisses it.
-    click(cx, window, 858., 561.);
-    click(cx, window, 858., 561.);
+    click(cx, window, 963., 681.);
+    click(cx, window, 963., 681.);
     capture(cx, window, out, "chat-voice-recording");
     chat(cx, window, |chat, window, cx| {
         chat.event(ChatEvent::Close, window, cx);
@@ -2390,8 +2403,8 @@ fn chat_composer(
     write(cx, window, "Review ");
     // GPUI keeps hover suppressed after typing until the pointer moves, which it does on its
     // way to the Finder window the files come from.
-    pointer(cx, window, 300., 562.);
-    file_drop(cx, window, (300., 562.), vec![photo, notes]);
+    pointer(cx, window, 600., 681.);
+    file_drop(cx, window, (600., 681.), vec![photo, notes]);
     capture(cx, window, out, "chat-attachments");
     type_text(cx, window, &["cmd-a", "backspace"]);
     write(cx, window, "Prep for @");
@@ -2413,18 +2426,23 @@ fn chat_composer(
     // The table's controls after scrolling: copy, download, fullscreen.
     wheel(cx, window, (500., 300.), 134.);
     capture(cx, window, out, "chat-thread-table");
-    click(cx, window, 789., 332.);
+    click(cx, window, 894., 451.);
     capture(cx, window, out, "chat-table-copy");
-    click(cx, window, 815., 332.);
+    click(cx, window, 920., 451.);
     capture(cx, window, out, "chat-table-download");
-    click(cx, window, 815., 332.);
-    click(cx, window, 841., 332.);
+    click(cx, window, 920., 451.);
+    click(cx, window, 946., 451.);
     capture(cx, window, out, "chat-table-fullscreen");
     type_text(cx, window, &["escape"]);
-    drag(cx, window, (258., 146.), (545., 198.));
+    // Chat stays open for the selection, whatever else Escape reached.
+    chat(cx, window, |chat, window, cx| {
+        chat.event(ChatEvent::Open, window, cx)
+    });
+    drag(cx, window, (370., 265.), (600., 317.));
     capture(cx, window, out, "chat-selection");
-    chat(cx, window, |chat, _, cx| {
+    chat(cx, window, |chat, window, cx| {
         chat.select_group("g-hiring".into(), cx);
+        chat.event(ChatEvent::Open, window, cx)
     });
     capture(cx, window, out, "chat-code");
     chat(cx, window, |chat, _, cx| {
@@ -2460,7 +2478,7 @@ fn chat_composer(
             cx,
         );
     });
-    pointer(cx, window, 300., 520.);
+    pointer(cx, window, 500., 520.);
     capture(cx, window, out, "chat-error");
     chat(cx, window, |chat, window, cx| {
         chat.new_chat(cx);
@@ -2477,10 +2495,7 @@ fn chat_composer(
         chat.event(ChatEvent::Close, window, cx)
     });
     let standup = SessionId("s-standup".into());
-    set_live(
-        cx,
-        Some(LiveMeeting::new(standup.clone(), SessionMode::Active)),
-    );
+    set_live(cx, Some(recording(standup.clone(), SessionMode::Active)));
     open(cx, window, Route::Session(standup));
     chat(cx, window, |chat, window, cx| {
         chat.event(ChatEvent::Open, window, cx)
@@ -2728,6 +2743,16 @@ fn seed(runtime: &RuntimeHandle, out: &std::path::Path) {
 }
 
 fn open(cx: &mut HeadlessAppContext, window: WindowHandle<ApplicationView>, route: Route) {
+    // Settings is a pane over the workspace that only its back arrow closes; another route
+    // underneath would stay hidden.
+    let current = cx.update(|cx| {
+        window
+            .update(cx, |root, _, cx| root.workspace().read(cx).current_route())
+            .unwrap()
+    });
+    if matches!(current, Route::Settings(_)) && !matches!(route, Route::Settings(_)) {
+        click(cx, window, 94., 23.);
+    }
     cx.update(|cx| {
         window
             .update(cx, |root, _, cx| {
@@ -2864,9 +2889,9 @@ fn note_windows(
     out: &std::path::Path,
 ) {
     open(cx, window, Route::Session(SessionId("s-offsite".into())));
-    click(cx, window, 888., 23.);
+    click(cx, window, NOTE_MORE.0, NOTE_MORE.1);
     capture(cx, window, out, "note-menu-history");
-    click(cx, window, 800., 96.);
+    click(cx, window, 930., 97.);
     capture(cx, window, out, "version-history");
     type_text(cx, window, &["escape"]);
     let open_window = |cx: &mut HeadlessAppContext, id: &str| {
@@ -2891,6 +2916,8 @@ fn note_windows(
     shoot(cx, note, out, "note-window");
     press(cx, note, 697., 24.);
     shoot(cx, note, out, "note-window-menu");
+    // The first click outside only closes the menu.
+    press(cx, note, 360., 600.);
     press(cx, note, 360., 790.);
     shoot(cx, note, out, "note-window-chat");
     press(cx, note, 654., 592.);
