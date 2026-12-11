@@ -349,6 +349,7 @@ impl NativeServices {
                 )),
             ),
         };
+        crate::product::local::webhooks::use_secure_store(store.clone());
         let platform_account = match platform::Config::from_env(storage.channel) {
             Some(config) => {
                 let store = store.clone();

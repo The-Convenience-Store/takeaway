@@ -242,6 +242,9 @@ pub struct Platform {
     store: Arc<dyn SecureStore>,
     client: reqwest::Client,
     tokens: Mutex<Option<Tokens>>,
+    /// One refresh at a time: the platform may rotate the refresh token on use, so a second
+    /// concurrent refresh would spend a dead token and sign the person out.
+    refreshing: Mutex<()>,
     /// One sign-in at a time.
     signing_in: Mutex<()>,
     account: watch::Sender<Account>,
@@ -292,6 +295,7 @@ impl Platform {
                 .build()
                 .unwrap_or_default(),
             tokens: Mutex::new(tokens),
+            refreshing: Mutex::new(()),
             signing_in: Mutex::new(()),
             account: watch::channel(Account::default()).0,
             google: Mutex::new(None),
@@ -363,7 +367,11 @@ impl Platform {
                 ("resource", &self.config.audience),
             ])
             .await?;
-        self.keep(Some(tokens)).await?;
+        {
+            // A refresh still in flight for the old sign-in must not overwrite this one.
+            let _refreshing = self.refreshing.lock().await;
+            self.keep(Some(tokens)).await?;
+        }
         self.refresh_account().await
     }
 
@@ -411,11 +419,20 @@ impl Platform {
 
     /// A token that is good for at least a minute, refreshed when it is about to run out.
     pub async fn access_token(&self) -> Result<String> {
+        self.renewed_token(None).await
+    }
+
+    /// Like `access_token`, but also refreshes when the current token is `rejected`.
+    async fn renewed_token(&self, rejected: Option<&str>) -> Result<String> {
+        let _refreshing = self.refreshing.lock().await;
+        // Read after the lock, so a caller that waited sees the token the other one renewed.
         let current = self.tokens.lock().await.clone();
         let Some(current) = current else {
             return Err(failure("Sign in to continue"));
         };
-        if current.expires_at > now() + REFRESH_EARLY_SECONDS {
+        if current.expires_at > now() + REFRESH_EARLY_SECONDS
+            && rejected != Some(current.access_token.as_str())
+        {
             return Ok(current.access_token);
         }
         let Some(refresh) = current.refresh_token.as_deref() else {
@@ -486,22 +503,30 @@ impl Platform {
         path: &str,
         body: Option<serde_json::Value>,
     ) -> Result<T> {
-        let token = self.access_token().await?;
-        let mut request = self
-            .client
-            .request(method, self.config.api_path(path)?)
-            .bearer_auth(token);
-        if let Some(body) = body {
-            request = request.json(&body);
-        }
-        let response = request
-            .send()
-            .await
-            .map_err(|_| failure("Takeaway couldn't reach its server. Check your connection."))?;
-        if response.status() == StatusCode::UNAUTHORIZED {
-            self.forget().await;
-            return Err(failure("Sign in again to continue."));
-        }
+        let mut token = self.access_token().await?;
+        let mut retried = false;
+        let response = loop {
+            let mut request = self
+                .client
+                .request(method.clone(), self.config.api_path(path)?)
+                .bearer_auth(&token);
+            if let Some(body) = &body {
+                request = request.json(body);
+            }
+            let response = request.send().await.map_err(|_| {
+                failure("Takeaway couldn't reach its server. Check your connection.")
+            })?;
+            if response.status() != StatusCode::UNAUTHORIZED {
+                break response;
+            }
+            // A refused token may just be stale: refresh once and retry. Only a refused refresh
+            // forgets the sign-in.
+            if retried {
+                return Err(failure("Sign in again to continue."));
+            }
+            retried = true;
+            token = self.renewed_token(Some(&token)).await?;
+        };
         if !response.status().is_success() {
             return Err(failure("Takeaway's server didn't answer. Try again."));
         }
@@ -536,6 +561,8 @@ impl Platform {
 
     /// Ends this sign-in at the platform (RFC 7009) and forgets it here.
     pub async fn sign_out(&self) -> Result<()> {
+        // Waits out a refresh in flight, so it can't write the session back after we forget it.
+        let _refreshing = self.refreshing.lock().await;
         let refresh = self
             .tokens
             .lock()
@@ -1034,6 +1061,96 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn concurrent_callers_share_one_refresh() {
+        let server = MockServer::start().await;
+        let store = Arc::new(MemoryStore::default());
+        *store.0.lock().unwrap() = Some(
+            serde_json::json!({ "access_token": "old", "refresh_token": "refresh-1", "expires_at": 1 })
+                .to_string(),
+        );
+        Mock::given(method("POST"))
+            .and(path("/oauth/token"))
+            .and(body_string_contains("refresh_token=refresh-1"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(std::time::Duration::from_millis(100))
+                    .set_body_json(serde_json::json!({
+                        "access_token": "new", "refresh_token": "refresh-2", "expires_in": 600
+                    })),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let platform = platform(&server, store.clone()).await;
+        let (first, second) = tokio::join!(platform.access_token(), platform.access_token());
+        assert_eq!(
+            (first.unwrap(), second.unwrap()),
+            ("new".into(), "new".into())
+        );
+        assert!(
+            store
+                .0
+                .lock()
+                .unwrap()
+                .as_deref()
+                .unwrap()
+                .contains("refresh-2")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refused_api_token_is_refreshed_once_and_the_call_retried() {
+        let server = MockServer::start().await;
+        let store = Arc::new(MemoryStore::default());
+        *store.0.lock().unwrap() = Some(
+            serde_json::json!({ "access_token": "revoked", "refresh_token": "refresh-1", "expires_at": now() + 3600 })
+                .to_string(),
+        );
+        Mock::given(method("GET"))
+            .and(path("/referrals"))
+            .and(header("authorization", "Bearer revoked"))
+            .respond_with(ResponseTemplate::new(401))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/oauth/token"))
+            .and(body_string_contains("grant_type=refresh_token"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({ "access_token": "new", "expires_in": 600 })),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/referrals"))
+            .and(header("authorization", "Bearer new"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({ "ok": true })),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let platform = platform(&server, store.clone()).await;
+        let answer: serde_json::Value = platform
+            .api(reqwest::Method::GET, "/referrals")
+            .await
+            .unwrap();
+        assert_eq!(answer["ok"], true);
+        assert!(
+            store
+                .0
+                .lock()
+                .unwrap()
+                .as_deref()
+                .unwrap()
+                .contains("refresh-1"),
+            "the sign-in is kept"
+        );
+    }
+
+    #[tokio::test]
     async fn the_google_calendar_token_is_cached_and_refusals_say_what_to_do() {
         let server = MockServer::start().await;
         let store = Arc::new(MemoryStore::default());
@@ -1147,6 +1264,43 @@ mod tests {
         );
         let platform = platform(&server, store.clone()).await;
         platform.sign_out().await.unwrap();
+        assert!(store.0.lock().unwrap().is_none());
+        assert!(platform.access_token().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn signing_out_during_a_refresh_does_not_bring_the_session_back() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/oauth/token"))
+            .and(body_string_contains("grant_type=refresh_token"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(std::time::Duration::from_millis(300))
+                    .set_body_json(serde_json::json!({
+                        "access_token": "new", "refresh_token": "refresh-2", "expires_in": 600
+                    })),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/oauth/token"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        let store = Arc::new(MemoryStore::default());
+        *store.0.lock().unwrap() = Some(
+            serde_json::json!({ "access_token": "old", "refresh_token": "refresh-1", "expires_at": 1 })
+                .to_string(),
+        );
+        let platform = Arc::new(platform(&server, store.clone()).await);
+        let refreshing = tokio::spawn({
+            let platform = platform.clone();
+            async move { platform.access_token().await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        platform.sign_out().await.unwrap();
+        let _ = refreshing.await;
         assert!(store.0.lock().unwrap().is_none());
         assert!(platform.access_token().await.is_err());
     }
