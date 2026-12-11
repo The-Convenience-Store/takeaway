@@ -1,8 +1,15 @@
 //! Runs recordings that the CLI and the MCP `import_recording` tool queue in
 //! `local_recording_import_jobs`. The heartbeat tells those tools the app is open and where
-//! its vault is; each job then goes through the same path as a file dropped on a note.
+//! its vault is; each job then goes through the same path as a file dropped on a note, once the
+//! person approves the file: an agent could otherwise send any audio on the Mac for transcription.
 
-use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc, time::Duration};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+    rc::Rc,
+    time::Duration,
+};
 
 use desktop_runtime::{RuntimeHandle, ServiceError, SessionId};
 use gpui::App;
@@ -18,6 +25,7 @@ type Running = Rc<RefCell<HashMap<SessionId, PathBuf>>>;
 
 pub fn start(runtime: RuntimeHandle, cx: &mut App) {
     let running: Running = Rc::default();
+    let asked: Rc<RefCell<HashSet<String>>> = Rc::default();
     // A job the last run left mid-way starts again from its staged copy.
     write(
         &runtime,
@@ -59,6 +67,13 @@ pub fn start(runtime: RuntimeHandle, cx: &mut App) {
                 cx.try_global::<crate::meeting::MeetingServices>()
                     .map(|services| services.vault.to_string_lossy().into_owned())
             });
+            for job in awaiting(&runtime).await {
+                let id = job["id"].as_str().unwrap_or_default().to_owned();
+                if asked.borrow_mut().insert(id.clone()) {
+                    let runtime = runtime.clone();
+                    cx.update(|cx| ask(runtime, id, &job, cx));
+                }
+            }
             if let Some(vault) = vault {
                 for job in claim(&runtime, vault).await {
                     let session = SessionId(
@@ -99,6 +114,88 @@ pub fn start(runtime: RuntimeHandle, cx: &mut App) {
         }
     })
     .detach();
+}
+
+async fn awaiting(runtime: &RuntimeHandle) -> Vec<Value> {
+    let reply = runtime.submit(|services| async move {
+        services
+            .executor
+            .execute(
+                "SELECT id, meeting_id, file_path, source_path FROM local_recording_import_jobs WHERE processing_status = 'awaiting_approval'"
+                    .into(),
+                vec![],
+            )
+            .await
+            .map_err(|error| ServiceError::Failed(error.to_string().into()))
+    });
+    match reply {
+        Ok(reply) => reply.receive().await.unwrap_or_default(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Asks the person to approve an agent's import. Dismissing it declines: the job fails, its
+/// staged copy goes, and its empty meeting is deleted.
+fn ask(runtime: RuntimeHandle, id: String, job: &Value, cx: &mut App) {
+    let source = job["source_path"].as_str().unwrap_or_default();
+    let name = Path::new(source)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let session = job["meeting_id"].as_str().unwrap_or_default().to_owned();
+    let staged = PathBuf::from(job["file_path"].as_str().unwrap_or_default());
+    let approve = (runtime.clone(), id.clone());
+    crate::application::toasts::show(
+        crate::application::toasts::Toast::info(crate::i18n::tf(
+            "An agent wants to import {file}",
+            &[("file", name.as_str())],
+            cx,
+        ))
+        .id(format!("recording-import:{id}"))
+        .description(source.to_owned())
+        .sticky()
+        .dismissible(true)
+        .action(crate::i18n::t("Import", cx), move |_, _| {
+            write(
+                &approve.0,
+                "UPDATE local_recording_import_jobs SET processing_status = 'queued', updated_at = unixepoch() WHERE id = ? AND processing_status = 'awaiting_approval'",
+                vec![json!(approve.1)],
+            );
+        })
+        .on_dismiss(move |_, _| decline(&runtime, &id, &session, &staged)),
+        cx,
+    );
+}
+
+fn decline(runtime: &RuntimeHandle, id: &str, session: &str, staged: &Path) {
+    let (id, session, staged) = (id.to_owned(), session.to_owned(), staged.to_owned());
+    let _ = runtime.submit(move |services| async move {
+        let declined = services
+            .executor
+            .execute(
+                "UPDATE local_recording_import_jobs SET processing_status = 'failed', error = 'Declined in Takeaway', file_path = '', updated_at = unixepoch() WHERE id = ? AND processing_status = 'awaiting_approval' RETURNING id".into(),
+                vec![json!(id)],
+            )
+            .await
+            .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+        if declined.is_empty() {
+            return Ok(());
+        }
+        services
+            .executor
+            .execute(
+                "UPDATE sessions SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND deleted_at IS NULL".into(),
+                vec![json!(session)],
+            )
+            .await
+            .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+        if let Err(error) = std::fs::remove_file(&staged)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(%error, "declined recording not removed");
+        }
+        Ok(())
+    });
 }
 
 /// Beats the heartbeat and takes every queued job.
@@ -242,6 +339,60 @@ mod tests {
         assert_eq!(job[0]["file_path"], "");
         assert!(!staged.exists());
         // The database may still be closing its files; the folder is temporary either way.
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[tokio::test]
+    async fn an_agent_import_waits_for_approval_and_a_decline_removes_it() {
+        let directory =
+            std::env::temp_dir().join(format!("takeaway-import-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&directory).unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.join("db.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let note = runtime
+            .create_note("Voice memo".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let session = note.summary.id.0.to_string();
+        let staged = directory.join("staged.wav");
+        std::fs::write(&staged, b"audio").unwrap();
+        let (path, meeting) = (staged.to_string_lossy().into_owned(), session.clone());
+        runtime
+            .submit(move |services| async move {
+                services
+                    .executor
+                    .execute(
+                        "INSERT INTO local_recording_import_jobs (id, meeting_id, file_path, source_path, processing_status) VALUES ('job', ?, ?, '/Users/me/memo.m4a', 'awaiting_approval')".into(),
+                        vec![json!(meeting), json!(path)],
+                    )
+                    .await
+                    .map_err(|error| ServiceError::Failed(error.to_string().into()))
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        assert!(claim(&runtime, "/vault".into()).await.is_empty());
+        let waiting = awaiting(&runtime).await;
+        assert_eq!(waiting[0]["source_path"], "/Users/me/memo.m4a");
+
+        decline(&runtime, "job", &session, &staged);
+        let job = rows(
+            &runtime,
+            "SELECT j.processing_status, j.file_path, s.deleted_at IS NOT NULL AS deleted FROM local_recording_import_jobs j JOIN sessions s ON s.id = j.meeting_id",
+        )
+        .await;
+        assert_eq!(job[0]["processing_status"], "failed");
+        assert_eq!(job[0]["file_path"], "");
+        assert_eq!(job[0]["deleted"], 1);
+        assert!(!staged.exists());
+        assert!(claim(&runtime, "/vault".into()).await.is_empty());
         let _ = std::fs::remove_dir_all(directory);
     }
 }

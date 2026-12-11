@@ -120,7 +120,7 @@ mod tests {
         .unwrap();
         assert_eq!(status, 2);
         let job_id: String = sqlx::query_scalar(
-            "SELECT id FROM local_recording_import_jobs WHERE processing_status = 'queued'",
+            "SELECT id FROM local_recording_import_jobs WHERE processing_status = 'awaiting_approval'",
         )
         .fetch_one(db.pool())
         .await

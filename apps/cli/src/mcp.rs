@@ -48,7 +48,7 @@ impl TakeawayMcpServer {
 impl TakeawayMcpServer {
     #[tool(
         title = "Import recording",
-        description = "Create a meeting from a local audio file using the running Takeaway desktop app and its configured providers. May send audio to the configured transcription provider and use paid quota. file_path is on this computer, not a remote host. Returns durable job and meeting IDs. Reuse request_key on retries; poll get_recording_import until done or failed.",
+        description = "Create a meeting from a local audio file using the running Takeaway desktop app and its configured providers. May send audio to the configured transcription provider and use paid quota. file_path is on this computer, not a remote host. The person approves the file in the desktop app before anything is transcribed. Returns durable job and meeting IDs. Reuse request_key on retries; poll get_recording_import until done or failed.",
         output_schema = rmcp::handler::server::tool::schema_for_type::<access::RecordingImport>(),
         annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
     )]
@@ -65,7 +65,7 @@ impl TakeawayMcpServer {
 
     #[tool(
         title = "Get recording import",
-        description = "Get durable recording import processing_status, summary_status and error. A failed summary preserves the meeting and transcript. queued requires the desktop app to run.",
+        description = "Get durable recording import processing_status, summary_status and error. A failed summary preserves the meeting and transcript. awaiting_approval waits for the person to approve the file in the desktop app; queued requires the desktop app to run.",
         output_schema = rmcp::handler::server::tool::schema_for_type::<access::RecordingImport>(),
         annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
     )]

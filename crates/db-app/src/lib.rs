@@ -80,6 +80,10 @@ pub const APP_MIGRATION_STEPS: &[takeaway_db_migrate::MigrationStep] = &[
         id: "20261206000100_default_templates",
         sql: include_str!("../migrations/20261206000100_default_templates.sql"),
     },
+    takeaway_db_migrate::MigrationStep {
+        id: "20261212000000_recording_import_source",
+        sql: include_str!("../migrations/20261212000000_recording_import_source.sql"),
+    },
 ];
 
 pub fn schema() -> takeaway_db_migrate::DbSchema {

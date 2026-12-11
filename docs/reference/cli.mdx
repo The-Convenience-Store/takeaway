@@ -110,11 +110,11 @@ takeaway --json meetings import-status JOB_ID
 takeaway --json meetings get MEETING_ID
 ```
 
-The desktop app must be open on the same local database. Import creates a meeting immediately and queues the desktop's Upload audio pipeline, using its current speech-to-text and Intelligence configuration. Provider charges and audio-retention settings apply. Audio may be sent to the configured provider. This command is not a headless transcription service.
+The desktop app must be open on the same local database. Import creates a meeting immediately and queues the desktop's Upload audio pipeline, using its current speech-to-text and Intelligence configuration. Provider charges and audio-retention settings apply. Audio may be sent to the configured provider. Nothing is transcribed until the person approves the file in the app; a declined import ends as `failed`. This command is not a headless transcription service.
 
 Supported extensions: WAV, MP3, OGG, MP4, M4A, FLAC, WebM, AAC. The file must be nonempty and readable on the machine running the CLI. `--folder` must name an existing folder. `--title` defaults to the filename without extension. Subtitle/transcript files are not supported by this command.
 
-The result contains `meeting_id`, `job_id`, `processing_status`, `summary_status`, and nullable `error`. Processing progresses through `queued`, `importing`, `transcribing`, `summarizing`, then `done` or `failed`. A skipped summary is reported as `skipped_no_model` or `skipped_too_short`; `done` alone does not promise a generated summary. `meetings get` also exposes `processing_status` and `recording_import` (null for ordinary meetings).
+The result contains `meeting_id`, `job_id`, `processing_status`, `summary_status`, and nullable `error`. Processing waits at `awaiting_approval` until the person approves the file in the desktop app, then progresses through `queued`, `importing`, `transcribing`, `summarizing`, then `done` or `failed`. A skipped summary is reported as `skipped_no_model` or `skipped_too_short`; `done` alone does not promise a generated summary. `meetings get` also exposes `processing_status` and `recording_import` (null for ordinary meetings).
 
 `--wait` waits for a terminal result. `--timeout SECONDS` defaults to 3600 (range 1–86400). Exit status is 0 for successful submission/completion, 1 for failure, and 2 for a wait timeout. A timeout or interruption of the CLI does not cancel the desktop job. Poll `import-status` to continue observing it. JSON command identifiers are `meetings.import` and `meetings.import_status`.
 

@@ -162,6 +162,9 @@ msgid "Always send"
 msgstr "Always send"
 
 
+msgid "An agent wants to import {file}"
+msgstr "An agent wants to import {file}"
+
 msgid "Animals & nature"
 msgstr "Animals & nature"
 
@@ -908,6 +911,9 @@ msgstr "How much the model thinks before answering. Default leaves it to the pro
 
 msgid "Icons"
 msgstr "Icons"
+
+msgid "Import"
+msgstr "Import"
 
 msgid "Importing audio..."
 msgstr "Importing audio..."

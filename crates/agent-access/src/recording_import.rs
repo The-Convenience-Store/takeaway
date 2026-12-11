@@ -306,8 +306,9 @@ pub async fn import_recording(
         takeaway_db_app::insert_empty_session_note(&mut tx, &id, "", &now).await.map_err(database)?;
         takeaway_db_app::upsert_session_owner_human(&mut tx, &id, &now).await.map_err(database)?;
         takeaway_db_app::insert_owner_session_participant(&mut tx, &uuid::Uuid::new_v4().to_string(), &id, &now).await.map_err(database)?;
-        sqlx::query("INSERT INTO local_recording_import_jobs (id, meeting_id, request_key, file_path, updated_at) VALUES (?, ?, ?, ?, unixepoch())")
-            .bind(&id).bind(&id).bind(&input.request_key).bind(staged.to_string_lossy().as_ref()).execute(&mut *tx).await.map_err(database)?;
+        // The desktop app runs the job only once the person approves this file.
+        sqlx::query("INSERT INTO local_recording_import_jobs (id, meeting_id, request_key, file_path, source_path, processing_status, updated_at) VALUES (?, ?, ?, ?, ?, 'awaiting_approval', unixepoch())")
+            .bind(&id).bind(&id).bind(&input.request_key).bind(staged.to_string_lossy().as_ref()).bind(source.to_string_lossy().as_ref()).execute(&mut *tx).await.map_err(database)?;
         tx.commit().await.map_err(database)?;
         Ok::<_, Error>(id.clone())
     }.await;
@@ -351,7 +352,7 @@ mod tests {
         );
         let a = a.unwrap();
         assert_eq!(a.job_id, b.unwrap().job_id);
-        assert_eq!(a.processing_status, "queued");
+        assert_eq!(a.processing_status, "awaiting_approval");
         let meeting = crate::get_meeting(
             db.pool(),
             crate::GetMeetingInput {
@@ -364,7 +365,16 @@ mod tests {
         assert!(meeting.note.is_some());
         assert_eq!(meeting.folder_path.as_deref(), Some("Research"));
         let local = local_meeting(db.pool(), meeting).await.unwrap();
-        assert_eq!(local.processing_status.as_deref(), Some("queued"));
+        assert_eq!(
+            local.processing_status.as_deref(),
+            Some("awaiting_approval")
+        );
+        let source: String =
+            sqlx::query_scalar("SELECT source_path FROM local_recording_import_jobs")
+                .fetch_one(db.pool())
+                .await
+                .unwrap();
+        assert!(source.ends_with("Recording.wav"), "{source}");
         assert_eq!(local.recording_import.unwrap().job_id, a.job_id);
         let count: i64 = sqlx::query_scalar("SELECT count(*) FROM sessions")
             .fetch_one(db.pool())
