@@ -153,7 +153,10 @@ pub fn overlay(
                             .on_click(move |_, window, cx| {
                                 open.update(cx, |chat, cx| chat.event(ChatEvent::Open, window, cx))
                             })
-                            .child(div().flex_1().min_w_0().truncate().child(cta.text)),
+                            .child(div().flex_1().min_w_0().truncate().child(cta.text))
+                            .when(matches!(route, Route::Empty), |bar| {
+                                bar.child(suggestion_chip(chat, &colors, cx))
+                            }),
                     )
                     .into_any_element(),
             )
@@ -240,6 +243,51 @@ pub fn overlay(
         }
         _ => None,
     }
+}
+
+/// Home's one suggestion inside the Ask bar; it sends its prompt the way the chat's own
+/// suggestions do.
+fn suggestion_chip(chat: &Entity<ChatView>, colors: &Theme, cx: &App) -> Stateful<Div> {
+    let label = crate::i18n::t_resolved("List action items", cx);
+    let prompt = crate::i18n::t(
+        "What are my outstanding action items across my meetings?",
+        cx,
+    );
+    let chat = chat.clone();
+    div()
+        .id("chat-cta-suggestion")
+        .a11y_button(label.text)
+        .a11y_language(label.locale)
+        .flex_none()
+        .h(px(26.))
+        .px_2p5()
+        .flex()
+        .items_center()
+        .gap_1()
+        .rounded(radius::CONTROL)
+        .border_1()
+        .border_color(colors.border)
+        .bg(colors.background)
+        .text_xs()
+        .text_color(colors.foreground)
+        .cursor_pointer()
+        .hover(|style| style.bg(colors.accent))
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            chat.update(cx, |chat, cx| {
+                chat.event(ChatEvent::Open, window, cx);
+                if chat.model_ready(cx) == Some(true) {
+                    let refs = chat.pending_refs(cx);
+                    chat.submit(prompt.to_owned(), refs, cx);
+                }
+            })
+        })
+        .child(icon(
+            "chat/ListChecksIcon.svg",
+            12.,
+            colors.muted_foreground,
+        ))
+        .child(label.text)
 }
 
 impl ChatView {

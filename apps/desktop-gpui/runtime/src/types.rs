@@ -116,6 +116,8 @@ pub struct SessionSummary {
     /// Whether this note has any persisted content beyond its title (memo text/media, summary,
     /// transcript words, attachments/audio, manual participants, tags, lock, or pending capture).
     pub has_content: bool,
+    /// Who else was there, by name in the order they were added, separated by U+001F.
+    pub participants: Arc<str>,
 }
 
 impl SessionSummary {

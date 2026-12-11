@@ -1,73 +1,11 @@
-use gpui::{Context, MouseButton, Render, SharedString, Window, canvas, div, prelude::*, px};
+use gpui::{Context, MouseButton, Render, Window, canvas, div, prelude::*, px};
 
 use super::{
     navigation::Route,
-    shell::{Navigate, WorkspaceAction, WorkspaceView},
+    shell::{WorkspaceAction, WorkspaceView},
 };
 use crate::ui::a11y::Accessible;
-use crate::ui::theme::{radius, system_font, theme};
-
-impl WorkspaceView {
-    fn empty_action(
-        id: &'static str,
-        label: crate::i18n::LocalizedText,
-        keys: &'static str,
-        action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
-        window: &Window,
-        cx: &Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
-        let colors = theme(window);
-        let modifier = if cfg!(target_os = "macos") {
-            "⌘"
-        } else {
-            "Ctrl"
-        };
-        let group = SharedString::from(format!("empty-action:{id}"));
-        div()
-            .id(id)
-            .a11y_button(label.text)
-            .a11y_language(label.locale)
-            .aria_keyshortcuts(format!("{modifier} {keys}"))
-            .group(group.clone())
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_8()
-            .px_4()
-            .py_2()
-            .rounded(radius::CONTROL)
-            .text_sm()
-            .line_height(px(20.))
-            .text_color(colors.foreground)
-            .cursor_pointer()
-            .hover(|style| style.bg(colors.accent))
-            .on_click(cx.listener(move |this, _, _, cx| action(this, cx)))
-            .child(label.text)
-            .child(
-                div()
-                    .id("keys")
-                    .relative()
-                    .h(px(20.))
-                    .min_w(px(20.))
-                    .px_1()
-                    .rounded(radius::SM)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .border_1()
-                    .border_color(colors.border)
-                    .bg(colors.muted)
-                    .text_color(colors.muted_foreground)
-                    .text_xs()
-                    .line_height(px(12.))
-                    .font_weight(crate::ui::theme::MEDIUM)
-                    // The key lifts while its row is hovered and presses in while clicked.
-                    .group_hover(group.clone(), move |style| style.top(px(-2.)))
-                    .group_active(group, |style| style.top(px(2.)))
-                    .child(format!("{modifier} {keys}")),
-            )
-    }
-}
+use crate::ui::theme::{system_font, theme};
 
 impl WorkspaceView {
     /// The confirmation dialog for deleting a multi-selection.
@@ -196,12 +134,7 @@ impl Render for WorkspaceView {
             .sidebar
             .width()
             .max(f32::from(crate::zoom::sidebar_min_width(cx)));
-        // Home lists what's coming up, and keeps the painting for when nothing is.
-        let quiet = {
-            let (events, _, timezone) = self.library.read(cx).upcoming_events();
-            super::home::up_next(&events, chrono::Utc::now(), timezone).is_empty()
-        };
-        let up_next = self.up_next(window, cx);
+        let home = (route == Route::Empty).then(|| self.home(window, cx));
         let sidebar = if route == Route::Calendar {
             div()
                 .w(px(sidebar_width))
@@ -226,13 +159,7 @@ impl Render for WorkspaceView {
                 .child(self.sidebar_header(window, cx))
                 .child(super::sidebar::brand_bar(theme(window)))
                 .child(self.sidebar_nav(window, cx))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .child(self.library.clone()),
-                )
+                .child(div().flex_1())
                 .child(self.sidebar_footer(window, cx))
         };
         let surface = div()
@@ -282,113 +209,7 @@ impl Render for WorkspaceView {
                         Route::DailySummary(_) => view,
                         Route::Edit(id) => view.child(self.edit_review(id.clone(), cx)),
                         Route::Changelog => view.child(self.changelog(window, cx)),
-                        Route::Empty => view.child(
-                            div()
-                                .size_full()
-                                .relative()
-                                .flex()
-                                .flex_col()
-                                // Invite sits top right on Home, where sharing is expected.
-                                .child({
-                                    let invite = crate::i18n::t_resolved("Invite", cx);
-                                    div()
-                                        .id("home-invite")
-                                        .a11y_button(invite.text)
-                                        .a11y_language(invite.locale)
-                                        .absolute()
-                                        .top_3()
-                                        .right_4()
-                                        .h(px(28.))
-                                        .px_3()
-                                        .flex()
-                                        .items_center()
-                                        .gap_1p5()
-                                        .rounded(radius::CONTROL)
-                                        .border_1()
-                                        .border_color(colors.border)
-                                        .bg(colors.background)
-                                        .text_sm()
-                                        .cursor_pointer()
-                                        .hover(|style| style.bg(colors.accent))
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.open_invite(window, cx)
-                                        }))
-                                        .child(
-                                            gpui::svg()
-                                                .path("product/UserAdd01Icon.svg")
-                                                .size(px(14.))
-                                                .text_color(colors.foreground),
-                                        )
-                                        .child(invite.text)
-                                })
-                                // A painting as a full-bleed band above the launcher. Notes,
-                                // transcripts and the list stay flat.
-                                .when_some(
-                                    crate::product::art::EMPTY.as_ref().filter(|_| quiet),
-                                    |column, art| {
-                                        column.child(
-                                            div()
-                                                .w_full()
-                                                .h(gpui::relative(0.42))
-                                                .flex_none()
-                                                .overflow_hidden()
-                                                .child(crate::product::art::panel(art)),
-                                        )
-                                    },
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_h_0()
-                                        .flex()
-                                        .flex_col()
-                                        .items_center()
-                                        .justify_center()
-                                        .gap_8()
-                                        .px_6()
-                                        .child(up_next)
-                                        .child(
-                                            div()
-                                                .min_w(px(280.))
-                                                .flex()
-                                                .flex_col()
-                                                .gap_1()
-                                                .child(Self::empty_action(
-                                                    "New note",
-                                                    crate::i18n::t_resolved("New note", cx),
-                                                    "N",
-                                                    |this, cx| this.create(false, cx),
-                                                    window,
-                                                    cx,
-                                                ))
-                                                .child(Self::empty_action(
-                                                    "Start recording",
-                                                    crate::i18n::t_resolved("Start recording", cx),
-                                                    "⇧ N",
-                                                    |this, cx| this.create(true, cx),
-                                                    window,
-                                                    cx,
-                                                ))
-                                                .child(div().my_1().h(px(1.)).bg(colors.accent))
-                                                .child(Self::empty_action(
-                                                    "Settings",
-                                                    crate::i18n::t_resolved("Settings", cx),
-                                                    ",",
-                                                    |this, cx| {
-                                                        this.navigate(
-                                                            Navigate::Open(
-                                                                Route::settings("app"),
-                                                                false,
-                                                            ),
-                                                            cx,
-                                                        )
-                                                    },
-                                                    window,
-                                                    cx,
-                                                )),
-                                        ),
-                                ),
-                        ),
+                        Route::Empty => view.children(home),
                         Route::Settings(_) => view.child(
                             div()
                                 .p_6()

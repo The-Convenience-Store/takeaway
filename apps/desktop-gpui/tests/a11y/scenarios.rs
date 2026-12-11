@@ -59,40 +59,33 @@ fn note_editor_and_title_expose_their_text_and_caret() {
 }
 
 #[test]
-fn sidebar_names_its_controls_and_lists_the_timeline() {
+fn home_names_its_controls_and_lists_the_timeline() {
     let app = Harness::start();
     let tree = app.tree();
-    for name in ["Hide sidebar", "Search", "New note", "Sort notes"] {
+    for name in ["Hide sidebar", "Search", "New note", "Invite", "Sort notes"] {
         assert!(tree.find(Role::Button, name).clickable(), "{name}");
     }
+    // Home's list draws the rows in view; the newest notes lead it.
     let timeline = tree.find(Role::List, "Timeline");
     let rows = timeline.items(Role::Button);
     assert!(
         rows.iter()
-            .any(|row| row.label().contains("Weekly product sync")),
+            .any(|row| row.label().contains("Welcome to Takeaway")),
         "{}",
         timeline.outline()
     );
     assert!(timeline.items(Role::Heading).len() > 1);
 
-    // Opening a note from its row marks the row selected and the note's title appears.
+    // Opening a note from its row shows the note's title.
     let row = rows
         .iter()
-        .find(|row| row.label().contains("Weekly product sync"))
+        .find(|row| row.label().contains("Welcome to Takeaway"))
         .unwrap()
         .id;
     app.press(row);
-    let tree = app.tree();
-    let timeline = tree.find(Role::List, "Timeline");
-    let row = timeline
-        .items(Role::Button)
-        .into_iter()
-        .find(|row| row.label().contains("Weekly product sync"))
-        .unwrap();
-    assert_eq!(row.selected(), Some(true));
     assert_eq!(
-        tree.root().items(Role::TextInput)[0].value(),
-        Some("Weekly product sync")
+        app.tree().root().items(Role::TextInput)[0].value(),
+        Some("Welcome to Takeaway")
     );
 }
 

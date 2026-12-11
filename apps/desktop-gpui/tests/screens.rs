@@ -191,19 +191,20 @@ fn main() {
     type_text(&mut cx, window, &["x"]);
     capture(&mut cx, window, &out, "search-none");
     type_text(&mut cx, window, &["escape"]);
-    // Sidebar chrome, by window position: sort menu, its Grouping submenu, then the toggle.
-    click(&mut cx, window, 178., 23.);
-    pointer(&mut cx, window, 260., 67.);
+    // Home's sort menu and its Grouping submenu, by window position, then the sidebar toggle.
+    let (x, y) = HOME_SORT;
+    click(&mut cx, window, x, y);
+    pointer(&mut cx, window, x + 82., y + 44.);
     capture(&mut cx, window, &out, "sort-menu");
-    click(&mut cx, window, 450., 108.);
+    click(&mut cx, window, x + 272., y + 85.);
     capture(&mut cx, window, &out, "folder-grouping");
-    click(&mut cx, window, 178., 23.);
-    pointer(&mut cx, window, 260., 67.);
-    click(&mut cx, window, 450., 76.);
+    click(&mut cx, window, x, y);
+    pointer(&mut cx, window, x + 82., y + 44.);
+    click(&mut cx, window, x + 272., y + 53.);
     click(&mut cx, window, 94., 23.);
     capture(&mut cx, window, &out, "sidebar-collapsed");
     click(&mut cx, window, 94., 23.);
-    pointer(&mut cx, window, 700., 590.);
+    pointer(&mut cx, window, HOME_ROW_X, 600.);
     scroll(&mut cx, window, -260.);
     capture(&mut cx, window, &out, "timeline-scrolled");
     scroll(&mut cx, window, 1000.);
@@ -781,10 +782,10 @@ fn toasts(
 ) {
     use desktop_gpui::application::toasts::{self, Toast};
     open(cx, window, Route::Empty);
-    // Opening older notes scrolled the timeline; back to its top.
+    // Opening older notes scrolled Home's list; back to its top.
     scroll(cx, window, 5000.);
-    // "Welcome to Takeaway" in the timeline: Delete Note is its menu's third item.
-    right_click(cx, window, 100., 544.);
+    // "Welcome to Takeaway" in the list: Delete Note is its menu's third item.
+    right_click(cx, window, HOME_ROW_X, HOME_WELCOME);
     type_text(cx, window, &["down", "down", "enter"]);
     capture(cx, window, out, "toast-undo");
     pointer(cx, window, 734., 560.);
@@ -794,13 +795,13 @@ fn toasts(
     open(cx, window, Route::Empty);
     scroll(cx, window, 5000.);
     // "Design standup" and "Welcome to Takeaway".
-    modified_click(cx, window, 100., 490.);
-    modified_click(cx, window, 100., 544.);
+    modified_click(cx, window, HOME_ROW_X, HOME_STANDUP);
+    modified_click(cx, window, HOME_ROW_X, HOME_WELCOME);
     type_text(cx, window, &["backspace"]);
     capture(cx, window, out, "delete-confirm");
     type_text(cx, window, &["escape"]);
-    // An empty spot in the note surface clears the selection.
-    click(cx, window, 700., 150.);
+    // An empty spot in Home's top bar clears the selection.
+    click(cx, window, 700., 22.);
     cx.update(|cx| {
         toasts::show(Toast::success("Note copied to clipboard").id("copied"), cx);
         toasts::show(
@@ -1012,11 +1013,14 @@ fn locks(
         "UPDATE sessions SET locked = 1 WHERE id = 's-standup'",
     );
     open(cx, window, Route::Session(SessionId("s-sync".into())));
-    capture(cx, window, out, "lock-timeline");
     click(cx, window, NOTE_MORE.0, NOTE_MORE.1);
     capture(cx, window, out, "lock-note-menu");
     type_text(cx, window, &["escape"]);
-    right_click(cx, window, 100., 270.);
+    // The locked "Design standup" in Home's list, and its menu.
+    open(cx, window, Route::Empty);
+    scroll(cx, window, 5000.);
+    capture(cx, window, out, "lock-timeline");
+    right_click(cx, window, HOME_ROW_X, HOME_STANDUP);
     capture(cx, window, out, "lock-context-menu");
     type_text(cx, window, &["escape"]);
     open(cx, window, Route::Session(SessionId("s-standup".into())));
@@ -1272,10 +1276,13 @@ fn polish(
     open(cx, window, Route::Changelog);
     capture(cx, window, out, "changelog");
     open(cx, window, Route::Empty);
-    // The timeline scrolled away from the top, then a recent note opens and comes into view.
-    pointer(cx, window, 100., 400.);
+    // Home's list scrolled away from the top, then a recent note opens and is in view back
+    // on Home.
+    pointer(cx, window, HOME_ROW_X, 600.);
     scroll(cx, window, -2000.);
     open(cx, window, Route::Session(SessionId("s-sync".into())));
+    draw(cx);
+    open(cx, window, Route::Empty);
     draw(cx);
     capture(cx, window, out, "timeline-reveal");
 }
@@ -1476,19 +1483,18 @@ fn right_click(cx: &mut HeadlessAppContext, window: WindowHandle<ApplicationView
     );
 }
 
-/// The empty state's key lift on hover and the live note's stop control on hover.
+/// The live note's stop control on hover, in Home's list.
 fn timeline_details(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,
     out: &std::path::Path,
 ) {
     open(cx, window, Route::Empty);
-    pointer(cx, window, 520., 253.);
-    capture(cx, window, out, "empty-hover");
+    scroll(cx, window, 5000.);
     let mut live = recording(SessionId("s-standup".into()), SessionMode::Active);
     live.amplitude = 0.35;
     set_live(cx, Some(live));
-    pointer(cx, window, 100., 322.);
+    pointer(cx, window, HOME_ROW_X, HOME_STANDUP);
     capture(cx, window, out, "timeline-live-hover");
     set_live(cx, None);
 }
@@ -1876,6 +1882,13 @@ const MEMOS_TAB_AFTER: (f32, f32) = (620., 23.);
 const TRANSCRIPT_TAB_LIVE: (f32, f32) = (437., 23.);
 /// The note header's more button.
 const NOTE_MORE: (f32, f32) = (1042., 23.);
+/// Home, with the setup notice and three Coming up rows above the list: the sort button,
+/// a point inside the list's rows, and the rows of "Design standup" and "Welcome to Takeaway"
+/// with the list at its top (Today's first two notes).
+const HOME_SORT: (f32, f32) = (432., 390.);
+const HOME_ROW_X: f32 = 760.;
+const HOME_STANDUP: f32 = 460.;
+const HOME_WELCOME: f32 = 515.;
 
 /// A meeting as users see it: recorded now, transcribed after it ends.
 fn recording(session: SessionId, mode: SessionMode) -> LiveMeeting {
@@ -2681,12 +2694,13 @@ fn pointer(cx: &mut HeadlessAppContext, window: WindowHandle<ApplicationView>, x
 }
 
 /// Scrolls the sidebar timeline; negative deltas move the content up.
+/// Scrolls Home's meetings list.
 fn scroll(cx: &mut HeadlessAppContext, window: WindowHandle<ApplicationView>, y: f32) {
     input(
         cx,
         window,
         [PlatformInput::Scroll(ScrollEvent {
-            position: point(px(100.), px(400.)),
+            position: point(px(HOME_ROW_X), px(600.)),
             delta: ScrollDelta::Pixels(point(px(0.), px(y))),
             modifiers: Modifiers::default(),
             touch_phase: TouchPhase::Moved,

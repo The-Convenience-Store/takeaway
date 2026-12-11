@@ -295,6 +295,14 @@ fn library_sql(filter: &str, oldest: bool) -> String {
             COALESCE(CAST(event_end AS TEXT), '') AS event_end,
             has_event,
             has_related_content,
+            COALESCE((SELECT group_concat(
+                    COALESCE(NULLIF(h.name, ''), NULLIF(p.display_name, ''), p.email), char(31)
+                    ORDER BY p.created_at, p.id)
+                FROM session_participants p
+                LEFT JOIN humans h ON h.id = p.human_id AND h.deleted_at IS NULL
+                WHERE p.session_id = timed.id AND p.deleted_at IS NULL AND p.source <> 'excluded'
+                    AND p.human_id NOT IN (timed.owner_user_id, '00000000-0000-0000-0000-000000000000')),
+                '') AS participants,
             CASE WHEN has_related_content = 0 THEN COALESCE(
                 (SELECT d.body FROM session_documents d
                     WHERE d.session_id = timed.id AND d.kind = 'note' AND d.deleted_at IS NULL
@@ -326,6 +334,7 @@ struct LibraryRow {
     event_end: String,
     has_event: i64,
     has_related_content: i64,
+    participants: String,
     note_body: String,
     note_format: String,
 }
@@ -374,6 +383,7 @@ async fn read_rows(
                 event_end: row.event_end.into(),
                 has_event: row.has_event != 0,
                 has_content,
+                participants: row.participants.into(),
             }
         })
         .collect();
@@ -442,6 +452,7 @@ impl RuntimeHandle {
                                 + row.tag_line.len()
                                 + row.event_start.len()
                                 + row.event_end.len()
+                                + row.participants.len()
                                 + std::mem::size_of::<SessionSummary>()
                         })
                         .sum::<usize>();
@@ -646,7 +657,7 @@ async fn load_session(services: &Services, id: SessionId) -> Result<OpenSession>
             None
         }
     };
-    let (event_start, event_end, has_event, has_content) =
+    let (event_start, event_end, has_event, has_content, participants) =
         sqlx::query_as::<_, LibraryRow>(sqlx::AssertSqlSafe(library_sql("id = ?1", false)))
             .bind(id.0.as_ref())
             .bind(1_i64)
@@ -661,6 +672,7 @@ async fn load_session(services: &Services, id: SessionId) -> Result<OpenSession>
                     row.event_end,
                     row.has_event != 0,
                     has_content,
+                    row.participants,
                 )
             })
             .unwrap_or_default();
@@ -670,6 +682,7 @@ async fn load_session(services: &Services, id: SessionId) -> Result<OpenSession>
             event_end: event_end.into(),
             has_event,
             has_content,
+            participants: participants.into(),
             tag_line: services
                 .session_tag_lines(&[&id.0])
                 .await?

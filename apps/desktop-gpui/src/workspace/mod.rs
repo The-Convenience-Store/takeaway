@@ -11,7 +11,7 @@ pub mod edit_review;
 pub mod folder_picker;
 pub mod folders;
 pub mod folders_view;
-mod home;
+pub(crate) mod home;
 mod icon_picker;
 mod invite;
 mod layout;

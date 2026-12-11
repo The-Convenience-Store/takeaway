@@ -115,6 +115,14 @@ impl Notice {
         }
     }
 
+    /// Setup notices sit at the top of Home instead of floating over the work.
+    fn inline(&self) -> bool {
+        matches!(
+            self.action,
+            Some((_, Act::Transcription | Act::Intelligence))
+        )
+    }
+
     fn presentation(&self) -> String {
         let (action_label, action_locale) = self
             .action
@@ -594,10 +602,40 @@ impl ApplicationView {
             {
                 toasts::dismiss(&id, cx);
             }
-            if let Some(notice) = notice {
+            let inline = notice
+                .clone()
+                .filter(Notice::inline)
+                .map(|notice| this.inline_notice(notice, cx));
+            cx.set_global(crate::workspace::home::SetupNotice(inline));
+            if let Some(notice) = notice.filter(|notice| !notice.inline()) {
                 toasts::show(this.notice_toast(notice, cx), cx);
             }
         });
+    }
+
+    fn inline_notice(
+        &self,
+        notice: Notice,
+        cx: &mut Context<Self>,
+    ) -> crate::workspace::home::InlineNotice {
+        let view = cx.entity().downgrade();
+        let (action, act) = notice.action.expect("setup notices have an action");
+        let act_view = view.clone();
+        crate::workspace::home::InlineNotice {
+            message: notice.message.clone().into(),
+            locale: notice.locale,
+            detail: notice.detail.clone().map(Into::into),
+            action,
+            act: std::rc::Rc::new(move |window, cx| {
+                let _ = act_view.update(cx, |this, cx| this.notice_action(act, window, cx));
+            }),
+            dismiss: std::rc::Rc::new(move |_, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    this.dismiss_notice(&notice, cx);
+                    cx.notify();
+                });
+            }),
+        }
     }
 
     fn notice_toast(&self, notice: Notice, cx: &mut Context<Self>) -> toasts::Toast {

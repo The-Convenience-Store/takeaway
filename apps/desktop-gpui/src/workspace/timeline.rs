@@ -31,8 +31,8 @@ macro_rules! event_filter {
     };
 }
 
-/// Events the timeline can show: not over yet and starting before the day after tomorrow in
-/// any timezone. Events that already have a note are shown through that note instead.
+/// Events Home can show: not over yet and starting within a week. The timeline keeps those
+/// before the day after tomorrow. Events that already have a note show through that note.
 const EVENT_QUERY: &str = concat!(
     "SELECT e.id, substr(e.title,1,4096) AS title, e.started_at, e.ended_at, e.is_all_day,
         e.tracking_id_event AS tracking, e.recurrence_series_id AS series
@@ -42,14 +42,14 @@ const EVENT_QUERY: &str = concat!(
         OR (e.tracking_id_event <> '' AND s.event_json <> ''
             AND CASE WHEN json_valid(s.event_json) THEN json_extract(s.event_json,'$.tracking_id') END = e.tracking_id_event)))
     AND julianday(COALESCE(NULLIF(e.ended_at,''), e.started_at)) > julianday('now','-1 day')
-    AND julianday(e.started_at) < julianday('now','+3 days')
+    AND julianday(e.started_at) < julianday('now','+7 days')
     ORDER BY e.started_at, e.id LIMIT 200"
 );
 
 const LATER_QUERY: &str = concat!(
     "SELECT EXISTS(SELECT 1 FROM events e WHERE ",
     event_filter!(),
-    " AND julianday(e.started_at) >= julianday('now','+3 days')) AS later"
+    " AND julianday(e.started_at) >= julianday('now','+7 days')) AS later"
 );
 
 #[derive(Clone, Debug, PartialEq)]
@@ -369,8 +369,6 @@ pub struct Item {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Row {
-    /// Room for the "Open calendar" chip above the first bucket.
-    TopSpacer,
     Heading {
         label: Arc<str>,
         /// Resolved BCP 47 locale for translated headings (`None` for user-named folders).
@@ -706,9 +704,6 @@ pub fn build_for_locale(
     }
 
     let mut rows = Vec::new();
-    if later {
-        rows.push(Row::TopSpacer);
-    }
     let today_bucket = buckets.iter().position(|bucket| bucket.is_today);
     let mut today_heading = None;
     let fallback = (date_grouping && today_bucket.is_none())
@@ -760,6 +755,15 @@ pub fn build_for_locale(
         });
     }
 
+    // The line marks now between meetings; at either end of the list it marks nothing.
+    let item = |row: &Row| matches!(row, Row::Item { .. });
+    if let Some(at) = rows.iter().position(|row| matches!(row, Row::Now { .. }))
+        && !(rows[..at].iter().any(item) && rows[at + 1..].iter().any(item))
+    {
+        rows.remove(at);
+        today_heading =
+            today_heading.map(|heading| if heading > at { heading - 1 } else { heading });
+    }
     let upcoming = upcoming(&items, now, locale, |item| match item.source {
         Source::Event(index) => events.events[index].all_day,
         Source::Session(_) => false,
@@ -952,6 +956,7 @@ mod tests {
             event_end: "".into(),
             has_event: false,
             has_content: false,
+            participants: "".into(),
         }
     }
 
@@ -976,7 +981,6 @@ mod tests {
             .rows
             .iter()
             .map(|row| match row {
-                Row::TopSpacer => "spacer".into(),
                 Row::Heading { label, .. } => format!("# {label}"),
                 Row::Now { .. } => "now".into(),
                 Row::Item { item, indicator } => {
@@ -1017,7 +1021,6 @@ mod tests {
         assert_eq!(
             labels(&timeline, &sessions, &events),
             [
-                "spacer",
                 "# Tomorrow",
                 "Standup",
                 "# Today",
@@ -1141,7 +1144,6 @@ mod tests {
         assert_eq!(
             labels(&timeline, &sessions, &events),
             [
-                "spacer",
                 "# Tomorrow",
                 "Standup",
                 "now",
@@ -1152,7 +1154,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            timeline.rows[3],
+            timeline.rows[2],
             Row::Now {
                 above: 12.,
                 below: 12.
@@ -1164,9 +1166,9 @@ mod tests {
                 .sticky(row)
                 .map(|(index, label, end)| (index, label.to_string(), end))
         };
-        assert_eq!(sticky(2), Some((1, "Tomorrow".into(), Some(3))));
-        assert_eq!(sticky(3), None);
-        assert_eq!(sticky(5), Some((4, "Yesterday".into(), Some(6))));
+        assert_eq!(sticky(1), Some((0, "Tomorrow".into(), Some(2))));
+        assert_eq!(sticky(2), None);
+        assert_eq!(sticky(4), Some((3, "Yesterday".into(), Some(5))));
 
         let past_only = build(
             &sessions[1..],
@@ -1175,13 +1177,8 @@ mod tests {
             now,
             UTC,
         );
-        assert_eq!(
-            past_only.rows[0],
-            Row::Now {
-                above: 24.,
-                below: 12.
-            }
-        );
+        // With nothing after now, the line would sit above every note and mark nothing.
+        assert_eq!(past_only.now_row(), None);
         assert!(!past_only.later);
     }
 

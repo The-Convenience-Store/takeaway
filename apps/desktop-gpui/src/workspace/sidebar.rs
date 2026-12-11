@@ -1,5 +1,5 @@
-//! Sidebar chrome: the timeline header row (toggle, search, new note and the
-//! sort menu) and the toggle that stays visible while the sidebar is collapsed.
+//! Sidebar chrome: the header row (toggle, search and new note), the navigation, Home's sort
+//! menu and the toggle that stays visible while the sidebar is collapsed.
 
 use gpui::{
     AnyElement, Context, KeyDownEvent, Window, anchored, deferred, div, prelude::*, px, svg,
@@ -191,7 +191,7 @@ pub(super) fn floating_panel_body(colors: Theme) -> gpui::Div {
         .flex_col()
 }
 
-/// Every part of the app is one click from the sidebar: sections above the notes, settings below.
+/// Every part of the app is one click from the sidebar: sections at the top, settings below.
 const NAV: [(&str, &str, &str); 4] = [
     ("home", "Home", "workspace/Home01Icon.svg"),
     ("calendar", "Calendar", "workspace/Calendar04Icon.svg"),
@@ -346,8 +346,6 @@ impl WorkspaceView {
 
     pub(super) fn sidebar_header(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let colors = theme(window);
-        let view = self.library.read(cx).view();
-        let filtered = view != View::default();
         let hide_sidebar = crate::i18n::t_resolved("Hide sidebar", cx);
         let search = crate::i18n::t_resolved("Search", cx);
         let new_note = crate::i18n::t_resolved("New note", cx);
@@ -356,7 +354,6 @@ impl WorkspaceView {
         } else {
             new_note.text
         };
-        let sort_notes = crate::i18n::t_resolved("Sort notes", cx);
         div()
             .min_h(px(36.))
             .flex_shrink_0()
@@ -394,41 +391,51 @@ impl WorkspaceView {
                             .a11y_button(new_note_label)
                             .a11y_language(new_note.locale)
                             .on_click(cx.listener(|this, _, _, cx| this.create(false, cx))),
-                    )
-                    .child(
-                        chrome_button(
-                            "sort-notes",
-                            if filtered {
-                                "workspace/FilterIconFilled.svg"
-                            } else {
-                                "workspace/FilterIcon.svg"
-                            },
-                            15.,
-                            filtered,
-                            colors,
-                        )
-                        .a11y_button(sort_notes.text)
-                        .a11y_language(sort_notes.locale)
-                        .aria_expanded(self.sort_menu.is_some())
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.sort_menu = match this.sort_menu {
-                                Some(_) => None,
-                                None => Some(SortMenu::default()),
-                            };
-                            cx.notify();
-                        }))
-                        .when_some(self.sort_menu, |button, menu| {
-                            button.child(div().absolute().top(px(32.)).left_0().child(deferred(
-                                anchored().snap_to_window_with_margin(px(8.)).child(
-                                    crate::ui::motion::fade(
-                                        "sort-menu-fade",
-                                        div().child(self.sort_menu(menu, view, colors, cx)),
-                                    ),
-                                ),
-                            )))
-                        }),
                     ),
             )
+    }
+
+    /// The sort and filter control of Home's meetings list, with its menu.
+    pub(super) fn sort_button(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let colors = theme(window);
+        let view = self.library.read(cx).view();
+        let filtered = view != View::default();
+        let sort_notes = crate::i18n::t_resolved("Sort notes", cx);
+        chrome_button(
+            "sort-notes",
+            if filtered {
+                "workspace/FilterIconFilled.svg"
+            } else {
+                "workspace/FilterIcon.svg"
+            },
+            15.,
+            filtered,
+            colors,
+        )
+        .a11y_button(sort_notes.text)
+        .a11y_language(sort_notes.locale)
+        .aria_expanded(self.sort_menu.is_some())
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.sort_menu = match this.sort_menu {
+                Some(_) => None,
+                None => Some(SortMenu::default()),
+            };
+            cx.notify();
+        }))
+        .when_some(self.sort_menu, |button, menu| {
+            button.child(div().absolute().top(px(32.)).left_0().child(
+                deferred(anchored().snap_to_window_with_margin(px(8.)).child(
+                    crate::ui::motion::fade(
+                        "sort-menu-fade",
+                        div().child(self.sort_menu(menu, view, colors, cx)),
+                    ),
+                )),
+            ))
+        })
     }
 
     fn sort_menu(

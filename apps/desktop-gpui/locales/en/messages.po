@@ -186,6 +186,12 @@ msgstr "Apply to all"
 msgid "Apply"
 msgstr "Apply"
 
+msgid "Coming up"
+msgstr "Coming up"
+
+msgid "Me"
+msgstr "Me"
+
 msgid "Proposed change"
 msgstr "Proposed change"
 
@@ -1312,9 +1318,6 @@ msgstr "Open System Settings"
 msgid "Open Takeaway"
 msgstr "Open Takeaway"
 
-msgid "Open calendar"
-msgstr "Open calendar"
-
 msgid "Open calendar account actions"
 msgstr "Open calendar account actions"
 
@@ -2297,6 +2300,15 @@ msgstr "{count} of {total} collected"
 msgid "{entryCount} selected"
 msgstr "{entryCount} selected"
 
+msgid "{first} & {second}"
+msgstr "{first} & {second}"
+
+msgid "{first}, {second} & 1 other"
+msgstr "{first}, {second} & 1 other"
+
+msgid "{first}, {second} & {count} others"
+msgstr "{first}, {second} & {count} others"
+
 msgid "{months} months ago"
 msgstr "{months} months ago"
 
@@ -2350,9 +2362,6 @@ msgstr "Clean notes"
 
 msgid "Start now"
 msgstr "Start now"
-
-msgid "Meetings from your calendar show up here."
-msgstr "Meetings from your calendar show up here."
 
 msgid "Writing your notes"
 msgstr "Writing your notes"
@@ -2428,12 +2437,6 @@ msgstr "Google Calendar connected"
 
 msgid "Good morning"
 msgstr "Good morning"
-
-msgid "Good afternoon"
-msgstr "Good afternoon"
-
-msgid "Good evening"
-msgstr "Good evening"
 
 msgid "{target} conversations"
 msgstr "{target} conversations"

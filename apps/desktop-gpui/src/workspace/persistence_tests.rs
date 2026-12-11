@@ -154,7 +154,7 @@ fn timeline_events_skip_ignored_declined_and_noted_events() {
                 Some(r#"{"self_status":"declined"}"#),
             ),
             ("noted", "d", "+1 hours", None),
-            ("next-week", "f", "+7 days", None),
+            ("next-week", "f", "+8 days", None),
         ] {
             execute(
                 &runtime,
