@@ -86,7 +86,7 @@ async function call(
 /** Plays Soniox: takes the upload, finishes the job and remembers what the Worker asked and deleted. */
 function fakeSoniox(
   seconds = 125,
-  fail: { polls?: number; transcript?: boolean } = {},
+  fail: { polls?: number; transcript?: boolean; until?: Promise<void> } = {},
 ) {
   let polls = fail.polls ?? 0;
   const seen = {
@@ -115,6 +115,7 @@ function fakeSoniox(
       seen.request = JSON.parse(String(init?.body));
       return Response.json({ id: "job_1", status: "queued" }, { status: 201 });
     }
+    if (url.pathname === "/v1/transcriptions/job_1") await fail.until;
     if (url.pathname === "/v1/transcriptions/job_1" && polls-- > 0)
       return new Response("<html>Bad gateway</html>", { status: 502 });
     if (url.pathname === "/v1/transcriptions/job_1")
@@ -438,6 +439,22 @@ describe("routes", () => {
     ).toBe(400);
   });
 
+  it("let only what time is left through when recordings arrive at once", async () => {
+    await platform.setLimit("usr_par", 1);
+    let finish!: () => void;
+    fakeSoniox(3600, { until: new Promise<void>((done) => (finish = done)) });
+    let answered = 0;
+    const pending = Array.from({ length: 5 }, () =>
+      transcribe("usr_par").then((res) => (answered++, res)),
+    );
+    // The refused ones answer while the admitted one is still at Soniox.
+    await vi.waitFor(() => expect(answered).toBe(4));
+    finish();
+    const statuses = (await Promise.all(pending)).map((res) => res.status);
+    expect(statuses.filter((status) => status === 200)).toHaveLength(1);
+    expect(statuses.every((s) => [200, 402, 429].includes(s))).toBe(true);
+  });
+
   it("pass the access token as proof for whole-account calls", async () => {
     const claims = { sub: "usr_proof", scope: "takeaway:read takeaway:write" };
     expect(
@@ -554,6 +571,35 @@ describe("routes", () => {
     });
     expect(res.status).toBe(402);
     expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it("stop replies once their tokens have used the pool", async () => {
+    await platform.setLimit("usr_ai_pool:ai", 1000);
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () =>
+        new Response(
+          'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":500,"output_tokens":0}}}\n\n' +
+            'event: message_delta\ndata: {"type":"message_delta","usage":{"output_tokens":500}}\n\n',
+          { headers: { "content-type": "text/event-stream" } },
+        ),
+    );
+    const ask = () =>
+      call("/llm/messages", {
+        method: "POST",
+        claims: { sub: "usr_ai_pool", scope: "takeaway:write" },
+        body: JSON.stringify({ messages: [{ role: "user", content: "Hi" }] }),
+      });
+    const first = await ask();
+    expect(first.status).toBe(200);
+    await first.text();
+    await ledger("usr_ai_pool", 1);
+    // Until the first reply lets go of its hold the answer may be 429; never another reply.
+    const later: number[] = [];
+    await vi.waitFor(async () => {
+      later.push((await ask()).status);
+      expect(later.at(-1)).toBe(402);
+    });
+    expect(later).not.toContain(200);
   });
 
   it("answer the connector with an empty tool list", async () => {

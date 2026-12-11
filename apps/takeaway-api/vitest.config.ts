@@ -12,17 +12,22 @@ const { kty, crv, x, y, d } = await crypto.subtle.exportKey(
   pair.privateKey,
 );
 
-// Stands in for platform-metering: AppApi with a per-user limit the tests set, and the ledger
-// queue's consumer, which keeps what arrives so the tests can read it.
+// Stands in for platform-metering: AppApi with per-user limits the tests set (userId:ai for AI
+// tokens) less what the ledger has received, and the ledger queue's consumer, which keeps what
+// arrives so the tests can read it.
 const fakePlatform = `
 import { WorkerEntrypoint } from 'cloudflare:workers';
 const limits = new Map();
 const received = [];
 const allowance = (userId) => {
   const limit = limits.get(userId) ?? 7200;
+  const aiLimit = limits.get(userId + ':ai') ?? 200000;
+  const used = (metric) => received.filter((m) => m.userId === userId && m.metric === metric).reduce((a, m) => a + m.quantity, 0);
+  const usedS = used('transcribe_batch_seconds');
+  const usedT = used('ai_tokens');
   return { plan: 'test', status: 'active', period: { start: '2026-12-01T00:00:00Z', end: '2027-01-01T00:00:00Z' },
-    limits: { transcribe_seconds: limit, ai_tokens: 200000 }, used: { transcribe_seconds: 0, ai_tokens: 0 },
-    remaining: { transcribe_seconds: limit, ai_tokens: userId === 'usr_no_ai' ? 0 : 200000 }, asOf: new Date().toISOString() };
+    limits: { transcribe_seconds: limit, ai_tokens: aiLimit }, used: { transcribe_seconds: usedS, ai_tokens: usedT },
+    remaining: { transcribe_seconds: limit - usedS, ai_tokens: userId === 'usr_no_ai' ? 0 : aiLimit - usedT }, asOf: new Date().toISOString() };
 };
 const proof = (token) => { if (typeof token !== 'string' || token.split('.').length !== 3) throw new Error('needs the access token'); };
 export class AppApi extends WorkerEntrypoint {
