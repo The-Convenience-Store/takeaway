@@ -279,9 +279,16 @@ pub(super) async fn move_notes(
         return Err(failure("Choose an existing folder"));
     }
     let fs = filesystem(vault);
-    let rows = executor.execute("SELECT id,folder_path,updated_at FROM sessions WHERE id IN(SELECT value FROM json_each(?)) AND deleted_at IS NULL".into(),vec![json!(ids).to_string().into()]).await.map_err(failure)?;
+    // A capture's lifecycle marker lives from start until finalization catalogues the audio,
+    // which is written into the note's folder on disk.
+    let rows = executor.execute("SELECT id,folder_path,updated_at,EXISTS(SELECT 1 FROM app_settings WHERE id='capture_lifecycle_pending:'||sessions.id) AS capturing FROM sessions WHERE id IN(SELECT value FROM json_each(?)) AND deleted_at IS NULL".into(),vec![json!(ids).to_string().into()]).await.map_err(failure)?;
     if rows.len() != ids.len() {
         return Err(ServiceError::Conflict);
+    }
+    if rows.iter().any(|row| {
+        row["capturing"].as_i64() == Some(1) && row["folder_path"].as_str() != Some(path.as_str())
+    }) {
+        return Err(failure("Stop the recording before moving this note."));
     }
     let mut moved = Vec::new();
     let mut statements = Vec::new();

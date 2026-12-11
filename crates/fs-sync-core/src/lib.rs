@@ -16,7 +16,9 @@ pub mod types;
 pub use runtime::*;
 
 pub use error::{Error, Result};
-pub use path::{build_session_dir, is_uuid, normalize_folder_path, resolve_path_inside_base};
+pub use path::{
+    build_session_dir, is_safe_session_id, is_uuid, normalize_folder_path, resolve_path_inside_base,
+};
 pub use session::find_session_dir;
 pub use types::*;
 
@@ -769,6 +771,20 @@ mod tests {
 
         assert!(matches!(result, Err(Error::Path(message)) if message == "session_id_invalid"));
         temp.child("outside").assert(predicates::path::missing());
+    }
+
+    #[test]
+    fn move_session_rejects_traversal_session_id() {
+        let temp = TempDir::new().unwrap();
+        temp.child("app/sessions/work").create_dir_all().unwrap();
+        temp.child("Victim/marker.txt").write_str("x").unwrap();
+        let core = FsSyncCore::new(temp.path().join("app"));
+
+        let result = core.move_session("../../Victim", "", "work");
+
+        assert!(matches!(result, Err(Error::Path(message)) if message == "session_id_invalid"));
+        temp.child("Victim/marker.txt")
+            .assert(predicates::path::exists());
     }
 
     #[test]

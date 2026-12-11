@@ -4167,6 +4167,80 @@ mod callback_tests {
         server_task.abort();
         runtime.shutdown().await.unwrap();
     }
+
+    #[tokio::test]
+    async fn chat_move_refuses_a_recording_note_and_its_audio_is_catalogued() {
+        let _lock = CAPTURE_TEST_LOCK.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("move.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let note = runtime
+            .create_note("Live".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let session = note.summary.id;
+        let id = session.0.to_string();
+        crate::workspace::chat_folders::create(&runtime, "Projects".into())
+            .await
+            .unwrap();
+        let capture = CaptureService::spawn(
+            runtime.clone(),
+            Arc::new(takeaway_audio_mock::MockAudio::new(1)),
+            Arc::new(DirStorage(dir.path().to_path_buf())),
+            batch_fixture_resolver(),
+        )
+        .unwrap();
+        capture
+            .start(session.clone())
+            .unwrap()
+            .await
+            .unwrap()
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+
+        let moved = crate::workspace::chat_folders::move_meetings(
+            &runtime,
+            vec![id.clone()],
+            "Projects".into(),
+            desktop_runtime::CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        capture.stop_and_wait_settled_for_test().await;
+
+        assert!(
+            moved
+                .to_string()
+                .contains("Stop the recording before moving this note."),
+            "{moved}"
+        );
+        let rows = runtime
+            .submit(move |services| async move {
+                services
+                    .executor
+                    .execute(
+                        "SELECT s.folder_path, a.size_bytes FROM sessions s JOIN session_attachments a ON a.session_id = s.id AND a.deleted_at IS NULL AND a.source_type = 'session_audio' WHERE s.id = ?".into(),
+                        vec![json!(id)],
+                    )
+                    .await
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0]["folder_path"], "");
+        assert!(rows[0]["size_bytes"].as_i64().unwrap_or(0) > 0, "{rows:?}");
+        drop(capture);
+        runtime.shutdown().await.unwrap();
+    }
 }
 
 enum Command {
@@ -5736,6 +5810,7 @@ async fn handle_lifecycle(
             session_id,
             error,
             current_transcription_mode,
+            ..
         } => {
             let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
             if state.lifecycle.on_active_event(
@@ -5806,7 +5881,6 @@ fn emit_capture_finish_events(
                 "post_capture"
             } else if batch {
                 "batch"
-            ..
             } else {
                 "live"
             };

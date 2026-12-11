@@ -260,6 +260,10 @@ pub async fn import_meetings(
                     .filter(|id| !id.is_empty())
                     .ok_or_else(|| failure("Missing session id"))?
                     .to_owned();
+                // The id becomes a vault folder name.
+                if !takeaway_fs_sync_core::is_safe_session_id(&id) {
+                    return Err(failure("Imported meeting has an invalid session id"));
+                }
                 let mut session_row = meeting.session;
                 let imported_self_id = meeting
                     .self_human_id

@@ -16,6 +16,14 @@ pub fn is_uuid(name: &str) -> bool {
     Uuid::try_parse(name).is_ok()
 }
 
+/// Imported meetings keep non-UUID ids, so a session id only has to be one plain path component.
+pub fn is_safe_session_id(id: &str) -> bool {
+    let mut components = Path::new(id).components();
+    matches!(components.next(), Some(Component::Normal(_)))
+        && components.next().is_none()
+        && !id.contains(['/', '\\'])
+}
+
 pub fn get_parent_folder_path(path: &str) -> Option<String> {
     path.rsplit_once('/').map(|(parent, _)| parent.to_string())
 }
@@ -111,6 +119,9 @@ pub fn build_session_dir(
     folder_path: &str,
     session_id: &str,
 ) -> Result<PathBuf> {
+    if !is_safe_session_id(session_id) {
+        return Err(crate::Error::Path("session_id_invalid".into()));
+    }
     let folder_path = normalize_folder_path(folder_path)?;
 
     if folder_path.is_empty() {
@@ -127,6 +138,15 @@ mod tests {
     use assert_fs::fixture::PathChild;
     use assert_fs::prelude::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn session_ids_must_be_one_plain_component() {
+        assert!(is_safe_session_id(UUID_1));
+        assert!(is_safe_session_id("meeting-import:abc"));
+        for id in ["", ".", "..", "../x", "a/b", "a\\b", "x/", "/abs"] {
+            assert!(!is_safe_session_id(id), "{id}");
+        }
+    }
 
     #[test]
     fn test_is_uuid() {

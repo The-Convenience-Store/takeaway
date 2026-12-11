@@ -101,6 +101,28 @@ async fn imports_join_the_library_with_their_own_dates() {
 }
 
 #[tokio::test]
+async fn import_refuses_a_session_id_that_escapes_the_vault() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = runtime(root.path()).await;
+    let mut meeting = data::parse("md", "Imported archive", "Exact note")
+        .unwrap()
+        .remove(0);
+    meeting.session["id"] = json!("../../Victim");
+    for doc in &mut meeting.documents {
+        doc["session_id"] = json!("../../Victim");
+    }
+    let parsed = data::parse("json", "Archive", &serde_json::to_string(&meeting).unwrap()).unwrap();
+
+    let result = data::import_meetings(&runtime, parsed, CancellationToken::new()).await;
+
+    assert!(
+        matches!(&result, Err(error) if error.to_string().contains("invalid session id")),
+        "{result:?}"
+    );
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn canonical_import_preserves_existing_document_ids() {
     let root = tempfile::tempdir().unwrap();
     let runtime = runtime(root.path()).await;
