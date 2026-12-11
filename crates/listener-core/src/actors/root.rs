@@ -788,12 +788,10 @@ mod tests {
         fn emit_lifecycle(&self, _: SessionLifecycleEvent) {}
         fn emit_progress(&self, _: crate::SessionProgressEvent) {}
         fn emit_error(&self, event: crate::SessionErrorEvent) {
-            if let crate::SessionErrorEvent::AudioError {
+            let crate::SessionErrorEvent::AudioError {
                 session_id, error, ..
-            } = event
-            {
-                self.1.lock().unwrap().push((session_id, error));
-            }
+            } = event;
+            self.1.lock().unwrap().push((session_id, error));
         }
         fn emit_data(&self, _: crate::SessionDataEvent) {}
     }

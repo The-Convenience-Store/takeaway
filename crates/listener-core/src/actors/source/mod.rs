@@ -879,9 +879,8 @@ mod tests {
         // Nine and a half seconds of Gap padding: never reported as an unavailable capture.
         let deadline = tokio::time::Instant::now() + Duration::from_millis(9_500);
         while let Ok(Some(event)) = tokio::time::timeout_at(deadline, error_rx.recv()).await {
-            if let SessionErrorEvent::AudioError { error, .. } = event {
-                assert_ne!(error, "audio_capture_unavailable");
-            }
+            let SessionErrorEvent::AudioError { error, .. } = event;
+            assert_ne!(error, "audio_capture_unavailable");
         }
         actor.stop(None);
         handle.await.unwrap();

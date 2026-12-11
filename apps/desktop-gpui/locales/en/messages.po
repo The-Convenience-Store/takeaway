@@ -432,9 +432,6 @@ msgstr "Connect Apple Calendar"
 msgid "Connect {0}"
 msgstr "Connect {0}"
 
-msgid "Connecting"
-msgstr "Connecting"
-
 msgid "Contacts"
 msgstr "Contacts"
 
