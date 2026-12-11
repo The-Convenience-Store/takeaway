@@ -349,6 +349,9 @@ impl NativeServices {
                 )),
             ),
         };
+        // The store is process-wide; in tests the webhook tests install an in-memory one, and the
+        // real Keychain must never be reached from a test run.
+        #[cfg(not(test))]
         crate::product::local::webhooks::use_secure_store(store.clone());
         let platform_account = match platform::Config::from_env(storage.channel) {
             Some(config) => {
