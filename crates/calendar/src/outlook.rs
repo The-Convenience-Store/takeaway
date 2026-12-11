@@ -355,7 +355,7 @@ mod tests {
             "isCancelled": true,
             "type": "occurrence",
             "seriesMasterId": "series1",
-            "onlineMeetingUrl": "https://video.example.com/room",
+            "onlineMeetingUrl": "https://teams.live.com/meet/9876",
             "start": { "dateTime": "2026-12-12T17:00:00.0000000", "timeZone": "UTC" },
             "end": { "dateTime": "2026-12-12T17:30:00.0000000", "timeZone": "UTC" }
         }));
@@ -365,7 +365,7 @@ mod tests {
         assert!(event.has_recurrence_rules);
         assert_eq!(
             event.meeting_link.as_deref(),
-            Some("https://video.example.com/room")
+            Some("https://teams.live.com/meet/9876")
         );
     }
 

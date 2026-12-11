@@ -355,13 +355,17 @@ pub(super) fn local_date_string(
 
 // Provider-native links win; otherwise fall back to a link parsed from the
 // location, then from the description, so every event leaves this crate
-// with its final meeting link already resolved.
+// with its final meeting link already resolved. An invite's organiser sets the
+// provider link too, and auto-join opens it unclicked, so it passes the same
+// allowlist as text.
 pub(crate) fn resolve_meeting_link(
     provider_link: Option<String>,
     location: Option<&str>,
     description: Option<&str>,
 ) -> Option<String> {
     provider_link
+        .as_deref()
+        .and_then(crate::parse_meeting_link)
         .or_else(|| location.and_then(crate::parse_meeting_link))
         .or_else(|| description.and_then(crate::parse_meeting_link))
 }
@@ -376,11 +380,18 @@ mod meeting_link_tests {
     #[test]
     fn resolve_meeting_link_precedence() {
         for (provider, location, description, expected) in [
+            (Some(CAL_LINK), Some(MEET_LINK), None, Some(CAL_LINK)),
             (
-                Some("https://provider.example/join"),
+                Some("https://meet-google.example/login"),
                 Some(MEET_LINK),
                 Some(CAL_LINK),
-                Some("https://provider.example/join"),
+                Some(MEET_LINK),
+            ),
+            (
+                Some("https://evil.example/?u=https://meet.google.com/abc-defg-hij"),
+                None,
+                None,
+                Some(MEET_LINK),
             ),
             (None, Some(MEET_LINK), Some(CAL_LINK), Some(MEET_LINK)),
             (

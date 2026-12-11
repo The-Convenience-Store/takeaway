@@ -338,14 +338,24 @@ mod tests {
             "end": { "dateTime": "2026-12-10T10:30:00Z" },
             "conferenceData": { "entryPoints": [
                 { "entryPointType": "phone", "uri": "tel:+1-555-0100" },
-                { "entryPointType": "video", "uri": "https://video.example.com/room" }
+                { "entryPointType": "video", "uri": "https://us02web.zoom.us/j/123456789" }
             ] }
         }));
 
         assert_eq!(
             event.meeting_link.as_deref(),
-            Some("https://video.example.com/room")
+            Some("https://us02web.zoom.us/j/123456789")
         );
+
+        let phishing = one(json!({
+            "id": "evt4",
+            "start": { "dateTime": "2026-12-10T10:00:00Z" },
+            "end": { "dateTime": "2026-12-10T10:30:00Z" },
+            "conferenceData": { "entryPoints": [
+                { "entryPointType": "video", "uri": "https://meet-google.example/login" }
+            ] }
+        }));
+        assert_eq!(phishing.meeting_link, None);
     }
 
     #[test]
