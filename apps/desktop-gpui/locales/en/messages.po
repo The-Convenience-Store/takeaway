@@ -183,6 +183,12 @@ msgstr "Apple Calendar connected"
 msgid "Apply to all"
 msgstr "Apply to all"
 
+msgid "Apply"
+msgstr "Apply"
+
+msgid "Proposed change"
+msgstr "Proposed change"
+
 msgid "Apply to memo"
 msgstr "Apply to memo"
 

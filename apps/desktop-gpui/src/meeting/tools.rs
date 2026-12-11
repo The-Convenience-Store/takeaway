@@ -20,6 +20,10 @@ pub enum EditTarget {
     Summary(Arc<str>),
 }
 
+/// The source of a tool action under review: it has no stored proposal and the waiting tool
+/// commits it once approved.
+pub const ACTION_SOURCE: &str = "chat-action";
+
 /// A chat edit waiting for review.
 #[derive(Clone, Debug)]
 pub struct PendingEdit {
@@ -373,6 +377,11 @@ async fn execute(
             new_text,
             dictionary_terms,
         } => {
+            let confirm = |session: String, title: String, old: String, new: String| {
+                let (before, after) = (format!("{title}\n{old}"), format!("{title}\n{new}"));
+                let edit = action(&context, session, before, after);
+                approvals.wait(edit, context.review.as_ref(), &cancellation)
+            };
             super::correction::apply(
                 runtime,
                 super::correction::Request {
@@ -385,6 +394,7 @@ async fn execute(
                     new_text,
                     dictionary_terms,
                 },
+                confirm,
             )
             .await
         }
@@ -397,7 +407,17 @@ async fn execute(
                     json!({"status": "error", "message": "No source meeting selected. Provide sourceMeetingId explicitly when calling move_meeting_contents."}),
                 );
             };
-            super::correction::move_contents(runtime, source, target_meeting_id).await
+            let confirm = |from: String, to: String| {
+                let edit = action(
+                    &context,
+                    target_meeting_id.clone(),
+                    format!("Contents stay in {from}"),
+                    format!("Move contents of {from} to {to}"),
+                );
+                approvals.wait(edit, context.review.as_ref(), &cancellation)
+            };
+            super::correction::move_contents(runtime, source, target_meeting_id.clone(), confirm)
+                .await
         }
     }
 }
@@ -407,6 +427,23 @@ fn proposal_id(context: &ToolContext) -> Arc<str> {
         uuid::Uuid::new_v4().to_string().into()
     } else {
         context.call_id.as_str().into()
+    }
+}
+
+/// A pending review for a tool that writes on its own once approved.
+fn action(
+    context: &ToolContext,
+    session: String,
+    current: String,
+    proposed: String,
+) -> PendingEdit {
+    PendingEdit {
+        id: proposal_id(context),
+        session_id: session.into(),
+        target: EditTarget::Memo,
+        current: current.into(),
+        proposed: proposed.into(),
+        source: ACTION_SOURCE.into(),
     }
 }
 

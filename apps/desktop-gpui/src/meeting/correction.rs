@@ -1,6 +1,6 @@
 //! The `apply_session_correction` and `move_meeting_contents` tools.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, future::Future};
 
 use desktop_runtime::{CancellationToken, Result, RuntimeHandle};
 use serde_json::{Value, json};
@@ -322,7 +322,22 @@ async fn save_terms(runtime: &RuntimeHandle, terms: Vec<String>) -> Result<Vec<S
     Ok(added)
 }
 
-pub async fn apply(runtime: &RuntimeHandle, request: Request) -> Result<Value> {
+fn declined(mut value: Value) -> Value {
+    value["status"] = json!("declined");
+    value["message"] = json!("Declined by user. Nothing was changed.");
+    value
+}
+
+/// Finds the matches, asks `confirm(session, title, old, new)`, then commits.
+pub async fn apply<Confirm, Decision>(
+    runtime: &RuntimeHandle,
+    request: Request,
+    confirm: Confirm,
+) -> Result<Value>
+where
+    Confirm: FnOnce(String, String, String, String) -> Decision,
+    Decision: Future<Output = Result<bool>>,
+{
     let Some(session) = request.session else {
         return Ok(
             json!({"status": "error", "message": "No active session selected. Provide sessionId explicitly when calling apply_session_correction."}),
@@ -456,6 +471,10 @@ pub async fn apply(runtime: &RuntimeHandle, request: Request) -> Result<Value> {
         }));
     }
 
+    if !confirm(session.clone(), title.clone(), old.clone(), new.clone()).await? {
+        return Ok(declined(json!({"sessionId": session})));
+    }
+
     let write_session = session.clone();
     let next_title = title_change.as_ref().map(|(next, _)| next.clone());
     let committed = runtime
@@ -579,12 +598,18 @@ fn note_has_content(markdown: &str) -> bool {
 }
 
 /// Moves contents for meetings without a recording file: transcripts,
-/// summaries, notes and action items move onto an empty target meeting.
-pub async fn move_contents(
+/// summaries, notes and action items move onto an empty target meeting once
+/// `confirm(source title, target title)` approves.
+pub async fn move_contents<Confirm, Decision>(
     runtime: &RuntimeHandle,
     source: String,
     target: String,
-) -> Result<Value> {
+    confirm: Confirm,
+) -> Result<Value>
+where
+    Confirm: FnOnce(String, String) -> Decision,
+    Decision: Future<Output = Result<bool>>,
+{
     let ids = json!({"sourceMeetingId": source, "targetMeetingId": target});
     let error = |message: &str| {
         let mut value = ids.clone();
@@ -664,6 +689,9 @@ pub async fn move_contents(
     let empty_note = takeaway_tiptap::md_to_tiptap_json("")
         .map_err(failure)?
         .to_string();
+    if !confirm(source_meeting.title.clone(), target_meeting.title.clone()).await? {
+        return Ok(declined(ids.clone()));
+    }
     let (from, to) = (source.clone(), target.clone());
     let source_note_id = source_meeting.note.as_ref().map(|note| note.id.clone());
     let target_note_id = target_meeting.note.as_ref().map(|note| note.id.clone());

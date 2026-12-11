@@ -92,11 +92,19 @@ pub struct ProposalPage {
     pub pagination: Pagination,
 }
 
+/// Matches the desktop chat's text cap.
+const MAX_CONTENT_BYTES: usize = 1_000_000;
+
 pub async fn create_proposal(pool: &SqlitePool, input: CreateProposalInput) -> Result<Proposal> {
     let kind = normalize_kind(&input.kind)?;
     let content = input.content.trim().to_string();
     if content.is_empty() {
         return Err(Error::Invalid("proposal content is empty".to_string()));
+    }
+    if content.len() > MAX_CONTENT_BYTES {
+        return Err(Error::Invalid(format!(
+            "proposal content is over {MAX_CONTENT_BYTES} bytes"
+        )));
     }
     let source = normalize_source(input.source.as_deref());
     let session = takeaway_db_app::get_session(pool, &input.meeting_id)
@@ -496,6 +504,20 @@ mod tests {
         .await
         .unwrap_err();
         assert!(matches!(empty, Error::Invalid(_)));
+
+        let oversized = create_proposal(
+            db.pool(),
+            CreateProposalInput {
+                meeting_id: "meeting-1".to_string(),
+                kind: "memo".to_string(),
+                target_id: None,
+                content: "a".repeat(MAX_CONTENT_BYTES + 1),
+                source: None,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(oversized, Error::Invalid(_)));
 
         let missing = create_proposal(
             db.pool(),

@@ -97,8 +97,14 @@ pub fn decide(
     cx: &mut App,
 ) -> Task<Result<()>> {
     let approvals = approvals(cx);
+    // A chat action has no stored proposal; the waiting tool writes once approved.
+    let action = approvals
+        .as_ref()
+        .and_then(|approvals| approvals.get(&id))
+        .is_some_and(|edit| edit.source.as_ref() == crate::meeting::tools::ACTION_SOURCE);
     cx.spawn(async move |cx| {
-        if approved {
+        if action {
+        } else if approved {
             proposals::apply(&runtime, id.clone()).await?;
         } else {
             proposals::decline(&runtime, id.clone()).await?;
@@ -120,6 +126,7 @@ pub fn decide(
 struct Edit {
     session_id: Arc<str>,
     memo: bool,
+    action: bool,
     target_id: Arc<str>,
     current: Arc<str>,
     proposed: Arc<str>,
@@ -130,6 +137,7 @@ impl Edit {
     fn from_proposal(proposal: Proposal) -> Option<Self> {
         (proposal.status.as_ref() == "pending").then(|| Self {
             memo: proposal.memo(),
+            action: false,
             session_id: proposal.session_id,
             target_id: proposal.target_id,
             current: proposal.current,
@@ -163,6 +171,7 @@ impl EditReview {
         let edit = pending.map(|edit| Edit {
             session_id: edit.session_id,
             memo: edit.target == crate::meeting::tools::EditTarget::Memo,
+            action: edit.source.as_ref() == crate::meeting::tools::ACTION_SOURCE,
             target_id: match edit.target {
                 crate::meeting::tools::EditTarget::Summary(id) => id,
                 crate::meeting::tools::EditTarget::Memo => "".into(),
@@ -302,7 +311,9 @@ impl Render for EditReview {
             };
         };
         let untitled_session = crate::i18n::t("Untitled session", cx);
-        let subtitle = if edit.memo {
+        let subtitle = if edit.action {
+            crate::i18n::t("Proposed change", cx).to_owned()
+        } else if edit.memo {
             crate::i18n::t("Memo", cx).to_owned()
         } else {
             self.summary_title
@@ -310,7 +321,9 @@ impl Render for EditReview {
                 .unwrap_or_else(|| crate::i18n::t("Clean notes", cx).to_owned())
         };
         let decline_label = crate::i18n::t("Decline", cx);
-        let apply_label = if edit.memo {
+        let apply_label = if edit.action {
+            crate::i18n::t("Apply", cx)
+        } else if edit.memo {
             crate::i18n::t("Apply to memo", cx)
         } else {
             crate::i18n::t("Apply to summary", cx)
