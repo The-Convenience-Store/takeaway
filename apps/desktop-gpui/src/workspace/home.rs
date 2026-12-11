@@ -1,11 +1,8 @@
-//! Home: the setup notice when one is due, the meetings coming up in the next few days, and
-//! every meeting so far.
-
-use std::rc::Rc;
+//! Home: the meetings coming up in the next few days, and every meeting so far.
 
 use chrono::{DateTime, Datelike, NaiveDate, TimeDelta, Utc};
 use chrono_tz::Tz;
-use gpui::{AnyElement, App, Context, FontWeight, Hsla, SharedString, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, Hsla, SharedString, Window, div, prelude::*, px};
 
 use super::{
     shell::WorkspaceView,
@@ -20,25 +17,8 @@ const DAYS: usize = 5;
 const LEAD: TimeDelta = TimeDelta::minutes(10);
 /// A Coming up row's height.
 const ROW_HEIGHT: f32 = 56.;
-/// The Home column's width, shared by the notice, Coming up and the list.
+/// The Home column's width, shared by Coming up and the list.
 pub(super) const COLUMN_WIDTH: f32 = 640.;
-
-pub type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
-
-/// A setup notice the application shows inline at the top of Home instead of as a toast.
-#[derive(Clone)]
-pub struct InlineNotice {
-    pub message: SharedString,
-    pub locale: &'static str,
-    pub detail: Option<SharedString>,
-    pub action: crate::i18n::LocalizedText,
-    pub act: Handler,
-    pub dismiss: Handler,
-}
-
-#[derive(Clone, Default)]
-pub struct SetupNotice(pub Option<InlineNotice>);
-impl gpui::Global for SetupNotice {}
 
 #[derive(Debug, PartialEq)]
 pub struct Day<'a> {
@@ -131,8 +111,8 @@ pub(super) fn time_text(text: &str, muted: Hsla) -> gpui::Div {
 }
 
 impl WorkspaceView {
-    /// Home: New note and Invite top right, then one column of the setup notice, Coming up
-    /// and the meetings list, which scrolls on its own above the Ask bar.
+    /// Home: New note and Invite top right, then one column of Coming up and
+    /// the meetings list, which scrolls on its own above the Ask bar.
     pub(super) fn home(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = theme(window);
         let pill = |id: &'static str, icon: &'static str, label: crate::i18n::LocalizedText| {
@@ -210,7 +190,6 @@ impl WorkspaceView {
                             .flex()
                             .flex_col()
                             .gap_6()
-                            .children(self.setup_notice(window, cx))
                             .children(self.coming_up(window, cx))
                             .child(
                                 div()
@@ -251,76 +230,6 @@ impl WorkspaceView {
                     ),
             )
             .into_any_element()
-    }
-
-    /// The inline setup notice, when the application has one for Home.
-    pub(super) fn setup_notice(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
-        let notice = cx.try_global::<SetupNotice>()?.0.clone()?;
-        let colors = theme(window);
-        let dismiss = crate::i18n::t_resolved("Dismiss", cx);
-        let (act, close) = (notice.act.clone(), notice.dismiss.clone());
-        Some(
-            div()
-                .id("home-setup-notice")
-                .a11y_status_language(notice.message.clone(), false, notice.locale)
-                .w_full()
-                .flex()
-                .items_center()
-                .gap_4()
-                .px_4()
-                .py_3()
-                .rounded(radius::LG)
-                .border_1()
-                .border_color(colors.border)
-                .bg(colors.muted)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .child(
-                            div()
-                                .text_sm()
-                                .line_height(px(20.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(notice.message),
-                        )
-                        .when_some(notice.detail, |view, detail| {
-                            view.child(
-                                div()
-                                    .text_xs()
-                                    .line_height(px(16.))
-                                    .text_color(colors.muted_foreground)
-                                    .child(detail),
-                            )
-                        }),
-                )
-                .child(
-                    Self::home_button(
-                        "home-setup-notice-action",
-                        notice.action.text,
-                        true,
-                        move |_, window, cx| act(window, cx),
-                        window,
-                        cx,
-                    )
-                    .a11y_language(notice.action.locale),
-                )
-                .child(
-                    Self::home_button(
-                        "home-setup-notice-dismiss",
-                        dismiss.text,
-                        false,
-                        move |_, window, cx| close(window, cx),
-                        window,
-                        cx,
-                    )
-                    .a11y_language(dismiss.locale),
-                )
-                .into_any_element(),
-        )
     }
 
     /// "Coming up": a title and one card of the next few days' meetings; nothing when there

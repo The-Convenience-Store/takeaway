@@ -978,9 +978,6 @@ msgstr "Language & region"
 msgid "Language & transcription"
 msgstr "Language & transcription"
 
-msgid "Choose an AI model for notes"
-msgstr "Choose an AI model for notes"
-
 msgid "Languages"
 msgstr "Languages"
 
@@ -1961,9 +1958,6 @@ msgstr "Transcription"
 msgid "Transcription failed"
 msgstr "Transcription failed"
 
-msgid "Choose how to transcribe"
-msgstr "Choose how to transcribe"
-
 msgid "Travel & places"
 msgstr "Travel & places"
 
@@ -2515,12 +2509,6 @@ msgstr "Previous 30 days"
 
 msgid "Set up"
 msgstr "Set up"
-
-msgid "Takeaway needs this to turn your meetings into notes."
-msgstr "Takeaway needs this to turn your meetings into notes."
-
-msgid "Takeaway uses it to write clean notes and answer questions."
-msgstr "Takeaway uses it to write clean notes and answer questions."
 
 msgid "Show in menu bar"
 msgstr "Show in menu bar"

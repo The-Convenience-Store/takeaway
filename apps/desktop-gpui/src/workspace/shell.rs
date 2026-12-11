@@ -199,7 +199,6 @@ impl WorkspaceView {
         let chat = cx.new(|cx| ChatView::new(context.runtime.clone(), workspace, cx));
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        let setup_notice = cx.observe_global::<super::home::SetupNotice>(|_, cx| cx.notify());
         let open_subscription = cx.subscribe(&library, |this, _, event: &OpenNote, cx| {
             this.handle_note(event, cx)
         });
@@ -390,7 +389,6 @@ impl WorkspaceView {
                 calendar_note_subscription,
                 templates_subscription,
                 folders_subscription,
-                setup_notice,
             ],
         }
     }

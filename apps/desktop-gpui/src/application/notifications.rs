@@ -73,8 +73,6 @@ enum Lifecycle {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Act {
     SignIn,
-    Transcription,
-    Intelligence,
     Download,
     Install,
 }
@@ -115,14 +113,6 @@ impl Notice {
         }
     }
 
-    /// Setup notices sit at the top of Home instead of floating over the work.
-    fn inline(&self) -> bool {
-        matches!(
-            self.action,
-            Some((_, Act::Transcription | Act::Intelligence))
-        )
-    }
-
     fn presentation(&self) -> String {
         let (action_label, action_locale) = self
             .action
@@ -145,33 +135,12 @@ impl Notice {
 struct Inputs<'a> {
     /// `None` when hosted sign-in is not configured.
     signed_in: Option<bool>,
-    stt: (&'a str, &'a str),
-    llm: (&'a str, &'a str),
-    section: Option<&'a str>,
     live: bool,
     downloads: &'a [(String, u8)],
     update: &'a UpdateMenu,
     /// Restart was chosen; the update actions are hidden while it installs.
     installing: bool,
     locale: &'static str,
-}
-
-fn configured_stt(provider: &str, model: &str) -> bool {
-    if provider.is_empty() || model.is_empty() {
-        return false;
-    }
-    match provider {
-        "takeaway" => {
-            model == "cloud"
-                || model.starts_with("soniqo-")
-                || model == "apple-speech"
-                || model.starts_with("Quantized")
-        }
-        "soniqo" => model.starts_with("soniqo-"),
-        "apple_speech" => model == "apple-speech",
-        "local_file" => model == "local-file",
-        _ => true,
-    }
 }
 
 /// The update toast over the lifecycle's update state.
@@ -258,14 +227,6 @@ fn update_notice(update: &UpdateMenu, installing: bool, locale: &str) -> Option<
 /// The notices whose condition holds, in priority order.
 fn registry(inputs: &Inputs) -> Vec<Notice> {
     let locale = inputs.locale;
-    let loading = inputs.signed_in.is_none();
-    let authed = inputs.signed_in == Some(true);
-    let has_stt = configured_stt(inputs.stt.0, inputs.stt.1);
-    let has_llm = !inputs.llm.0.is_empty() && !inputs.llm.1.is_empty();
-    let hosted_stt = inputs.stt == ("takeaway", "cloud");
-    let hosted_llm = inputs.llm.0 == "takeaway";
-    let usable_stt = has_stt && (loading || authed || !hosted_stt);
-    let usable_llm = has_llm && (loading || authed || !hosted_llm);
     let signed_out = inputs.signed_in == Some(false);
     let mut notices = Vec::new();
     if !inputs.downloads.is_empty() {
@@ -317,49 +278,6 @@ fn registry(inputs: &Inputs) -> Vec<Notice> {
                 message.locale,
                 Lifecycle::Permanent,
             )
-        });
-    }
-    // Signed out with the hosted provider: the sign-in notice already says what to do.
-    if !usable_stt && !(signed_out && hosted_stt) && inputs.section != Some("transcription") {
-        let message = crate::i18n::t_resolved_for(locale, "Choose how to transcribe");
-        notices.push(Notice {
-            action: Some((
-                crate::i18n::t_resolved_for(locale, "Set up"),
-                Act::Transcription,
-            )),
-            detail: Some(
-                crate::i18n::t_resolved_for(
-                    locale,
-                    "Takeaway needs this to turn your meetings into notes.",
-                )
-                .text
-                .to_string(),
-            ),
-            // Dismissible for a day, so it never sits over someone's work for good.
-            ..Notice::new("missing-stt", message.text, message.locale, Lifecycle::Day)
-        });
-    }
-    if usable_stt
-        && !usable_llm
-        && !(signed_out && hosted_llm)
-        && inputs.section != Some("intelligence")
-    {
-        let message = crate::i18n::t_resolved_for(locale, "Choose an AI model for notes");
-        notices.push(Notice {
-            action: Some((
-                crate::i18n::t_resolved_for(locale, "Set up"),
-                Act::Intelligence,
-            )),
-            detail: Some(
-                crate::i18n::t_resolved_for(
-                    locale,
-                    "Takeaway uses it to write clean notes and answer questions.",
-                )
-                .text
-                .to_string(),
-            ),
-            // Dismissible for a day, so it never sits over someone's work for good.
-            ..Notice::new("missing-llm", message.text, message.locale, Lifecycle::Day)
         });
     }
     notices
@@ -534,12 +452,11 @@ impl ApplicationView {
         if self.closing || self.writers_paused {
             return None;
         }
-        let snapshot = self.notifications.preferences.clone()?;
+        self.notifications.preferences.as_ref()?;
         let product = self.product.as_ref().map(|product| product.read(cx));
         if product.is_some_and(|product| matches!(product.route, ProductRoute::Onboarding)) {
             return None;
         }
-        let section = product.map(|product| product.active_section());
         let cloud = self
             .native
             .as_ref()
@@ -566,15 +483,6 @@ impl ApplicationView {
         self.notifications.downloading = !downloads.is_empty();
         let notices = registry(&Inputs {
             signed_in,
-            stt: (
-                choice(&snapshot, "current_stt_provider"),
-                choice(&snapshot, "current_stt_model"),
-            ),
-            llm: (
-                choice(&snapshot, "current_llm_provider"),
-                choice(&snapshot, "current_llm_model"),
-            ),
-            section,
             live: self.meeting_live(),
             downloads: &downloads,
             update: &update,
@@ -602,40 +510,10 @@ impl ApplicationView {
             {
                 toasts::dismiss(&id, cx);
             }
-            let inline = notice
-                .clone()
-                .filter(Notice::inline)
-                .map(|notice| this.inline_notice(notice, cx));
-            cx.set_global(crate::workspace::home::SetupNotice(inline));
-            if let Some(notice) = notice.filter(|notice| !notice.inline()) {
+            if let Some(notice) = notice {
                 toasts::show(this.notice_toast(notice, cx), cx);
             }
         });
-    }
-
-    fn inline_notice(
-        &self,
-        notice: Notice,
-        cx: &mut Context<Self>,
-    ) -> crate::workspace::home::InlineNotice {
-        let view = cx.entity().downgrade();
-        let (action, act) = notice.action.expect("setup notices have an action");
-        let act_view = view.clone();
-        crate::workspace::home::InlineNotice {
-            message: notice.message.clone().into(),
-            locale: notice.locale,
-            detail: notice.detail.clone().map(Into::into),
-            action,
-            act: std::rc::Rc::new(move |window, cx| {
-                let _ = act_view.update(cx, |this, cx| this.notice_action(act, window, cx));
-            }),
-            dismiss: std::rc::Rc::new(move |_, cx| {
-                let _ = view.update(cx, |this, cx| {
-                    this.dismiss_notice(&notice, cx);
-                    cx.notify();
-                });
-            }),
-        }
     }
 
     fn notice_toast(&self, notice: Notice, cx: &mut Context<Self>) -> toasts::Toast {
@@ -658,8 +536,8 @@ impl ApplicationView {
         }
         if let Some((label, act)) = notice.action {
             let view = view.clone();
-            toast = toast.localized_action(label, move |window, cx| {
-                let _ = view.update(cx, |this, cx| this.notice_action(act, window, cx));
+            toast = toast.localized_action(label, move |_, cx| {
+                let _ = view.update(cx, |this, cx| this.notice_action(act, cx));
             });
         }
         toast.on_dismiss(move |_, cx| {
@@ -667,7 +545,7 @@ impl ApplicationView {
         })
     }
 
-    fn notice_action(&mut self, act: Act, window: &mut Window, cx: &mut Context<Self>) {
+    fn notice_action(&mut self, act: Act, cx: &mut Context<Self>) {
         match act {
             Act::SignIn => {
                 if let Some(account) = self
@@ -683,8 +561,6 @@ impl ApplicationView {
                     .detach();
                 }
             }
-            Act::Transcription => self.open_product(ProductRoute::Transcription, window, cx),
-            Act::Intelligence => self.open_product(ProductRoute::Intelligence, window, cx),
             Act::Download => self.download_update(false, cx),
             Act::Install => self.apply_update(false, cx),
         }
@@ -735,12 +611,9 @@ impl ApplicationView {
 mod tests {
     use super::*;
 
-    fn inputs<'a>(stt: (&'a str, &'a str), llm: (&'a str, &'a str)) -> Inputs<'a> {
+    fn inputs<'a>() -> Inputs<'a> {
         Inputs {
             signed_in: None,
-            stt,
-            llm,
-            section: None,
             live: false,
             downloads: &[],
             update: &UpdateMenu::CheckForUpdate,
@@ -755,24 +628,18 @@ mod tests {
 
     #[test]
     fn registry_orders_notices_and_honors_auth_tabs_meetings_and_dismissals() {
-        let missing = ("", "");
-        let local = ("takeaway", "soniqo-parakeet-streaming");
-        let cloud = ("takeaway", "cloud");
-        let byok = ("openai", "gpt-4o");
-        assert_eq!(ids(&registry(&inputs(missing, missing))), ["missing-stt"]);
+        // No setup prompts: hosted is assumed, and other providers live in Settings.
+        assert!(registry(&inputs()).is_empty());
         assert!(
             registry(&Inputs {
-                section: Some("transcription"),
-                ..inputs(missing, missing)
+                signed_in: Some(true),
+                ..inputs()
             })
             .is_empty()
         );
-        assert_eq!(ids(&registry(&inputs(local, missing))), ["missing-llm"]);
-        // While auth resolves, hosted providers count as usable.
-        assert!(registry(&inputs(cloud, ("takeaway", "auto"))).is_empty());
         let signed_out = Inputs {
             signed_in: Some(false),
-            ..inputs(cloud, byok)
+            ..inputs()
         };
         assert_eq!(ids(&registry(&signed_out)), ["sign-in-benefits"]);
         let update = UpdateMenu::Available("1.2.0".into());
@@ -781,7 +648,7 @@ mod tests {
             signed_in: Some(false),
             downloads: &downloads,
             update: &update,
-            ..inputs(local, byok)
+            ..inputs()
         };
         assert_eq!(
             ids(&registry(&busy)),
