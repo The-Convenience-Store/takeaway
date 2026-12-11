@@ -7,7 +7,7 @@ publish = false
 
 [features]
 default = []
-local = ["takeaway-audio-utils", "takeaway-transcribe-soniqo", "takeaway-transcribe-speechanalyzer", "hound"]
+local = ["takeaway-audio-utils", "hound"]
 
 [dependencies]
 soniox = { workspace = true }
@@ -15,8 +15,6 @@ takeaway-audio-utils = { workspace = true, optional = true }
 takeaway-http = { workspace = true }
 takeaway-language = { workspace = true }
 takeaway-observability = { workspace = true }
-takeaway-transcribe-soniqo = { workspace = true, optional = true }
-takeaway-transcribe-speechanalyzer = { workspace = true, optional = true }
 takeaway-user-error = { workspace = true }
 takeaway-ws-client = { workspace = true }
 

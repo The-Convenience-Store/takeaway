@@ -8,10 +8,6 @@ description = ""
 
 [features]
 default = []
-specta = [
-  "takeaway-listener-core/specta",
-  "takeaway-listener2-core/specta",
-]
 
 [dependencies]
 takeaway-audio = { workspace = true }

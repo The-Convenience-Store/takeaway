@@ -9,7 +9,6 @@ publish = false
 default = []
 coreml = ["takeaway-pyannote-local/coreml", "takeaway-embedding/coreml"]
 directml = ["takeaway-pyannote-local/directml", "takeaway-embedding/directml"]
-specta = ["dep:specta"]
 
 [dependencies]
 takeaway-audio-chunking = { workspace = true }
@@ -32,7 +31,6 @@ speech-interface = { workspace = true }
 
 serde = { workspace = true }
 serde_json = { workspace = true }
-specta = { workspace = true, optional = true }
 strum = { workspace = true, features = ["derive"] }
 tempfile = { workspace = true }
 thiserror = { workspace = true }

@@ -5,13 +5,9 @@ edition = "2024"
 license.workspace = true
 publish = false
 
-[features]
-specta = ["dep:specta"]
-
 [dependencies]
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-specta = { workspace = true, optional = true, features = ["serde_json"] }
 sqlx = { workspace = true, features = ["runtime-tokio", "sqlite", "sqlite-unbundled"] }
 takeaway-db-change = { workspace = true }
 takeaway-db-core = { workspace = true }

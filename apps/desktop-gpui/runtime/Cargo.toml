@@ -20,7 +20,6 @@ takeaway-db-execute = { workspace = true }
 takeaway-db-reactive = { workspace = true }
 takeaway-desktop-identity = { workspace = true }
 takeaway-search-core = { workspace = true }
-takeaway-tiptap = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros"] }
 tokio-util = { workspace = true, features = ["rt"] }

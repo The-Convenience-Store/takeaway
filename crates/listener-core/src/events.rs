@@ -1,7 +1,31 @@
-use crate::{DegradedError, LiveTranscriptDelta, LiveTranscriptSegmentDelta, TranscriptionMode};
+use takeaway_transcript::{FinalizedWord, PartialWord, SegmentKey, SegmentWord};
+
+use crate::{DegradedError, TranscriptionMode};
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct LiveTranscriptDelta {
+    pub new_words: Vec<FinalizedWord>,
+    pub replaced_ids: Vec<String>,
+    pub partials: Vec<PartialWord>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LiveTranscriptSegment {
+    pub id: String,
+    pub key: SegmentKey,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub text: String,
+    pub words: Vec<SegmentWord>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct LiveTranscriptSegmentDelta {
+    pub upserts: Vec<LiveTranscriptSegment>,
+    pub removed_ids: Vec<String>,
+}
 
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "type")]
 pub enum SessionLifecycleEvent {
     #[serde(rename = "inactive")]
@@ -24,7 +48,6 @@ pub enum SessionLifecycleEvent {
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "type")]
 pub enum SessionProgressEvent {
     #[serde(rename = "audio_initializing")]
@@ -41,7 +64,6 @@ pub enum SessionProgressEvent {
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "type")]
 pub enum SessionErrorEvent {
     #[serde(rename = "audio_error")]
@@ -56,7 +78,6 @@ pub enum SessionErrorEvent {
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "type")]
 pub enum SessionDataEvent {
     #[serde(rename = "audio_amplitude")]

@@ -7,7 +7,7 @@ use std::{
 };
 
 use desktop_runtime::{CancellationToken, Result, ServiceError};
-use takeaway_local_model::LocalModel;
+use takeaway_local_model::{AppleSpeechModel, GgufLlmModel, LocalModel, SoniqoModel};
 use takeaway_model_downloader::{DownloadStatus, ModelDownloadManager, ModelDownloaderRuntime};
 use tokio::process::{Child, Command};
 
@@ -92,16 +92,13 @@ impl ModelService {
     }
 
     pub fn registry() -> Vec<LocalModel> {
-        takeaway_local_stt_core::SUPPORTED_MODELS
-            .iter()
-            .cloned()
-            .chain(
-                takeaway_local_llm_core::SUPPORTED_MODELS
-                    .iter()
-                    .cloned()
-                    .map(LocalModel::GgufLlm),
-            )
-            .collect()
+        vec![
+            LocalModel::Soniqo(SoniqoModel::ParakeetStreaming),
+            LocalModel::Soniqo(SoniqoModel::ParakeetBatch),
+            LocalModel::AppleSpeech(AppleSpeechModel::Default),
+            #[cfg(target_arch = "aarch64")]
+            LocalModel::GgufLlm(GgufLlmModel::Llama3p2_3bQ4),
+        ]
     }
 
     /// Models the download manager is fetching, with their percentage, for the app toast.

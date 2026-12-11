@@ -8,11 +8,9 @@ description = "Full-text search core using Tantivy"
 
 [features]
 default = []
-specta = ["dep:specta"]
 
 [dependencies]
 serde = { workspace = true, features = ["derive"] }
-specta = { workspace = true, features = ["derive"], optional = true }
 takeaway-language = { workspace = true, features = ["detect"] }
 tantivy = "0.26"
 thiserror = { workspace = true }

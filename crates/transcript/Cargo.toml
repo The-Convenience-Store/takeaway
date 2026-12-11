@@ -12,7 +12,6 @@ json-patch = "4.1"
 regex = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-specta = { workspace = true, features = ["serde_json"] }
 takeaway-audio = { workspace = true }
 takeaway-template-app = { workspace = true }
 thiserror = { workspace = true }

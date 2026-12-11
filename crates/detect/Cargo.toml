@@ -25,7 +25,6 @@ tracing = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 
 serde = { workspace = true, features = ["derive"] }
-specta = { workspace = true, features = ["derive"] }
 sqlx = { workspace = true, features = ["runtime-tokio", "sqlite", "sqlite-unbundled"] }
 sys-locale = { workspace = true }
 
@@ -43,7 +42,6 @@ tempfile = { workspace = true }
 takeaway-bundle = { workspace = true }
 takeaway-overlay-kit = { workspace = true }
 
-plist = "1.7"
 cidre = { workspace = true, features = ["ax"] }
 block2 = { workspace = true }
 

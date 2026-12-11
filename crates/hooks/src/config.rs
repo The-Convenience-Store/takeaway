@@ -3,14 +3,14 @@ use std::collections::HashMap;
 
 use crate::error::{Error, Result};
 
-#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HooksConfig {
     pub version: u8,
     #[serde(default)]
     pub on: HashMap<String, Vec<HookDefinition>>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HookDefinition {
     pub command: String,
 }

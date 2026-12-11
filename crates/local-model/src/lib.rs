@@ -7,7 +7,7 @@ pub use takeaway_whisper_local_model::WhisperModel;
 
 pub const APPLE_SPEECH_DEFAULT_LOCALE: &str = "en-US";
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type, Eq, Hash, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Eq, Hash, PartialEq)]
 pub enum GgufLlmModel {
     Llama3p2_3bQ4,
 }
@@ -72,7 +72,7 @@ pub enum LocalModelKind {
     Llm,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type, Eq, Hash, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Eq, Hash, PartialEq)]
 #[serde(untagged)]
 pub enum LocalModel {
     Soniqo(SoniqoModel),

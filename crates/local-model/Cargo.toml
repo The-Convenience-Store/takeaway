@@ -13,7 +13,6 @@ takeaway-transcribe-speechanalyzer = { workspace = true }
 takeaway-whisper-local-model = { workspace = true }
 
 serde = { workspace = true }
-specta = { workspace = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }

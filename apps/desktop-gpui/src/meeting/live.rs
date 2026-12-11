@@ -155,8 +155,6 @@ mod tests {
             resync: false,
             health: Health::default(),
             audio_interrupted: false,
-            requested_live: Some(false),
-            live_active: Some(false),
             degraded: None,
             stalled: false,
             provider: "takeaway".into(),

@@ -5,15 +5,11 @@ edition = "2024"
 license.workspace = true
 publish = false
 
-[features]
-specta = ["dep:specta"]
-
 [dependencies]
 takeaway-download-interface = { workspace = true }
 takeaway-file = { workspace = true }
 
 serde = { workspace = true }
-specta = { workspace = true, optional = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt", "macros", "fs", "sync"] }
 tokio-util = { workspace = true }

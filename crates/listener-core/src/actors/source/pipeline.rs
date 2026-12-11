@@ -1,9 +1,5 @@
 use std::{
-    collections::VecDeque,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -11,23 +7,13 @@ use ractor::{ActorRef, rpc::CallResult};
 
 use crate::{
     ListenerRuntime, SessionDataEvent,
-    actors::{
-        ChannelMode, ListenerAudioResult, ListenerMsg, RecMsg, RecorderEnqueueResult, SAMPLE_RATE,
-    },
+    actors::{ChannelMode, RecMsg, RecorderEnqueueResult, SAMPLE_RATE},
 };
-use takeaway_audio_utils::f32_to_i16_bytes;
 use takeaway_vad_masking::VadMask;
 
-use super::{ListenerRefreshReplay, ListenerRouting, SourceFrame};
+use super::SourceFrame;
 
 const AUDIO_AMPLITUDE_THROTTLE: Duration = Duration::from_millis(100);
-const MAX_BUFFER_CHUNKS: usize = 150;
-const REPLAY_HISTORY_SECS: usize = 5;
-const LISTENER_DISPATCH_CAPACITY: usize = 32;
-const LISTENER_AUDIO_ACK_TIMEOUT: Duration = Duration::from_secs(1);
-const LISTENER_BACKPRESSURE_TIMEOUT: Duration = Duration::from_secs(1);
-const LISTENER_BACKPRESSURE_RETRY_DELAY: Duration = Duration::from_millis(10);
-const MAX_BACKLOG_DISPATCH_PER_FRAME: usize = 2;
 const RECORDER_DISPATCH_CAPACITY: usize = 32;
 const RECORDER_RPC_TIMEOUT: Duration = Duration::from_millis(100);
 const RECORDER_BACKPRESSURE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -46,10 +32,6 @@ impl BufferedAudio {
     fn new(mic: Arc<[f32]>, spk: Arc<[f32]>, mode: ChannelMode) -> Self {
         Self { mic, spk, mode }
     }
-
-    fn sample_count(&self) -> usize {
-        self.mic.len().max(self.spk.len())
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,9 +43,6 @@ pub(in crate::actors) struct Pipeline {
     vad_mask: VadMask,
     amplitude: AmplitudeEmitter,
     dropouts: DropoutMonitor,
-    audio_buffer: AudioBuffer,
-    replay_history: ReplayHistory,
-    listener_dispatcher: ListenerDispatcher,
     recorder_dispatcher: RecorderDispatcher,
 }
 
@@ -72,9 +51,6 @@ impl Pipeline {
         Self {
             amplitude: AmplitudeEmitter::new(runtime.clone(), session_id.clone()),
             dropouts: DropoutMonitor::new(runtime, session_id),
-            audio_buffer: AudioBuffer::new(MAX_BUFFER_CHUNKS),
-            replay_history: ReplayHistory::new(SAMPLE_RATE as usize * REPLAY_HISTORY_SECS),
-            listener_dispatcher: ListenerDispatcher::new(),
             recorder_dispatcher: RecorderDispatcher::new(),
             vad_mask: VadMask::default(),
         }
@@ -83,9 +59,6 @@ impl Pipeline {
     pub(super) fn reset(&mut self) {
         self.amplitude.reset();
         self.dropouts.reset();
-        self.audio_buffer.clear();
-        self.replay_history.clear();
-        self.listener_dispatcher.reset();
         self.recorder_dispatcher = RecorderDispatcher::new();
         self.vad_mask = VadMask::default();
     }
@@ -94,10 +67,9 @@ impl Pipeline {
         &mut self,
         frame: SourceFrame,
         mode: ChannelMode,
-        listener_routing: &ListenerRouting,
         recorder: Option<&ActorRef<RecMsg>>,
     ) -> Result<DispatchFrameResult, String> {
-        self.dispatch(frame, mode, listener_routing, recorder).await
+        self.dispatch(frame, mode, recorder).await
     }
 
     pub(super) async fn flush_recorder(&mut self) {
@@ -107,37 +79,10 @@ impl Pipeline {
         }
     }
 
-    pub(super) fn on_listener_routing_changed(&mut self, listener_routing: &ListenerRouting) {
-        match listener_routing {
-            ListenerRouting::Buffering => {}
-            ListenerRouting::Attached(actor) => {
-                self.flush_buffer_to_listener(actor, usize::MAX);
-            }
-            ListenerRouting::Dropped => {
-                self.listener_dispatcher.reset();
-                self.audio_buffer.clear();
-            }
-        }
-    }
-
-    pub(super) fn prepare_listener_refresh(&mut self) -> ListenerRefreshReplay {
-        self.listener_dispatcher.reset();
-        self.audio_buffer.clear();
-
-        for item in self.replay_history.items() {
-            self.audio_buffer.push_item(item);
-        }
-
-        ListenerRefreshReplay {
-            duration_secs: self.replay_history.duration_secs(),
-        }
-    }
-
     async fn dispatch(
         &mut self,
         frame: SourceFrame,
         mode: ChannelMode,
-        listener_routing: &ListenerRouting,
         recorder: Option<&ActorRef<RecMsg>>,
     ) -> Result<DispatchFrameResult, String> {
         if mode != ChannelMode::SpeakerOnly {
@@ -149,38 +94,12 @@ impl Pipeline {
         let processed_mic = Arc::<[f32]>::from(processed_mic);
         let item = BufferedAudio::new(processed_mic, processed_spk, mode);
 
-        self.complete_item(item.clone(), listener_routing);
+        self.amplitude.observe_mic(&item.mic);
+        self.amplitude.observe_spk(&item.spk);
         if let Some(actor) = recorder {
             self.recorder_dispatcher.try_send(actor.clone(), item);
         }
         Ok(DispatchFrameResult::Complete)
-    }
-
-    fn complete_item(&mut self, item: BufferedAudio, listener_routing: &ListenerRouting) {
-        self.replay_history.push(item.clone());
-        self.amplitude.observe_mic(&item.mic);
-        self.amplitude.observe_spk(&item.spk);
-
-        match listener_routing {
-            ListenerRouting::Buffering => {
-                self.audio_buffer.push_item(item);
-                tracing::debug!(
-                    buffered = self.audio_buffer.len(),
-                    "listener_unavailable_buffering"
-                );
-            }
-            ListenerRouting::Attached(actor) => {
-                if self.audio_buffer.is_empty() {
-                    if !self.send_to_listener(actor, &item.mic, &item.spk, item.mode) {
-                        self.audio_buffer.push_item(item);
-                    }
-                } else {
-                    self.audio_buffer.push_item(item);
-                    self.flush_buffer_to_listener(actor, MAX_BACKLOG_DISPATCH_PER_FRAME);
-                }
-            }
-            ListenerRouting::Dropped => {}
-        }
     }
 
     async fn write_to_recorder(
@@ -226,30 +145,6 @@ impl Pipeline {
             Ok(CallResult::Timeout) => Err("recorder enqueue acknowledgement timed out".into()),
             Err(error) => Err(format!("failed to send audio to recorder: {error}")),
         }
-    }
-
-    fn flush_buffer_to_listener(&mut self, actor: &ActorRef<ListenerMsg>, max_items: usize) {
-        for _ in 0..max_items {
-            let Some(item) = self.audio_buffer.pop() else {
-                break;
-            };
-
-            if !self.send_to_listener(actor, &item.mic, &item.spk, item.mode) {
-                self.audio_buffer.push_front(item);
-                break;
-            }
-        }
-    }
-
-    fn send_to_listener(
-        &self,
-        actor: &ActorRef<ListenerMsg>,
-        mic: &Arc<[f32]>,
-        spk: &Arc<[f32]>,
-        mode: ChannelMode,
-    ) -> bool {
-        self.listener_dispatcher
-            .try_send(actor.clone(), mic, spk, mode)
     }
 
     fn select_tracks(frame: SourceFrame, mode: ChannelMode) -> (Vec<f32>, Arc<[f32]>) {
@@ -328,248 +223,6 @@ impl Drop for RecorderDispatcher {
         if let Some(task) = &self.task {
             task.abort();
         }
-    }
-}
-
-struct ListenerDispatcher {
-    tx: tokio::sync::mpsc::Sender<ListenerDispatch>,
-    task: tokio::task::JoinHandle<()>,
-    generation: Arc<AtomicU64>,
-}
-
-struct ListenerDispatch {
-    actor: ActorRef<ListenerMsg>,
-    audio: ListenerAudio,
-    generation: u64,
-}
-
-#[derive(Clone)]
-enum ListenerAudio {
-    Single(bytes::Bytes),
-    Dual(bytes::Bytes, bytes::Bytes),
-}
-
-impl ListenerDispatcher {
-    fn new() -> Self {
-        let (tx, mut rx) =
-            tokio::sync::mpsc::channel::<ListenerDispatch>(LISTENER_DISPATCH_CAPACITY);
-        let generation = Arc::new(AtomicU64::new(0));
-        let task_generation = generation.clone();
-        let task = tokio::spawn(async move {
-            while let Some(dispatch) = rx.recv().await {
-                let started_at = Instant::now();
-                loop {
-                    if dispatch.generation != task_generation.load(Ordering::Acquire) {
-                        break;
-                    }
-
-                    let actor = dispatch.actor.clone();
-                    let result = match &dispatch.audio {
-                        ListenerAudio::Single(audio) => {
-                            let audio = audio.clone();
-                            actor
-                                .call(
-                                    move |reply| ListenerMsg::AudioSingle(audio, reply),
-                                    Some(LISTENER_AUDIO_ACK_TIMEOUT),
-                                )
-                                .await
-                        }
-                        ListenerAudio::Dual(mic, spk) => {
-                            let mic = mic.clone();
-                            let spk = spk.clone();
-                            actor
-                                .call(
-                                    move |reply| ListenerMsg::AudioDual(mic, spk, reply),
-                                    Some(LISTENER_AUDIO_ACK_TIMEOUT),
-                                )
-                                .await
-                        }
-                    };
-
-                    match result {
-                        Ok(CallResult::Success(ListenerAudioResult::Accepted)) => break,
-                        Ok(CallResult::Success(ListenerAudioResult::Backpressured)) => {
-                            if started_at.elapsed() >= LISTENER_BACKPRESSURE_TIMEOUT {
-                                stop_listener(&actor, "listener_audio_backpressure_timed_out");
-                                break;
-                            }
-                            tokio::time::sleep(LISTENER_BACKPRESSURE_RETRY_DELAY).await;
-                        }
-                        Ok(CallResult::Success(ListenerAudioResult::Closed)) => {
-                            stop_listener(&actor, "listener_audio_channel_closed");
-                            break;
-                        }
-                        Ok(CallResult::Success(ListenerAudioResult::ModeMismatch)) => {
-                            stop_listener(&actor, "listener_audio_mode_mismatch");
-                            break;
-                        }
-                        Ok(CallResult::SenderError) => {
-                            tracing::warn!("listener_stopped_before_acknowledging_audio");
-                            break;
-                        }
-                        Ok(CallResult::Timeout) => {
-                            kill_listener(&actor, "listener_audio_ack_timed_out");
-                            break;
-                        }
-                        Err(error) => {
-                            tracing::warn!(error.message = ?error, "listener_audio_send_failed");
-                            actor.kill();
-                            break;
-                        }
-                    }
-                }
-            }
-        });
-
-        Self {
-            tx,
-            task,
-            generation,
-        }
-    }
-
-    fn reset(&self) {
-        self.generation.fetch_add(1, Ordering::AcqRel);
-    }
-
-    fn try_send(
-        &self,
-        actor: ActorRef<ListenerMsg>,
-        mic: &Arc<[f32]>,
-        spk: &Arc<[f32]>,
-        mode: ChannelMode,
-    ) -> bool {
-        let Ok(permit) = self.tx.try_reserve() else {
-            return false;
-        };
-
-        let audio = match mode {
-            ChannelMode::MicOnly => ListenerAudio::Single(f32_to_i16_bytes(mic.iter().copied())),
-            ChannelMode::SpeakerOnly => {
-                ListenerAudio::Single(f32_to_i16_bytes(spk.iter().copied()))
-            }
-            ChannelMode::MicAndSpeaker => ListenerAudio::Dual(
-                f32_to_i16_bytes(mic.iter().copied()),
-                f32_to_i16_bytes(spk.iter().copied()),
-            ),
-        };
-
-        permit.send(ListenerDispatch {
-            actor,
-            audio,
-            generation: self.generation.load(Ordering::Acquire),
-        });
-        true
-    }
-}
-
-fn stop_listener(actor: &ActorRef<ListenerMsg>, reason: &'static str) {
-    tracing::warn!(reason, "listener_audio_delivery_failed");
-    actor.stop(Some(reason.to_string()));
-}
-
-fn kill_listener(actor: &ActorRef<ListenerMsg>, reason: &'static str) {
-    tracing::warn!(reason, "listener_audio_delivery_failed");
-    actor.kill();
-}
-
-impl Drop for ListenerDispatcher {
-    fn drop(&mut self) {
-        self.task.abort();
-    }
-}
-
-struct AudioBuffer {
-    buffer: VecDeque<BufferedAudio>,
-    max_size: usize,
-    overflowing: bool,
-}
-
-impl AudioBuffer {
-    fn new(max_size: usize) -> Self {
-        Self {
-            buffer: VecDeque::new(),
-            max_size,
-            overflowing: false,
-        }
-    }
-
-    fn push_item(&mut self, item: BufferedAudio) {
-        if self.buffer.len() >= self.max_size {
-            self.buffer.pop_front();
-            if !self.overflowing {
-                self.overflowing = true;
-                tracing::warn!("audio_buffer_overflow_listener_unavailable");
-            }
-        }
-        self.buffer.push_back(item);
-    }
-
-    fn push_front(&mut self, item: BufferedAudio) {
-        self.buffer.push_front(item);
-    }
-
-    fn pop(&mut self) -> Option<BufferedAudio> {
-        let item = self.buffer.pop_front();
-        if self.overflowing && self.buffer.len() < self.max_size {
-            self.overflowing = false;
-        }
-        item
-    }
-
-    fn len(&self) -> usize {
-        self.buffer.len()
-    }
-
-    fn is_empty(&self) -> bool {
-        self.buffer.is_empty()
-    }
-
-    fn clear(&mut self) {
-        self.buffer.clear();
-        self.overflowing = false;
-    }
-}
-
-struct ReplayHistory {
-    buffer: VecDeque<BufferedAudio>,
-    max_samples: usize,
-    samples: usize,
-}
-
-impl ReplayHistory {
-    fn new(max_samples: usize) -> Self {
-        Self {
-            buffer: VecDeque::new(),
-            max_samples,
-            samples: 0,
-        }
-    }
-
-    fn push(&mut self, item: BufferedAudio) {
-        self.samples += item.sample_count();
-        self.buffer.push_back(item);
-
-        while self.samples > self.max_samples {
-            let Some(item) = self.buffer.pop_front() else {
-                self.samples = 0;
-                return;
-            };
-            self.samples = self.samples.saturating_sub(item.sample_count());
-        }
-    }
-
-    fn items(&self) -> impl Iterator<Item = BufferedAudio> + '_ {
-        self.buffer.iter().cloned()
-    }
-
-    fn duration_secs(&self) -> f64 {
-        self.samples as f64 / SAMPLE_RATE as f64
-    }
-
-    fn clear(&mut self) {
-        self.buffer.clear();
-        self.samples = 0;
     }
 }
 
@@ -790,165 +443,13 @@ mod tests {
     }
 
     enum ProbeEvent {
-        ListenerSingle,
-        ListenerDual,
-        ListenerControl,
-        ListenerStopped,
         RecorderSingle,
         RecorderDual,
-    }
-
-    struct ListenerProbe(tokio::sync::mpsc::UnboundedSender<ProbeEvent>);
-
-    struct OrderingListenerProbe(tokio::sync::mpsc::UnboundedSender<i16>);
-
-    #[ractor::async_trait]
-    impl Actor for ListenerProbe {
-        type Msg = ListenerMsg;
-        type State = ();
-        type Arguments = ();
-
-        async fn pre_start(
-            &self,
-            _myself: ActorRef<Self::Msg>,
-            _args: Self::Arguments,
-        ) -> Result<Self::State, ActorProcessingErr> {
-            Ok(())
-        }
-
-        async fn handle(
-            &self,
-            _myself: ActorRef<Self::Msg>,
-            message: Self::Msg,
-            _state: &mut Self::State,
-        ) -> Result<(), ActorProcessingErr> {
-            match message {
-                ListenerMsg::AudioSingle(bytes, reply) => {
-                    let _ = bytes.len();
-                    let _ = self.0.send(ProbeEvent::ListenerSingle);
-                    let _ = reply.send(ListenerAudioResult::Accepted);
-                }
-                ListenerMsg::AudioDual(mic, spk, reply) => {
-                    let _ = (mic.len(), spk.len());
-                    let _ = self.0.send(ProbeEvent::ListenerDual);
-                    let _ = reply.send(ListenerAudioResult::Accepted);
-                }
-                _ => {}
-            }
-            Ok(())
-        }
-    }
-
-    #[ractor::async_trait]
-    impl Actor for OrderingListenerProbe {
-        type Msg = ListenerMsg;
-        type State = ();
-        type Arguments = ();
-
-        async fn pre_start(
-            &self,
-            _myself: ActorRef<Self::Msg>,
-            _args: Self::Arguments,
-        ) -> Result<Self::State, ActorProcessingErr> {
-            Ok(())
-        }
-
-        async fn handle(
-            &self,
-            _myself: ActorRef<Self::Msg>,
-            message: Self::Msg,
-            _state: &mut Self::State,
-        ) -> Result<(), ActorProcessingErr> {
-            if let ListenerMsg::AudioSingle(bytes, reply) = message {
-                let value = i16::from_le_bytes([bytes[0], bytes[1]]);
-                let _ = self.0.send(value);
-                let _ = reply.send(ListenerAudioResult::Accepted);
-            }
-            Ok(())
-        }
     }
 
     struct RecorderProbe(tokio::sync::mpsc::UnboundedSender<ProbeEvent>);
 
     struct BackpressuredRecorderProbe;
-
-    struct BackpressuredListenerProbe(tokio::sync::mpsc::UnboundedSender<ProbeEvent>);
-
-    struct StuckListenerProbe;
-
-    #[ractor::async_trait]
-    impl Actor for BackpressuredListenerProbe {
-        type Msg = ListenerMsg;
-        type State = ();
-        type Arguments = ();
-
-        async fn pre_start(
-            &self,
-            _myself: ActorRef<Self::Msg>,
-            _args: Self::Arguments,
-        ) -> Result<Self::State, ActorProcessingErr> {
-            Ok(())
-        }
-
-        async fn handle(
-            &self,
-            _myself: ActorRef<Self::Msg>,
-            message: Self::Msg,
-            _state: &mut Self::State,
-        ) -> Result<(), ActorProcessingErr> {
-            match message {
-                ListenerMsg::AudioSingle(_, reply) | ListenerMsg::AudioDual(_, _, reply) => {
-                    let _ = reply.send(ListenerAudioResult::Backpressured);
-                }
-                ListenerMsg::StreamEnded => {
-                    let _ = self.0.send(ProbeEvent::ListenerControl);
-                }
-                _ => {}
-            }
-            Ok(())
-        }
-
-        async fn post_stop(
-            &self,
-            _myself: ActorRef<Self::Msg>,
-            _state: &mut Self::State,
-        ) -> Result<(), ActorProcessingErr> {
-            let _ = self.0.send(ProbeEvent::ListenerStopped);
-            Ok(())
-        }
-    }
-
-    #[ractor::async_trait]
-    impl Actor for StuckListenerProbe {
-        type Msg = ListenerMsg;
-        type State = ();
-        type Arguments = ();
-
-        async fn pre_start(
-            &self,
-            _myself: ActorRef<Self::Msg>,
-            _args: Self::Arguments,
-        ) -> Result<Self::State, ActorProcessingErr> {
-            Ok(())
-        }
-
-        async fn handle(
-            &self,
-            _myself: ActorRef<Self::Msg>,
-            message: Self::Msg,
-            _state: &mut Self::State,
-        ) -> Result<(), ActorProcessingErr> {
-            match message {
-                ListenerMsg::AudioSingle(_, reply) | ListenerMsg::AudioDual(_, _, reply) => {
-                    let reply = reply;
-                    std::future::pending::<()>().await;
-                    drop(reply);
-                }
-                _ => {}
-            }
-            Ok(())
-        }
-    }
 
     #[ractor::async_trait]
     impl Actor for RecorderProbe {
@@ -1094,7 +595,6 @@ mod tests {
                 .dispatch_frame(
                     source_frame_with_speaker_value(value),
                     ChannelMode::SpeakerOnly,
-                    &ListenerRouting::Dropped,
                     Some(&recorder),
                 )
                 .await
@@ -1144,247 +644,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn buffered_audio_is_delivered_before_new_audio() {
-        let mut pipeline = test_pipeline();
-
-        for value in [0.1, 0.2] {
-            pipeline
-                .dispatch_frame(
-                    source_frame_with_speaker_value(value),
-                    ChannelMode::SpeakerOnly,
-                    &ListenerRouting::Buffering,
-                    None,
-                )
-                .await
-                .unwrap();
-        }
-
-        let (probe_tx, mut probe_rx) = tokio::sync::mpsc::unbounded_channel();
-        let (listener_ref, handle) = Actor::spawn(None, OrderingListenerProbe(probe_tx), ())
-            .await
-            .unwrap();
-        let routing = ListenerRouting::Attached(listener_ref);
-        pipeline.on_listener_routing_changed(&routing);
-        pipeline
-            .dispatch_frame(
-                source_frame_with_speaker_value(0.3),
-                ChannelMode::SpeakerOnly,
-                &routing,
-                None,
-            )
-            .await
-            .unwrap();
-
-        let mut values = Vec::new();
-        for _ in 0..3 {
-            values.push(
-                tokio::time::timeout(std::time::Duration::from_secs(1), probe_rx.recv())
-                    .await
-                    .unwrap()
-                    .unwrap(),
-            );
-        }
-        assert!(values[0] < values[1] && values[1] < values[2]);
-
-        handle.abort();
-    }
-
-    #[tokio::test]
-    async fn listener_reconnect_replays_old_audio_before_new_audio() {
-        let mut pipeline = test_pipeline();
-        let (old_probe_tx, _old_probe_rx) = tokio::sync::mpsc::unbounded_channel();
-        let (old_listener, old_handle) =
-            Actor::spawn(None, BackpressuredListenerProbe(old_probe_tx), ())
-                .await
-                .unwrap();
-        let old_routing = ListenerRouting::Attached(old_listener);
-
-        for value in [0.1, 0.2] {
-            pipeline
-                .dispatch_frame(
-                    source_frame_with_speaker_value(value),
-                    ChannelMode::SpeakerOnly,
-                    &old_routing,
-                    None,
-                )
-                .await
-                .unwrap();
-        }
-        tokio::task::yield_now().await;
-
-        let replay = pipeline.prepare_listener_refresh();
-        assert!(replay.duration_secs > 0.0);
-
-        let (new_probe_tx, mut new_probe_rx) = tokio::sync::mpsc::unbounded_channel();
-        let (new_listener, new_handle) =
-            Actor::spawn(None, OrderingListenerProbe(new_probe_tx), ())
-                .await
-                .unwrap();
-        let new_routing = ListenerRouting::Attached(new_listener);
-        pipeline.on_listener_routing_changed(&new_routing);
-        pipeline
-            .dispatch_frame(
-                source_frame_with_speaker_value(0.3),
-                ChannelMode::SpeakerOnly,
-                &new_routing,
-                None,
-            )
-            .await
-            .unwrap();
-
-        let mut values = Vec::new();
-        for _ in 0..3 {
-            values.push(
-                tokio::time::timeout(std::time::Duration::from_secs(1), new_probe_rx.recv())
-                    .await
-                    .unwrap()
-                    .unwrap(),
-            );
-        }
-        assert!(values[0] < values[1] && values[1] < values[2]);
-
-        old_handle.abort();
-        new_handle.abort();
-    }
-
-    #[tokio::test]
-    async fn listener_backpressure_stays_bounded_without_blocking_control_messages() {
-        let mut pipeline = test_pipeline();
-        let (probe_tx, mut probe_rx) = tokio::sync::mpsc::unbounded_channel();
-        let (listener_ref, handle) = Actor::spawn(None, BackpressuredListenerProbe(probe_tx), ())
-            .await
-            .unwrap();
-        let routing = ListenerRouting::Attached(listener_ref.clone());
-
-        for _ in 0..(LISTENER_DISPATCH_CAPACITY + MAX_BUFFER_CHUNKS + 100) {
-            pipeline
-                .dispatch_frame(
-                    source_frame(false),
-                    ChannelMode::MicAndSpeaker,
-                    &routing,
-                    None,
-                )
-                .await
-                .unwrap();
-        }
-
-        assert_eq!(pipeline.audio_buffer.len(), MAX_BUFFER_CHUNKS);
-
-        listener_ref.cast(ListenerMsg::StreamEnded).unwrap();
-        let event = tokio::time::timeout(std::time::Duration::from_secs(1), probe_rx.recv())
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(matches!(event, ProbeEvent::ListenerControl));
-
-        handle.abort();
-    }
-
-    #[tokio::test]
-    async fn listener_ack_timeout_terminates_stuck_actor() {
-        let mut pipeline = test_pipeline();
-        let (listener_ref, handle) = Actor::spawn(None, StuckListenerProbe, ()).await.unwrap();
-        let routing = ListenerRouting::Attached(listener_ref);
-
-        pipeline
-            .dispatch_frame(
-                source_frame(false),
-                ChannelMode::MicAndSpeaker,
-                &routing,
-                None,
-            )
-            .await
-            .unwrap();
-
-        tokio::time::timeout(LISTENER_AUDIO_ACK_TIMEOUT + Duration::from_secs(1), handle)
-            .await
-            .expect("stuck listener should be terminated after its acknowledgement timeout")
-            .unwrap();
-    }
-
-    #[tokio::test]
-    async fn repeated_listener_backpressure_terminates_actor_and_preserves_replay() {
-        let mut pipeline = test_pipeline();
-        let (probe_tx, mut probe_rx) = tokio::sync::mpsc::unbounded_channel();
-        let (listener_ref, handle) = Actor::spawn(None, BackpressuredListenerProbe(probe_tx), ())
-            .await
-            .unwrap();
-        let routing = ListenerRouting::Attached(listener_ref);
-
-        pipeline
-            .dispatch_frame(
-                source_frame(false),
-                ChannelMode::MicAndSpeaker,
-                &routing,
-                None,
-            )
-            .await
-            .unwrap();
-
-        tokio::time::timeout(
-            LISTENER_BACKPRESSURE_TIMEOUT + Duration::from_secs(1),
-            handle,
-        )
-        .await
-        .expect("listener should be terminated after sustained backpressure")
-        .unwrap();
-
-        let event = tokio::time::timeout(Duration::from_secs(1), probe_rx.recv())
-            .await
-            .expect("listener post_stop should complete")
-            .expect("listener post_stop event");
-        assert!(matches!(event, ProbeEvent::ListenerStopped));
-
-        let replay = pipeline.prepare_listener_refresh();
-        assert!(replay.duration_secs > 0.0);
-        assert_eq!(pipeline.audio_buffer.len(), 1);
-    }
-
-    #[tokio::test]
-    async fn dropped_listener_clears_backlog_and_stops_future_buffering() {
-        let mut pipeline = test_pipeline();
-
-        pipeline
-            .dispatch_frame(
-                source_frame(false),
-                ChannelMode::MicAndSpeaker,
-                &ListenerRouting::Buffering,
-                None,
-            )
-            .await
-            .unwrap();
-        assert_eq!(pipeline.audio_buffer.len(), 1);
-
-        pipeline.on_listener_routing_changed(&ListenerRouting::Dropped);
-        assert!(pipeline.audio_buffer.is_empty());
-
-        let (probe_tx, mut probe_rx) = tokio::sync::mpsc::unbounded_channel();
-        let (listener_ref, handle) = Actor::spawn(None, ListenerProbe(probe_tx), ())
-            .await
-            .unwrap();
-
-        pipeline.on_listener_routing_changed(&ListenerRouting::Attached(listener_ref));
-
-        pipeline
-            .dispatch_frame(
-                source_frame(false),
-                ChannelMode::MicAndSpeaker,
-                &ListenerRouting::Dropped,
-                None,
-            )
-            .await
-            .unwrap();
-
-        assert!(
-            tokio::time::timeout(std::time::Duration::from_millis(200), probe_rx.recv())
-                .await
-                .is_err()
-        );
-
-        handle.abort();
-    }
-
-    #[tokio::test]
     async fn recorder_receives_audio_from_explicit_sink() {
         let mut pipeline = test_pipeline();
 
@@ -1397,7 +656,6 @@ mod tests {
             .dispatch_frame(
                 source_frame(false),
                 ChannelMode::MicAndSpeaker,
-                &ListenerRouting::Dropped,
                 Some(&recorder_ref),
             )
             .await
@@ -1413,20 +671,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn recorder_backpressure_does_not_block_live_audio() {
+    async fn recorder_backpressure_does_not_block_capture() {
         let mut pipeline = test_pipeline();
         let (recorder, recorder_task) = Actor::spawn(None, BackpressuredRecorderProbe, ())
             .await
             .unwrap();
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let (listener, listener_task) = Actor::spawn(None, ListenerProbe(tx), ()).await.unwrap();
         for _ in 0..10 {
             assert_eq!(
                 pipeline
                     .dispatch_frame(
                         source_frame(false),
                         ChannelMode::MicAndSpeaker,
-                        &ListenerRouting::Attached(listener.clone()),
                         Some(&recorder)
                     )
                     .await
@@ -1434,19 +689,10 @@ mod tests {
                 DispatchFrameResult::Complete
             );
         }
-        for _ in 0..10 {
-            assert!(matches!(
-                tokio::time::timeout(Duration::from_secs(1), rx.recv())
-                    .await
-                    .unwrap(),
-                Some(ProbeEvent::ListenerDual)
-            ));
-        }
         tokio::time::timeout(RECORDER_BACKPRESSURE_TIMEOUT * 2, recorder_task)
             .await
             .unwrap()
             .unwrap();
-        listener_task.abort();
     }
 
     #[tokio::test]
@@ -1462,7 +708,6 @@ mod tests {
                 .dispatch_frame(
                     source_frame_with_speaker_value(value),
                     ChannelMode::SpeakerOnly,
-                    &ListenerRouting::Dropped,
                     Some(&recorder),
                 )
                 .await

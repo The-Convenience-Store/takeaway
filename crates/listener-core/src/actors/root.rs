@@ -612,7 +612,6 @@ async fn start_session_impl(
             app_dir,
             started_at_instant: Instant::now(),
             started_at_system: SystemTime::now(),
-            live_transcript: Default::default(),
         };
 
         match spawn_linked_session_supervisor(ctx, myself.get_cell()).await {

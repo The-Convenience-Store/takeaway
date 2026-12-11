@@ -15,7 +15,7 @@ use tracing::Instrument;
 use crate::{
     ListenerRuntime, SessionErrorEvent, SessionProgressEvent,
     actors::session::session_span,
-    actors::{ChannelMode, ListenerMsg, RecMsg},
+    actors::{ChannelMode, RecMsg},
 };
 use takeaway_audio::{AudioProvider, CaptureChannel, CaptureFrame};
 
@@ -29,10 +29,7 @@ pub enum SourceMsg {
     SetMicMute(bool),
     GetMicMute(RpcReplyPort<bool>),
     GetMicDevice(RpcReplyPort<Option<String>>),
-    GetMicIsolated(RpcReplyPort<bool>),
     GetCaptureHealth(RpcReplyPort<CaptureHealth>),
-    PrepareListenerRefresh(RpcReplyPort<ListenerRefreshReplay>),
-    SetListenerRouting(ListenerRouting),
     SetRecorder(Option<ActorRef<RecMsg>>),
     CaptureFramesReady,
     CaptureReady,
@@ -46,7 +43,6 @@ pub enum SourceMsg {
 }
 
 #[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct CaptureHealth {
     pub mic: Option<bool>,
     pub speaker: Option<bool>,
@@ -59,25 +55,12 @@ pub struct SourceFrame {
     pub captured: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ListenerRefreshReplay {
-    pub duration_secs: f64,
-}
-
-#[derive(Clone)]
-pub enum ListenerRouting {
-    Buffering,
-    Attached(ActorRef<ListenerMsg>),
-    Dropped,
-}
-
 pub struct SourceArgs {
     pub mic_device: Option<String>,
     pub onboarding: bool,
     pub runtime: Arc<dyn ListenerRuntime>,
     pub audio: Arc<dyn AudioProvider>,
     pub session_id: String,
-    pub listener_routing: ListenerRouting,
     pub recorder: Option<ActorRef<RecMsg>>,
 }
 
@@ -104,7 +87,6 @@ pub struct SourceState {
     last_frame: Option<std::time::Instant>,
     pub(super) current_mode: ChannelMode,
     pub(super) pipeline: Pipeline,
-    pub(super) listener_routing: ListenerRouting,
     pub(super) recorder: Option<ActorRef<RecMsg>>,
     _device_watcher: Option<DeviceChangeWatcher>,
     _silence_stream_tx: Option<std::sync::mpsc::Sender<()>>,
@@ -197,7 +179,7 @@ fn headphone_only_output() -> bool {
 }
 
 // The same mic-isolation verdict `start_source_loop` emits as `MicIsolated`, recomputed
-// for callers that need it without a running source (e.g. listener spawn).
+// when the source restarts capture.
 pub(crate) fn mic_isolated(mic_device: &Option<String>, audio: &dyn AudioProvider) -> bool {
     let mic_swapped =
         mic_device.is_none() && stream::active_mic_device(mic_device.clone(), audio).is_some();
@@ -262,12 +244,6 @@ fn emit_mic_isolation(st: &SourceState) {
         session_id: st.session_id.clone(),
         value: st.capture_mic_isolated,
     });
-    if let Some(session) =
-        ractor::registry::where_is(crate::actors::session_supervisor_name(&st.session_id))
-    {
-        let session: ActorRef<crate::actors::SessionMsg> = session.into();
-        let _ = session.cast(crate::actors::SessionMsg::SourceRoutingChanged);
-    }
 }
 
 fn emit_channel_status(st: &SourceState, error: String) {
@@ -333,7 +309,6 @@ impl Actor for SourceActor {
                 last_frame: None,
                 current_mode: ChannelMode::MicAndSpeaker,
                 pipeline,
-                listener_routing: args.listener_routing,
                 recorder: args.recorder,
             };
 
@@ -372,23 +347,8 @@ impl Actor for SourceActor {
                         let _ = reply.send(capturing_mic_device(st));
                     }
                 }
-                SourceMsg::GetMicIsolated(reply) => {
-                    let _ = reply.send(st.capture_mic_isolated);
-                }
                 SourceMsg::GetCaptureHealth(reply) => {
                     let _ = reply.send(st.capture_health);
-                }
-                SourceMsg::PrepareListenerRefresh(reply) => {
-                    st.listener_routing = ListenerRouting::Buffering;
-                    let replay = st.pipeline.prepare_listener_refresh();
-                    if !reply.is_closed() {
-                        let _ = reply.send(replay);
-                    }
-                }
-                SourceMsg::SetListenerRouting(routing) => {
-                    st.listener_routing = routing;
-                    st.pipeline
-                        .on_listener_routing_changed(&st.listener_routing);
                 }
                 SourceMsg::SetRecorder(recorder) => {
                     st.recorder = recorder;
@@ -525,12 +485,7 @@ impl Actor for SourceActor {
                             }
                         }
                         st.pipeline
-                            .dispatch_frame(
-                                frame,
-                                st.current_mode,
-                                &st.listener_routing,
-                                st.recorder.as_ref(),
-                            )
+                            .dispatch_frame(frame, st.current_mode, st.recorder.as_ref())
                             .await
                             .map_err(std::io::Error::other)?;
                     }
@@ -607,7 +562,6 @@ mod tests {
     use super::*;
     use crate::{
         SessionDataEvent, SessionLifecycleEvent, SessionProgressEvent,
-        actors::source::ListenerRouting,
         actors::{RecMsg, RecorderEnqueueResult},
     };
     use takeaway_audio::{CaptureConfig, CaptureEvent, CaptureFrame, CaptureStream, Error};
@@ -815,7 +769,6 @@ mod tests {
                 }),
                 audio: audio.clone(),
                 session_id: "test-session".to_string(),
-                listener_routing: ListenerRouting::Dropped,
                 recorder: None,
             },
         )
@@ -870,7 +823,6 @@ mod tests {
                     output_tx: None,
                 }),
                 session_id: "no-frames".into(),
-                listener_routing: ListenerRouting::Dropped,
                 recorder: None,
             },
         )
@@ -914,7 +866,6 @@ mod tests {
                     output_tx: None,
                 }),
                 session_id: "paused".into(),
-                listener_routing: ListenerRouting::Dropped,
                 recorder: None,
             },
         )
@@ -1011,7 +962,6 @@ mod tests {
                     output_tx: Some(output_tx),
                 }),
                 session_id: "output-change".into(),
-                listener_routing: ListenerRouting::Dropped,
                 recorder: None,
             },
         )
@@ -1072,7 +1022,6 @@ mod tests {
                 }),
                 audio,
                 session_id: "finite-stream".to_string(),
-                listener_routing: ListenerRouting::Dropped,
                 recorder: None,
             },
         )
@@ -1099,7 +1048,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn microphone_failure_still_saves_and_transcribes_system_audio() {
+    async fn microphone_failure_still_saves_system_audio() {
         let _writer_slots = crate::actors::recorder::reserve_test_writer_slots(1).await;
         let dir = tempfile::tempdir().unwrap();
         let (progress_tx, mut progress_rx) = mpsc::unbounded_channel();
@@ -1135,8 +1084,8 @@ mod tests {
         })
         .await
         .unwrap();
-        let (live_tx, mut live_rx) = mpsc::unbounded_channel();
-        let (listener, listener_handle) = Actor::spawn(None, AudioListenerProbe(live_tx), ())
+        let (written_tx, mut written_rx) = mpsc::unbounded_channel();
+        let (tap, tap_handle) = Actor::spawn(None, RecorderTap(recorder.clone(), written_tx), ())
             .await
             .unwrap();
         let (capture_tx, _capture_rx) = mpsc::unbounded_channel();
@@ -1158,13 +1107,12 @@ mod tests {
                     output_tx: None,
                 }),
                 session_id: "partial-audio".into(),
-                listener_routing: ListenerRouting::Attached(listener.clone()),
-                recorder: Some(recorder.clone()),
+                recorder: Some(tap.clone()),
             },
         )
         .await
         .unwrap();
-        let (live_mic, live_speaker) = tokio::time::timeout(Duration::from_secs(3), live_rx.recv())
+        tokio::time::timeout(Duration::from_secs(3), written_rx.recv())
             .await
             .unwrap()
             .unwrap();
@@ -1175,15 +1123,6 @@ mod tests {
             }
         };
         assert_eq!(ready_device, None);
-        assert_eq!(live_mic.len(), 32_000);
-        assert!(live_mic.iter().all(|byte| *byte == 0));
-        let expected_speaker = (0..16_000)
-            .map(|i| (i as f32 * 440.0 * std::f32::consts::TAU / 16_000.0).sin() * 0.25)
-            .collect::<Vec<_>>();
-        assert_eq!(
-            live_speaker,
-            takeaway_audio_utils::f32_to_i16_bytes(expected_speaker.into_iter())
-        );
         let health = source
             .call(SourceMsg::GetCaptureHealth, Some(Duration::from_secs(1)))
             .await
@@ -1201,8 +1140,8 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        listener.stop(None);
-        listener_handle.await.unwrap();
+        tap.stop(None);
+        tap_handle.await.unwrap();
         recorder.stop(None);
         tokio::time::timeout(Duration::from_secs(3), recorder_handle)
             .await
@@ -1232,11 +1171,11 @@ mod tests {
         assert!(mic_energy < speaker_energy * 0.01);
     }
 
-    struct AudioListenerProbe(mpsc::UnboundedSender<(bytes::Bytes, bytes::Bytes)>);
+    struct RecorderTap(ActorRef<RecMsg>, mpsc::UnboundedSender<()>);
 
     #[ractor::async_trait]
-    impl Actor for AudioListenerProbe {
-        type Msg = ListenerMsg;
+    impl Actor for RecorderTap {
+        type Msg = RecMsg;
         type State = ();
         type Arguments = ();
 
@@ -1254,10 +1193,8 @@ mod tests {
             msg: Self::Msg,
             _state: &mut (),
         ) -> Result<(), ActorProcessingErr> {
-            if let ListenerMsg::AudioDual(mic, speaker, reply) = msg {
-                self.0.send((mic, speaker)).unwrap();
-                let _ = reply.send(crate::actors::ListenerAudioResult::Accepted);
-            }
+            self.0.cast(msg)?;
+            let _ = self.1.send(());
             Ok(())
         }
     }
@@ -1346,7 +1283,6 @@ mod tests {
                             }),
                             audio,
                             session_id: "span-test".to_string(),
-                            listener_routing: ListenerRouting::Dropped,
                             recorder: Some(recorder.clone()),
                         },
                     )

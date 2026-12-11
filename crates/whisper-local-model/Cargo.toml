@@ -7,6 +7,5 @@ publish = false
 
 [dependencies]
 serde = { workspace = true, features = ["derive"] }
-specta = { workspace = true, features = ["derive"] }
 strum = { workspace = true, features = ["derive"] }
 takeaway-language = { workspace = true }

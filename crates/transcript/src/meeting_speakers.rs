@@ -43,9 +43,7 @@ const MAX_ROSTER_ROWS: usize = 500;
 const MAX_PARTICIPANTS: usize = 2_000;
 const MAX_TEXT_CHARS: usize = 200;
 
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, specta::Type,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MeetingEvidencePlatform {
     GoogleMeet,
@@ -67,7 +65,7 @@ impl From<CallPlatform> for MeetingEvidencePlatform {
 
 /// Capture time in which nothing a reader reported holds: a pause, a lost read, a silent reader.
 /// `end_ms` is absent while it is still open.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MeetingEvidenceGap {
     pub start_ms: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -75,7 +73,7 @@ pub struct MeetingEvidenceGap {
 }
 
 /// One participant as the app identified them. Equal display names stay distinct by `id`.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MeetingEvidenceParticipant {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -85,7 +83,7 @@ pub struct MeetingEvidenceParticipant {
 }
 
 /// Who the app showed from `at_ms` until the next roster (indices into `participants`).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MeetingRosterEvidence {
     pub at_ms: i64,
     pub participants: Vec<u32>,
@@ -98,7 +96,7 @@ pub struct MeetingRosterEvidence {
 }
 
 /// Whom the app showed speaking from `at_ms` until the next cue; absent means nobody.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MeetingCueEvidence {
     pub at_ms: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -106,7 +104,7 @@ pub struct MeetingCueEvidence {
 }
 
 /// What one reader reported, compacted: unchanged rosters and cues are not repeated.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MeetingEvidenceTrack {
     pub platform: MeetingEvidencePlatform,
     #[serde(default)]
@@ -121,7 +119,7 @@ pub struct MeetingEvidenceTrack {
 }
 
 /// One capture's platform evidence. The browser extension's track wins over the helper's.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MeetingSpeakerEvidence {
     pub capture_id: String,
     pub started_at_ms: i64,

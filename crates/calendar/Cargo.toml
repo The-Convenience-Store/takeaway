@@ -5,11 +5,8 @@ edition = "2024"
 license.workspace = true
 publish = false
 
-[features]
-specta = ["dep:specta"]
-
 [dependencies]
-takeaway-apple-calendar = { workspace = true, features = ["specta"] }
+takeaway-apple-calendar = { workspace = true }
 takeaway-calendar-interface = { workspace = true }
 
 chrono = { workspace = true, features = ["serde"] }
@@ -17,5 +14,4 @@ chrono-tz = { workspace = true }
 regex = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-specta = { workspace = true, features = ["chrono"], optional = true }
 thiserror = { workspace = true }

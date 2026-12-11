@@ -9,7 +9,6 @@ publish = false
 askama = { workspace = true }
 minijinja = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
-specta = { workspace = true, features = ["derive"] }
 takeaway-askama-utils = { workspace = true }
 thiserror = { workspace = true }
 

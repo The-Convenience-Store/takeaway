@@ -8,4 +8,3 @@ publish = false
 [dependencies]
 chrono = { workspace = true, features = ["serde"] }
 serde = { workspace = true, features = ["derive"] }
-specta = { workspace = true, features = ["derive", "chrono"] }

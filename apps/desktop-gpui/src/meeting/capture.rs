@@ -79,8 +79,6 @@ pub struct CaptureUpdate {
     pub health: Health,
     /// A non-channel audio error interrupted capture.
     pub audio_interrupted: bool,
-    pub requested_live: Option<bool>,
-    pub live_active: Option<bool>,
     pub degraded: Option<DegradedError>,
     pub stalled: bool,
     pub provider: Arc<str>,
@@ -333,8 +331,6 @@ struct ActiveCapture {
     batch: bool,
     health: Health,
     audio_interrupted: bool,
-    requested_live: Option<bool>,
-    live_active: Option<bool>,
     degraded: Option<DegradedError>,
 }
 
@@ -371,8 +367,6 @@ impl ActiveCapture {
             batch: false,
             health: Health::default(),
             audio_interrupted: false,
-            requested_live: None,
-            live_active: None,
             degraded: None,
         }
     }
@@ -394,7 +388,6 @@ impl ActiveCapture {
 
     fn apply_active_event(
         &mut self,
-        requested_transcription_mode: TranscriptionMode,
         current_transcription_mode: TranscriptionMode,
         error: Option<DegradedError>,
         update_status: bool,
@@ -402,8 +395,6 @@ impl ActiveCapture {
         if update_status {
             self.status = "Listening…".into();
         }
-        self.requested_live = Some(requested_transcription_mode == TranscriptionMode::Live);
-        self.live_active = Some(current_transcription_mode == TranscriptionMode::Live);
         self.degraded = error.clone();
         self.batch = current_transcription_mode == TranscriptionMode::Batch;
         if self.batch {
@@ -424,8 +415,6 @@ struct FinishSnapshot {
     duration_seconds: u64,
     provider: Arc<str>,
     batch: bool,
-    live_active: bool,
-    requested_live: bool,
     repair: RepairContext,
     audio_locks: super::retention::SessionAudioLocks,
 }
@@ -547,7 +536,6 @@ impl Lifecycle {
         &mut self,
         session_id: &str,
         capture_id: Option<&str>,
-        requested_transcription_mode: TranscriptionMode,
         current_transcription_mode: TranscriptionMode,
         error: Option<DegradedError>,
     ) -> bool {
@@ -556,31 +544,16 @@ impl Lifecycle {
                 let Self::Starting(mut active) = std::mem::take(self) else {
                     unreachable!();
                 };
-                active.apply_active_event(
-                    requested_transcription_mode,
-                    current_transcription_mode,
-                    error,
-                    true,
-                );
+                active.apply_active_event(current_transcription_mode, error, true);
                 *self = Self::Listening(active);
                 true
             }
             Self::Listening(active) if active.matches(session_id, capture_id) => {
-                active.apply_active_event(
-                    requested_transcription_mode,
-                    current_transcription_mode,
-                    error,
-                    true,
-                );
+                active.apply_active_event(current_transcription_mode, error, true);
                 true
             }
             Self::Finalizing(active) if active.matches(session_id, capture_id) => {
-                active.apply_active_event(
-                    requested_transcription_mode,
-                    current_transcription_mode,
-                    error,
-                    false,
-                );
+                active.apply_active_event(current_transcription_mode, error, false);
                 true
             }
             _ => false,
@@ -636,8 +609,6 @@ impl Lifecycle {
             duration_seconds: active.capture_start.elapsed().as_secs(),
             provider: active.provider.clone(),
             batch: active.batch,
-            live_active: active.live_active == Some(true),
-            requested_live: active.requested_live == Some(true),
             repair: active.repair.clone(),
             audio_locks: active.activity.session_audio_locks(),
         })
@@ -1161,7 +1132,7 @@ mod callback_tests {
                 retain_audio: Some(true),
                 languages: Vec::new(),
                 onboarding: false,
-                transcription_mode: TranscriptionMode::Live,
+                transcription_mode: TranscriptionMode::Batch,
                 model: "fixture".into(),
                 base_url: String::new(),
                 api_key: String::new(),
@@ -2730,8 +2701,8 @@ mod callback_tests {
                 &storage,
                 SessionLifecycleEvent::Active {
                     session_id: session_id.clone(),
-                    requested_transcription_mode: TranscriptionMode::Live,
-                    current_transcription_mode: TranscriptionMode::Live,
+                    requested_transcription_mode: TranscriptionMode::Batch,
+                    current_transcription_mode: TranscriptionMode::Batch,
                     error: None,
                 },
                 candidate_id,
@@ -3318,7 +3289,7 @@ mod callback_tests {
             &storage,
             SessionLifecycleEvent::Active {
                 session_id: repaired_session.0.to_string(),
-                requested_transcription_mode: TranscriptionMode::Live,
+                requested_transcription_mode: TranscriptionMode::Batch,
                 current_transcription_mode: TranscriptionMode::Batch,
                 error: Some(DegradedError::ConnectionTimeout),
             },
@@ -3332,7 +3303,6 @@ mod callback_tests {
             let active = guard.lifecycle.active().unwrap();
             assert_eq!(active.status.as_ref(), "Finalizing transcript…");
             assert!(active.batch);
-            assert_eq!(active.live_active, Some(false));
             assert!(matches!(
                 active.degraded,
                 Some(DegradedError::ConnectionTimeout)
@@ -3411,7 +3381,7 @@ mod callback_tests {
             &storage,
             SessionLifecycleEvent::Active {
                 session_id: preserved_session.0.to_string(),
-                requested_transcription_mode: TranscriptionMode::Live,
+                requested_transcription_mode: TranscriptionMode::Batch,
                 current_transcription_mode: TranscriptionMode::Batch,
                 error: Some(DegradedError::ConnectionTimeout),
             },
@@ -4682,8 +4652,6 @@ impl CaptureService {
                 resync,
                 health: Health::default(),
                 audio_interrupted: false,
-                requested_live: None,
-                live_active: None,
                 degraded: None,
                 stalled: false,
                 provider: "".into(),
@@ -4699,8 +4667,6 @@ impl CaptureService {
                 resync,
                 health: Health::default(),
                 audio_interrupted: false,
-                requested_live: None,
-                live_active: None,
                 degraded: None,
                 stalled: false,
                 provider: "".into(),
@@ -4720,8 +4686,6 @@ impl CaptureService {
                 resync,
                 health: Health::default(),
                 audio_interrupted: false,
-                requested_live: None,
-                live_active: None,
                 degraded: None,
                 stalled: false,
                 provider: "".into(),
@@ -4737,8 +4701,6 @@ impl CaptureService {
                 resync,
                 health: Health::default(),
                 audio_interrupted: false,
-                requested_live: None,
-                live_active: None,
                 degraded: None,
                 stalled: false,
                 provider: "".into(),
@@ -4764,8 +4726,6 @@ impl CaptureService {
                     resync,
                     health: active.health,
                     audio_interrupted: active.audio_interrupted,
-                    requested_live: active.requested_live,
-                    live_active: active.live_active,
                     degraded: active.degraded.clone(),
                     stalled,
                     provider: active.provider.clone(),
@@ -5775,14 +5735,12 @@ async fn handle_lifecycle(
         SessionLifecycleEvent::Active {
             session_id,
             error,
-            requested_transcription_mode,
             current_transcription_mode,
         } => {
             let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
             if state.lifecycle.on_active_event(
                 &session_id,
                 capture_id.as_deref(),
-                requested_transcription_mode,
                 current_transcription_mode,
                 error,
             ) {
@@ -5824,7 +5782,6 @@ fn emit_capture_finish_events(
     transcription_requested: bool,
     provider: &str,
     batch: bool,
-    live_active: bool,
     error: Option<(&'static str, &str)>,
 ) {
     crate::telemetry::track(
@@ -5842,8 +5799,6 @@ fn emit_capture_finish_events(
                     "transcription_completed",
                     &[("mode", json!("batch")), ("provider", json!(provider))],
                 );
-            } else if live_active || transcription_requested {
-                crate::telemetry::track("transcription_completed", &[("mode", json!("live"))]);
             }
         }
         Some((stage, message)) => {
@@ -5851,6 +5806,7 @@ fn emit_capture_finish_events(
                 "post_capture"
             } else if batch {
                 "batch"
+            ..
             } else {
                 "live"
             };
@@ -5939,7 +5895,7 @@ async fn finish_inner(
     // inherited batch requests; unfinished inherited chunks stay in the marker for later recovery.
     snapshot.repair.inherited_recovery.cancellation.cancel();
     let session = SessionId(session_id.as_str().into());
-    let transcription_requested = snapshot.live_active || snapshot.requested_live || snapshot.batch;
+    let transcription_requested = snapshot.batch;
     snapshot.retirer.retire().await?;
     let validated_audio = if snapshot.retained
         && let Some(raw_audio_path) = audio_path.as_deref()
@@ -5984,7 +5940,6 @@ async fn finish_inner(
             transcription_requested,
             snapshot.provider.as_ref(),
             snapshot.batch,
-            snapshot.live_active,
             Some(("persist", &error)),
         );
         return Err(failure(error));
@@ -6001,7 +5956,6 @@ async fn finish_inner(
                 transcription_requested,
                 snapshot.provider.as_ref(),
                 snapshot.batch,
-                snapshot.live_active,
                 Some((stage, &error.to_string())),
             );
         }
@@ -6025,7 +5979,6 @@ async fn finish_inner(
             transcription_requested,
             snapshot.provider.as_ref(),
             snapshot.batch,
-            snapshot.live_active,
             Some(("persist", error)),
         );
         return Err(failure(error));
@@ -6073,7 +6026,6 @@ async fn finish_inner(
                 transcription_requested,
                 snapshot.provider.as_ref(),
                 snapshot.batch,
-                snapshot.live_active,
                 Some(("persist", error)),
             );
             return Err(failure(error));
@@ -6147,7 +6099,6 @@ async fn finish_inner(
         transcription_requested,
         snapshot.provider.as_ref(),
         snapshot.batch,
-        snapshot.live_active,
         None,
     );
     Ok(())

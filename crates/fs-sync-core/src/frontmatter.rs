@@ -2,7 +2,7 @@ use std::{collections::HashMap, str::FromStr};
 
 use takeaway_frontmatter::{Document, Error as FrontmatterError};
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ParsedDocument {
     pub frontmatter: HashMap<String, serde_json::Value>,
     pub content: String,

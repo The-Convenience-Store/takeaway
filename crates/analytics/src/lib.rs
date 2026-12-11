@@ -518,7 +518,7 @@ pub trait ToAnalyticsPayload {
     }
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct AnalyticsPayload {
     pub event: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -527,7 +527,7 @@ pub struct AnalyticsPayload {
     pub props: HashMap<String, serde_json::Value>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct AnalyticsGroup {
     pub r#type: String,
     pub key: String,
@@ -535,7 +535,7 @@ pub struct AnalyticsGroup {
     pub properties: HashMap<String, serde_json::Value>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct PropertiesPayload {
     #[serde(default)]
     pub set: HashMap<String, serde_json::Value>,

@@ -4,10 +4,6 @@ mod error;
 mod error_detection;
 mod http_client;
 mod live;
-#[cfg(feature = "local")]
-mod local_apple_speech_live;
-#[cfg(feature = "local")]
-mod local_soniqo_live;
 pub(crate) mod polling;
 mod providers;
 
@@ -83,16 +79,6 @@ pub(crate) fn log_provider_failure(
         );
     }
 }
-
-#[cfg(feature = "local")]
-pub use local_apple_speech_live::{
-    LocalAppleSpeechLiveClient, LocalAppleSpeechLiveError, LocalAppleSpeechLiveHandle,
-    LocalAppleSpeechLiveStream,
-};
-#[cfg(feature = "local")]
-pub use local_soniqo_live::{
-    LocalSoniqoLiveClient, LocalSoniqoLiveError, LocalSoniqoLiveHandle, LocalSoniqoLiveStream,
-};
 
 pub fn normalize_listen_params(mut params: ListenParams) -> ListenParams {
     params.languages = adapter::normalize_languages(&params.languages);

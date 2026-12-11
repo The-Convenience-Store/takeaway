@@ -332,18 +332,12 @@ impl ProviderServices {
             parsed.query_pairs_mut().append_pair("provider", "nvidia");
             base_url = parsed.into();
         }
-        let mut params = SessionParams {
+        let params = SessionParams {
             session_id: session.0.to_string(),
             retain_audio: Some(retention != Retention::Never),
             languages,
             onboarding: false,
-            transcription_mode: if connection.provider == "local_file"
-                || connection.model == "local-file"
-            {
-                TranscriptionMode::Batch
-            } else {
-                TranscriptionMode::Live
-            },
+            transcription_mode: TranscriptionMode::Batch,
             model: connection.model,
             base_url,
             api_key: connection.api_key,
@@ -355,7 +349,6 @@ impl ProviderServices {
             capture_started_at_ms: None,
             preserve_existing_archive: false,
         };
-        params.transcription_mode = params.effective_transcription_mode();
         Ok(CaptureConfig {
             params,
             provider: connection.provider,

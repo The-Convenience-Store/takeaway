@@ -1,11 +1,11 @@
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
 use takeaway_audio::AudioProvider;
 use takeaway_transcript::IdentityAssignment;
 
-use crate::{ListenerRuntime, LiveTranscriptEngine, TranscriptionMode};
+use crate::{ListenerRuntime, TranscriptionMode};
 
 pub const SESSION_SUPERVISOR_PREFIX: &str = "session_supervisor_";
 
@@ -14,7 +14,6 @@ pub fn session_span(session_id: &str) -> tracing::Span {
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct SessionParams {
     pub session_id: String,
     #[serde(default)]
@@ -51,7 +50,6 @@ pub struct SessionParams {
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct SessionConfigUpdate {
     pub session_id: String,
     pub languages: Vec<takeaway_language::Language>,
@@ -84,16 +82,6 @@ impl SessionParams {
             &self.languages,
         )
     }
-
-    pub fn uses_local_soniqo_live_model(&self) -> bool {
-        takeaway_transcribe_soniqo::local_model_from_request(&self.base_url, &self.model)
-            .is_some_and(|model| model.supports_live())
-    }
-
-    pub fn uses_local_apple_speech_live_model(&self) -> bool {
-        takeaway_transcribe_speechanalyzer::local_model_from_request(&self.base_url, &self.model)
-            .is_some_and(|model| model.supports_live())
-    }
 }
 
 #[derive(Clone)]
@@ -106,12 +94,7 @@ pub struct SessionContext {
     pub app_dir: PathBuf,
     pub started_at_instant: Instant,
     pub started_at_system: SystemTime,
-    /// The live transcript outlives any one listener: a reconnecting listener resumes it so the
-    /// audio it replays cannot finalize words twice and segments continue across the gap.
-    pub live_transcript: SharedLiveTranscript,
 }
-
-pub type SharedLiveTranscript = Arc<Mutex<Option<LiveTranscriptEngine>>>;
 
 pub fn session_supervisor_name(session_id: &str) -> String {
     format!("{}{}", SESSION_SUPERVISOR_PREFIX, session_id)
@@ -121,77 +104,8 @@ pub fn session_supervisor_name(session_id: &str) -> String {
 mod tests {
     use super::*;
 
-    fn session_params(base_url: &str, model: &str, mode: TranscriptionMode) -> SessionParams {
-        SessionParams {
-            session_id: "session".to_string(),
-            retain_audio: None,
-            languages: vec![],
-            onboarding: false,
-            transcription_mode: mode,
-            model: model.to_string(),
-            base_url: base_url.to_string(),
-            api_key: String::new(),
-            keywords: vec![],
-            mic_device: None,
-            participant_human_ids: vec![],
-            self_human_id: None,
-            speaker_assignments: vec![],
-            capture_started_at_ms: None,
-            preserve_existing_archive: false,
-        }
-    }
-
     #[test]
-    fn every_capture_records_then_transcribes() {
-        for (base_url, model, requested) in [
-            (
-                takeaway_transcribe_soniqo::LOCAL_BASE_URL,
-                "soniqo-parakeet-streaming",
-                TranscriptionMode::Live,
-            ),
-            (
-                "https://api.openai.com/v1",
-                "gpt-live-transcribe",
-                TranscriptionMode::Live,
-            ),
-            (
-                "https://api.deepgram.com/v1",
-                "nova-3",
-                TranscriptionMode::Live,
-            ),
-            (
-                "https://api.soniox.com",
-                "stt-rt-v6",
-                TranscriptionMode::Batch,
-            ),
-        ] {
-            assert_eq!(
-                resolve_transcription_mode(requested, base_url, model, &[]),
-                TranscriptionMode::Batch,
-                "{base_url} {model}"
-            );
-        }
-    }
-
-    #[test]
-    fn uses_local_soniqo_live_model_only_for_streaming_model() {
-        let params = session_params(
-            takeaway_transcribe_soniqo::LOCAL_BASE_URL,
-            "soniqo-parakeet-streaming",
-            TranscriptionMode::Live,
-        );
-        assert!(params.uses_local_soniqo_live_model());
-
-        let params = session_params(
-            takeaway_transcribe_soniqo::LOCAL_BASE_URL,
-            "soniqo-parakeet-batch",
-            TranscriptionMode::Live,
-        );
-        assert!(!params.uses_local_soniqo_live_model());
-    }
-
-    #[test]
-    fn deserializes_missing_transcription_mode_as_live() {
+    fn deserializes_missing_transcription_mode_as_batch() {
         let value = serde_json::json!({
             "session_id": "session",
             "languages": [],
@@ -204,6 +118,6 @@ mod tests {
 
         let params: SessionParams = serde_json::from_value(value).unwrap();
 
-        assert_eq!(params.transcription_mode, TranscriptionMode::Live);
+        assert_eq!(params.transcription_mode, TranscriptionMode::Batch);
     }
 }

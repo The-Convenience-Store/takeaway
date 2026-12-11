@@ -94,7 +94,7 @@ pub fn list_mic_using_apps() -> Result<Vec<InstalledApp>, crate::Error> {
     Ok(apps.into_iter().filter(|app| !is_self_app(app)).collect())
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct InstalledApp {
     pub id: String,
     pub name: String,
