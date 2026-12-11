@@ -11,7 +11,8 @@ use takeaway_transcript::{
 
 pub const MAX_WORDS: usize = 10_000;
 pub const MAX_TEXT: usize = 1_000_000;
-pub const MAX_SNAPSHOT_BYTES: usize = 32 * 1024 * 1024;
+/// About 18 hours of two-channel speech with speaker hints, so a meeting never fills it.
+pub const MAX_SNAPSHOT_BYTES: usize = 128 * 1024 * 1024;
 
 pub fn failure(error: impl std::fmt::Display) -> ServiceError {
     ServiceError::Failed(error.to_string().into())

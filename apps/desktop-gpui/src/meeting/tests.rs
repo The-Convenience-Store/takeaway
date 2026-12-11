@@ -2996,6 +2996,38 @@ async fn interrupted_mock_capture_recovers_through_configured_batch_provider() {
     fixture.close().await;
 }
 
+#[tokio::test]
+async fn an_oversized_transcript_does_not_hide_the_rest_of_the_note() {
+    let fixture = Fixture::new().await;
+    fixture.delta("op-1", delta("w1", "kept", 1_000)).await;
+    fixture
+        .store
+        .fold(fixture.transcript.clone())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    fixture
+        .sql(
+            "INSERT INTO transcripts (id, session_id, started_at_ms, speaker_hints_json) VALUES ('oversized', ?, 2000, printf('%*s', ?, ''))",
+            vec![
+                json!(fixture.session),
+                json!(super::model::MAX_SNAPSHOT_BYTES + 1),
+            ],
+        )
+        .await;
+    let loaded = fixture
+        .store
+        .load(fixture.session.clone(), CancellationToken::new())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(loaded.transcripts.len(), 1);
+    assert_eq!(loaded.transcripts[0].words[0].text.trim(), "kept");
+    fixture.close().await;
+}
+
 impl Fixture {
     async fn new() -> Self {
         let tempdir = tempfile::tempdir().unwrap();

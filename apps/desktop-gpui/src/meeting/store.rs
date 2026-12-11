@@ -117,11 +117,20 @@ impl TranscriptStore {
             let mut entries_meta = Vec::with_capacity(rows.len());
             for row in rows {
                 let id = string(&row, "id")?;
+                let transcript = match load(&services, id.into()).await {
+                    Ok(transcript) => transcript,
+                    // An oversized transcript stays stored; the note's other transcripts still show.
+                    Err(ServiceError::Unsupported(error)) => {
+                        tracing::warn!(transcript_id = id, %error, "skipping oversized transcript");
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
                 entries_meta.push((
                     super::speaker::parse_metadata_self_override(row["metadata_json"].as_str()),
                     !super::speaker::is_imported_source(row["source"].as_str()),
                 ));
-                transcripts.push(load(&services, id.into()).await?);
+                transcripts.push(transcript);
             }
             let self_identity = super::speaker::load_self_identity(&services).await?;
             let speaker_context =
