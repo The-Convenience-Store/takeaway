@@ -206,7 +206,8 @@ describe("tokens", () => {
 describe("sign-out", () => {
   it("reaches the Durable Object in one call and stops transcription", async () => {
     fakeSoniox();
-    const signedOutAt = Math.floor(Date.now() / 1000) + 1;
+    // A minute ahead, so a clock tick mid-test cannot make the token as new as the sign-out.
+    const signedOutAt = Math.floor(Date.now() / 1000) + 60;
     await exports.PlatformHooks.revoke("usr_out", { signedOutAt, sids: [] });
     expect((await transcribe("usr_out")).status).toBe(401);
     expect(
