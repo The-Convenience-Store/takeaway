@@ -84,6 +84,9 @@ async fn rename_row(executor: &DbExecutor, vault: &Path, base: Value, path: &str
     }
     let fs = filesystem(vault);
     let old = base["path"].as_str();
+    if let Some(old) = old.filter(|old| *old != path) {
+        refuse_while_recording(executor, old, "moving").await?;
+    }
     // Read before the files move: a failed read after the rename would skip its rollback.
     let rules = match old.filter(|old| *old != path) {
         Some(old) => series_rules(executor, old, Some(&path)).await?,
@@ -168,6 +171,7 @@ async fn rename_row(executor: &DbExecutor, vault: &Path, base: Value, path: &str
 
 async fn remove(executor: &DbExecutor, vault: &Path, base: Value) -> Result<()> {
     let path = base["path"].as_str().ok_or(ServiceError::Conflict)?;
+    refuse_while_recording(executor, path, "deleting").await?;
     let fs = filesystem(vault);
     let rows = executor
         .execute(
@@ -220,6 +224,25 @@ async fn remove(executor: &DbExecutor, vault: &Path, base: Value) -> Result<()> 
     }
     // Keep material files for recovery of the soft-deleted catalog rows.
     Ok(())
+}
+
+/// A capture's lifecycle marker lives from start until finalization catalogues the audio, which is
+/// written into the note's folder on disk, so no note under `folder` may move while one exists.
+async fn refuse_while_recording(executor: &DbExecutor, folder: &str, action: &str) -> Result<()> {
+    let rows = executor
+        .execute(
+            "SELECT 1 FROM sessions WHERE deleted_at IS NULL AND (folder_path=?1 OR substr(folder_path,1,length(?1)+1) IN (?1 || '/', ?1 || '\\')) AND EXISTS(SELECT 1 FROM app_settings WHERE id='capture_lifecycle_pending:'||sessions.id) LIMIT 1".into(),
+            vec![json!(folder)],
+        )
+        .await
+        .map_err(failure)?;
+    if rows.is_empty() {
+        Ok(())
+    } else {
+        Err(failure(format!(
+            "Stop the recording before {action} this folder."
+        )))
+    }
 }
 
 /// Keeps recurring-meeting filing rules on a renamed folder, or drops them with a deleted one,
@@ -493,6 +516,81 @@ pub fn instructions(runtime: &RuntimeHandle, path: Arc<str>) -> Result<Reply<Arc
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_folder_holding_a_recording_note_cannot_be_renamed_or_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("folders.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        create(&runtime, "Clients/Acme".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let note = runtime
+            .create_note("Live".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let id = note.summary.id.0.to_string();
+        runtime
+            .submit(move |services| async move {
+                transaction(
+                    &services.executor,
+                    vec![
+                        statement(
+                            "UPDATE sessions SET folder_path='Clients/Acme' WHERE id=?".into(),
+                            vec![json!(id)],
+                            Some(1),
+                        ),
+                        statement(
+                            "INSERT INTO app_settings (id, value_json) VALUES (?, '{}')".into(),
+                            vec![json!(format!("capture_lifecycle_pending:{id}"))],
+                            Some(1),
+                        ),
+                    ],
+                )
+                .await
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let renamed = rename(&runtime, "Clients".into(), "Customers".into())
+            .unwrap()
+            .receive()
+            .await;
+        assert!(
+            renamed.as_ref().is_err_and(|error| error
+                .to_string()
+                .contains("Stop the recording before moving this folder.")),
+            "{renamed:?}"
+        );
+        let deleted = delete(&runtime, "Clients".into()).unwrap().receive().await;
+        assert!(
+            deleted.as_ref().is_err_and(|error| error
+                .to_string()
+                .contains("Stop the recording before deleting this folder.")),
+            "{deleted:?}"
+        );
+        // An unrelated folder still renames.
+        create(&runtime, "Archive".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        rename(&runtime, "Archive".into(), "Old".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        runtime.shutdown().await.unwrap();
+    }
 
     #[test]
     fn folder_list_adds_ancestors_and_sorts() {

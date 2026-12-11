@@ -1550,6 +1550,63 @@ mod callback_tests {
     }
 
     #[tokio::test]
+    async fn a_note_moved_before_its_recording_marker_exists_does_not_start() {
+        let _lock = CAPTURE_TEST_LOCK.lock().await;
+        let session_id = format!("s-moved-{}", uuid::Uuid::new_v4());
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("moved.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let insert_id = session_id.clone();
+        runtime
+            .submit(move |services| async move {
+                services
+                    .executor
+                    .execute(
+                        "INSERT INTO sessions (id, title) VALUES (?, 'Moved Note')".into(),
+                        vec![json!(insert_id)],
+                    )
+                    .await
+                    .map(|_| ())
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let sessions = dir.path().join("vault").join("sessions");
+        std::fs::create_dir_all(sessions.join(&session_id)).unwrap();
+        std::fs::create_dir_all(sessions.join("Projects")).unwrap();
+        let capture = CaptureService::spawn(
+            runtime.clone(),
+            Arc::new(takeaway_audio_mock::MockAudio::new(1)),
+            Arc::new(DirStorage(dir.path().to_path_buf())),
+            batch_fixture_resolver(),
+        )
+        .unwrap();
+        let (from, to) = (
+            sessions.join(&session_id),
+            sessions.join("Projects").join(&session_id),
+        );
+        capture.state.lock().unwrap().post_prepare_hook = Some(Box::new(move || {
+            std::fs::rename(from, to).unwrap();
+        }));
+
+        let err = capture
+            .start(SessionId(session_id.as_str().into()))
+            .unwrap()
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert!(err.to_string().contains("moved"), "unexpected error: {err}");
+        let (markers, transcripts) = count_prepared_rows(&runtime, &session_id).await;
+        assert_eq!((markers, transcripts), (0, 0));
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn account_change_after_prepare_cleans_up_pending_marker_and_allows_retry() {
         let _lock = CAPTURE_TEST_LOCK.lock().await;
         let session_id = format!("s-prepare-{}", uuid::Uuid::new_v4());
@@ -4951,6 +5008,20 @@ async fn start(
             .take()
         {
             hook();
+        }
+        // The marker now refuses moves; one that landed before it would leave capture writing
+        // into the note's old folder.
+        let moved = storage
+            .vault_base()
+            .map_err(failure)
+            .and_then(|base| session_directory(&base, &session))
+            .map_or(true, |current| current != directory);
+        if moved {
+            drop(capture_guard);
+            cleanup_prepared_start(runtime, shared, &session, &transcript, previous_marker).await;
+            let error = failure("The note moved while recording was starting. Start it again.");
+            report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+            return Err(error);
         }
         if !meeting_runtime.is_current(capture_guard.identity()) {
             drop(capture_guard);
