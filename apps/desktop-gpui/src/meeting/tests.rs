@@ -3638,7 +3638,29 @@ async fn retention_sweep_deletes_recordings_older_than_the_chosen_policy() {
         std::fs::write(directory.join("audio.mp3"), b"audio").unwrap();
         directory.join("audio.mp3")
     };
-    let (old, new) = (audio(&fixture.session), audio(&fresh));
+    // An old note recorded into again keeps its new recording for the full policy.
+    let resumed = fixture
+        .runtime
+        .create_note("Resumed meeting".into())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap()
+        .summary
+        .id;
+    fixture
+        .sql(
+            "UPDATE sessions SET created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-2 days') WHERE id = ?",
+            vec![json!(resumed)],
+        )
+        .await;
+    fixture
+        .sql(
+            "INSERT INTO transcripts (id, session_id, started_at_ms) VALUES ('resumed', ?, CAST(unixepoch('now') * 1000 AS INTEGER))",
+            vec![json!(resumed)],
+        )
+        .await;
+    let (old, new, recorded) = (audio(&fixture.session), audio(&fresh), audio(&resumed));
     for (policy, kept) in [("oneDay", [false, true]), ("none", [false, true])] {
         fixture.setting("audio_retention", json!(policy)).await;
         super::retention::sweep(
@@ -3650,6 +3672,7 @@ async fn retention_sweep_deletes_recordings_older_than_the_chosen_policy() {
         .unwrap();
         // "Don't save" never deletes audio that hasn't been transcribed yet.
         assert_eq!([old.exists(), new.exists()], kept, "{policy}");
+        assert!(recorded.exists(), "{policy}");
     }
     fixture.close().await;
 }

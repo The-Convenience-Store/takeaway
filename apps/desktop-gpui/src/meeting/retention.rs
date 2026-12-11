@@ -374,7 +374,7 @@ pub(super) enum UnlinkTarget {
 fn retention_session_columns() -> String {
     let exempt_prefix = takeaway_db_app::SESSION_AUDIO_RETENTION_EXEMPT_SETTING_PREFIX;
     format!(
-        "id, CAST(unixepoch(created_at) * 1000 AS INTEGER) AS created_ms, \
+        "id, MAX(CAST(unixepoch(created_at) * 1000 AS INTEGER), COALESCE((SELECT MAX(t.started_at_ms) FROM transcripts t WHERE t.session_id = sessions.id), 0)) AS recorded_ms, \
          EXISTS (SELECT 1 FROM session_attachments a LEFT JOIN attachment_local_state l ON l.attachment_id = a.id WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' AND a.deleted_at IS NOT NULL AND (COALESCE(l.availability, 'present') != 'absent' OR COALESCE(l.pending_unlink, 0) != 0)) AS tombstone, \
          EXISTS (SELECT 1 FROM session_attachments a JOIN attachment_local_state l ON l.attachment_id = a.id WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' AND l.pending_unlink != 0) AS pending_unlink, \
          EXISTS (SELECT 1 FROM session_attachments a JOIN attachment_local_state l ON l.attachment_id = a.id WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' AND l.availability = 'present') AS local_present, \
@@ -449,7 +449,7 @@ impl RetentionCandidate {
             .unwrap_or_default()
             .to_owned();
         let expired = integer(row, "expirable")? != 0
-            && integer(row, "created_ms").unwrap_or(i64::MAX) <= cutoff
+            && integer(row, "recorded_ms").unwrap_or(i64::MAX) <= cutoff
             && (retention != Retention::Never || integer(row, "has_words")? != 0);
         Ok(Self {
             id,
