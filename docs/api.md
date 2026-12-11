@@ -19,7 +19,7 @@ Who is signed in.
 
 ## GET /allowance
 
-The person's allowance and what is left of it. Cached for up to 5 minutes.
+The person's allowance and what is left of it, read fresh on every call.
 
 - **Scope:** `takeaway:read`
 - **Response:** `{ "plan", "status", "period": { "start", "end" }, "limits", "used", "remaining", "asOf" }`. `remaining.transcribe_seconds` is the transcription time left.
