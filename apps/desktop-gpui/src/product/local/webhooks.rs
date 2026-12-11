@@ -202,21 +202,10 @@ pub fn dispatch(runtime: &RuntimeHandle, trigger: Trigger, session: SessionId) {
         if endpoints.is_empty() {
             return Ok(());
         }
-        let export = takeaway_agent_access::get_meeting_export(&pool, session.0.to_string())
-            .await
-            .map_err(failure)?;
-        let transcript = export
-            .transcripts
-            .iter()
-            .map(|transcript| transcript.text.trim())
-            .filter(|text| !text.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        let body: Arc<str> = envelope(
-            event,
-            serde_json::json!({ "meeting": export.meeting, "transcript_text": transcript }),
-        )
-        .into();
+        let Some(body) = payload(&pool, event, &session.0.to_string()).await? else {
+            return Ok(());
+        };
+        let body: Arc<str> = body.into();
         for endpoint in endpoints {
             let (pool, body) = (pool.clone(), body.clone());
             tokio::spawn(async move {
@@ -253,6 +242,28 @@ pub fn dispatch(runtime: &RuntimeHandle, trigger: Trigger, session: SessionId) {
     if let Err(error) = reply {
         tracing::warn!(%error, "webhook dispatch was not admitted");
     }
+}
+
+/// The event body, or `None` for a locked note: its content never leaves the Mac.
+async fn payload(pool: &SqlitePool, event: &str, session: &str) -> Result<Option<String>> {
+    match takeaway_agent_access::readable(pool, session, "[]").await {
+        Err(takeaway_agent_access::Error::NotFound(_)) => return Ok(None),
+        result => result.map_err(failure)?,
+    }
+    let export = takeaway_agent_access::get_meeting_export(pool, session.to_owned())
+        .await
+        .map_err(failure)?;
+    let transcript = export
+        .transcripts
+        .iter()
+        .map(|transcript| transcript.text.trim())
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    Ok(Some(envelope(
+        event,
+        serde_json::json!({ "meeting": export.meeting, "transcript_text": transcript }),
+    )))
 }
 
 fn deliveries() -> &'static Semaphore {
@@ -329,7 +340,7 @@ async fn deliver(
         Err(error) => {
             return WebhookDelivery {
                 delivered: false,
-                status: format!("error: {error}"),
+                status: format!("error: {}", error.without_url()),
             };
         }
     };
@@ -353,7 +364,8 @@ async fn deliver(
             response.status().is_success(),
             response.status().to_string(),
         ),
-        Err(error) => (false, format!("error: {error}")),
+        // The URL often carries the receiver's secret, and this status reaches the log.
+        Err(error) => (false, format!("error: {}", error.without_url())),
     };
     WebhookDelivery {
         delivered,
@@ -457,6 +469,41 @@ mod tests {
             .unwrap();
         runtime.shutdown().await.unwrap();
         result
+    }
+
+    #[tokio::test]
+    async fn a_locked_note_is_never_sent() {
+        let (locked, open) = with_library(|pool| {
+            Box::pin(async move {
+                sqlx::query(
+                    "INSERT INTO sessions (id, title, locked) VALUES ('locked', 'Private', 1), ('open', 'Planning', 0)",
+                )
+                .execute(&pool)
+                .await
+                .unwrap();
+                Ok((
+                    payload(&pool, EVENT_MEETING_COMPLETED, "locked").await?,
+                    payload(&pool, EVENT_MEETING_COMPLETED, "open").await?,
+                ))
+            })
+        })
+        .await;
+        assert_eq!(locked, None);
+        assert!(open.unwrap().contains("Planning"));
+    }
+
+    #[tokio::test]
+    async fn a_failed_delivery_does_not_record_the_url() {
+        let delivery = deliver(
+            "http://127.0.0.1:9/services/T000/B000/secret-path",
+            "whsec_test",
+            EVENT_TEST,
+            "{}",
+            "dlv_test",
+        )
+        .await;
+        assert!(!delivery.delivered);
+        assert!(!delivery.status.contains("secret-path"), "{}", delivery.status);
     }
 
     #[test]
