@@ -3817,6 +3817,70 @@ async fn startup_recovery_releases_silent_chunk_and_skips_failed_chunk() {
 }
 
 #[tokio::test]
+async fn startup_recovery_skips_a_busy_note_and_stops_a_note_whose_every_chunk_fails() {
+    let fixture = Fixture::new().await;
+    let directory =
+        super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
+    let chunks = directory.join("audio-recovery");
+    std::fs::create_dir_all(&chunks).unwrap();
+    let path = |start: u64| chunks.join(format!("1000-{start}-{}-{start}.mp3", start + 1_000));
+    for start in (0..6).map(|minute| minute * 1_000) {
+        silent_chunk(&path(start));
+    }
+    let marker = json!({"version":1, "sessionId":fixture.session, "transcriptId":fixture.transcript, "retainAudio":true, "startedAt":1000});
+    fixture
+        .setting(
+            &format!("capture_lifecycle_pending:{}", fixture.session.0),
+            marker,
+        )
+        .await;
+    let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = attempts.clone();
+    let resolver: super::recovery::RecoveryResolver = Arc::new(move |_, _| {
+        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Box::pin(async { Err(super::model::failure("Sign in to transcribe.")) })
+    });
+    let activities = Activities::default();
+    let markers =
+        super::recovery::inspect_startup(&fixture.runtime, &fixture.directory, &activities)
+            .await
+            .unwrap();
+
+    // A recording already holds the note, so recovery leaves it for later.
+    let lease = activities.acquire(fixture.session.clone()).unwrap();
+    let reports = super::recovery::recover_startup_rows(
+        &fixture.runtime,
+        fixture.directory.clone(),
+        activities.clone(),
+        resolver.clone(),
+        markers.clone(),
+    )
+    .await
+    .unwrap();
+    assert!(reports.is_empty());
+    assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 0);
+    drop(lease);
+
+    let reports = super::recovery::recover_startup_rows(
+        &fixture.runtime,
+        fixture.directory.clone(),
+        activities,
+        resolver,
+        markers,
+    )
+    .await
+    .unwrap();
+    assert!(reports[0].result.is_err());
+    assert_eq!(
+        attempts.load(std::sync::atomic::Ordering::SeqCst),
+        3,
+        "an error that fails every chunk stops the note's loop"
+    );
+    assert!((0..6).all(|minute| path(minute * 1_000).exists()));
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn startup_recovery_accepts_float_started_at_markers() {
     let fixture = Fixture::new().await;
     let server = provider_fixture().await;

@@ -596,6 +596,17 @@ pub async fn recover_startup(
     activities: Activities,
     resolver: RecoveryResolver,
 ) -> Result<Vec<InterruptedCapture>> {
+    let rows = inspect_startup(runtime, &vault, &activities).await?;
+    recover_startup_rows(runtime, vault, activities, resolver, rows).await
+}
+
+/// The fast part of startup recovery: reads the pending capture markers and settles the
+/// filesystem before RootActor's own startup janitor can run. Returns the markers to recover.
+pub async fn inspect_startup(
+    runtime: &RuntimeHandle,
+    vault: &Path,
+    activities: &Activities,
+) -> Result<Vec<serde_json::Value>> {
     let _startup = activities.startup()?;
     let rows = runtime
         .submit(move |services| async move {
@@ -640,8 +651,30 @@ pub async fn recover_startup(
     })
     .await
     .map_err(failure)??;
+    Ok(rows)
+}
+
+/// Transcribes what each interrupted capture left behind, holding that note's activity lease so
+/// a recording or upload can't start in it meanwhile. A note already busy is left for later.
+pub async fn recover_startup_rows(
+    runtime: &RuntimeHandle,
+    vault: PathBuf,
+    activities: Activities,
+    resolver: RecoveryResolver,
+    rows: Vec<serde_json::Value>,
+) -> Result<Vec<InterruptedCapture>> {
     let mut reports = Vec::new();
     for row in rows {
+        let session = row["id"]
+            .as_str()
+            .and_then(|id| id.strip_prefix("capture_lifecycle_pending:"))
+            .map(|id| SessionId(id.into()));
+        let _lease = match session.map(|session| activities.acquire(session)) {
+            Some(Ok(lease)) => Some(lease),
+            Some(Err(ServiceError::Busy)) => continue,
+            Some(Err(error)) => return Err(error),
+            None => None,
+        };
         if let Some(report) =
             recover_marker_row(runtime, &vault, &activities, &resolver, row).await?
         {
@@ -856,13 +889,22 @@ async fn recover_marker_row(
         let earliest_ms = earliest.max(0) as u64;
         let mut failed_chunks = HashSet::new();
         let mut deferred_error: Option<ServiceError> = None;
+        // shortcut: failures in a row stand in for an account or network error, which fails every
+        // chunk; classify provider errors if bad chunks ever cluster.
+        let mut failures_in_a_row = 0;
         let mut cursor: Option<(u64, u64)> = None;
-        loop {
+        'chunks: loop {
+            if failures_in_a_row >= 3 {
+                break;
+            }
             let chunks = Recovery::chunks_after(directory.clone(), cursor).await?;
             if chunks.is_empty() {
                 break;
             }
             for chunk in chunks {
+                if failures_in_a_row >= 3 {
+                    break 'chunks;
+                }
                 cursor = Some((chunk.capture_started_at, chunk.start_ms));
                 if chunk.capture_started_at < earliest_ms {
                     release(&directory, chunk.id).await?;
@@ -908,6 +950,9 @@ async fn recover_marker_row(
                         {
                             deferred_error.get_or_insert(error);
                             failed_chunks.insert(chunk_id);
+                            failures_in_a_row += 1;
+                        } else {
+                            failures_in_a_row = 0;
                         }
                     }
                     Some(target) => {
@@ -949,6 +994,9 @@ async fn recover_marker_row(
                         if let Err(error) = outcome {
                             deferred_error.get_or_insert(error);
                             failed_chunks.insert(chunk_id);
+                            failures_in_a_row += 1;
+                        } else {
+                            failures_in_a_row = 0;
                         }
                     }
                     None => {

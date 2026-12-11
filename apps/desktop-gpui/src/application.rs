@@ -381,30 +381,18 @@ impl ApplicationView {
             let audio_vault = vault.clone();
             let recovery_runtime = startup_runtime.clone();
             let resolver = native.providers.recovery_resolver();
-            let recovery_result = match startup_runtime.service(move |_| async move {
-                recovery::recover_startup(
-                    &recovery_runtime,
-                    vault,
-                    retention::Activities::default(),
-                    resolver,
+            let inspect_runtime = startup_runtime.clone();
+            let inspect_vault = vault.clone();
+            let markers = match startup_runtime.service(move |_| async move {
+                recovery::inspect_startup(
+                    &inspect_runtime,
+                    &inspect_vault,
+                    &retention::Activities::default(),
                 )
                 .await
             }) {
                 Ok(reply) => reply.receive().await,
                 Err(error) => Err(error),
-            };
-            let (interrupted, recovery_error) = match recovery_result {
-                Ok(reports) => (
-                    reports
-                        .into_iter()
-                        .filter(|report| report.result.is_err())
-                        .collect::<Vec<_>>(),
-                    None,
-                ),
-                Err(error) => {
-                    tracing::error!(%error, "interrupted capture recovery failed on startup");
-                    (Vec::new(), Some(error))
-                }
             };
             // Spawn CaptureService after startup recovery inspects SQLite retention markers so
             // RootActor's startup janitor cannot race ahead of recovery.
@@ -420,16 +408,31 @@ impl ApplicationView {
                 vault: audio_vault,
             };
             effects.attach(&services);
+            // Transcribing what interrupted captures left can take minutes, so it runs beside
+            // capture instead of holding up the first recording.
+            let activities = services.capture.activities.clone();
+            let recovery = markers.and_then(|markers| {
+                startup_runtime.service(move |_| async move {
+                    recovery::recover_startup_rows(
+                        &recovery_runtime,
+                        vault,
+                        activities,
+                        resolver,
+                        markers,
+                    )
+                    .await
+                })
+            });
             let capture = services.capture.clone();
             let ai = native
                 .providers
                 .ai_services(Arc::new(move |session| capture.is_active(session)))?;
-            Ok((services, native, ai, interrupted, recovery_error))
+            Ok((services, native, ai, recovery))
         });
         cx.spawn(async move |this, cx| {
             let result = startup.await;
             let _ = this.update(cx, |this, cx| match result {
-                Ok((services, native, ai, interrupted, recovery_error)) => {
+                Ok((services, native, ai, recovery)) => {
                     cx.set_global(services.clone());
                     cx.set_global(ai);
                     cx.set_global(native.providers.clone());
@@ -485,15 +488,30 @@ impl ApplicationView {
                     this.start_lifecycle(cx);
                     this.watch_updates(cx);
                     this.open_onboarding_if_needed(cx);
-                    if let Some(error) = recovery_error {
-                        this.status(
-                            &format!("Interrupted recording recovery failed: {error}"),
-                            cx,
-                        );
-                    }
-                    for capture in interrupted {
-                        this.offer_discard(capture, vault.clone(), cx);
-                    }
+                    let vault = vault.clone();
+                    cx.spawn(async move |this, cx| {
+                        let result = match recovery {
+                            Ok(reply) => reply.receive().await,
+                            Err(error) => Err(error),
+                        };
+                        let _ = this.update(cx, |this, cx| match result {
+                            Ok(reports) => {
+                                for capture in reports {
+                                    if capture.result.is_err() {
+                                        this.offer_discard(capture, vault.clone(), cx);
+                                    }
+                                }
+                            }
+                            Err(error) => {
+                                tracing::error!(%error, "interrupted capture recovery failed on startup");
+                                this.status(
+                                    &format!("Interrupted recording recovery failed: {error}"),
+                                    cx,
+                                );
+                            }
+                        });
+                    })
+                    .detach();
                     lock::resume_deferred_recoveries(cx);
                 }
                 Err(error) => {
