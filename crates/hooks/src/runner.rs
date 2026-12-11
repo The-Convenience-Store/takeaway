@@ -46,11 +46,29 @@ pub async fn run_hooks_for_event(config: &HooksConfig, event: HookEvent) -> Vec<
 }
 
 async fn execute_hook(command: &str, args: &[OsString]) -> HookResult {
-    let expanded = shellexpand::full(command)
-        .map(|s| s.into_owned())
-        .unwrap_or_else(|_| command.to_string());
-
-    let parts: Vec<&str> = expanded.split_whitespace().collect();
+    let expand = |word: &str| {
+        shellexpand::full(word)
+            .map(|s| s.into_owned())
+            .unwrap_or_else(|_| word.to_string())
+    };
+    let whole = expand(command.trim());
+    // An unquoted path with spaces that names a file runs as one program.
+    let parts: Vec<String> = if std::path::Path::new(&whole).is_file() {
+        vec![whole]
+    } else {
+        match shlex::split(command) {
+            Some(words) => words.iter().map(|word| expand(word)).collect(),
+            None => {
+                return HookResult {
+                    command: command.to_string(),
+                    success: false,
+                    exit_code: None,
+                    stdout: String::new(),
+                    stderr: "unbalanced quotes in command".to_string(),
+                };
+            }
+        }
+    };
 
     if parts.is_empty() {
         return HookResult {
@@ -62,7 +80,7 @@ async fn execute_hook(command: &str, args: &[OsString]) -> HookResult {
         };
     }
 
-    let mut cmd = tokio::process::Command::new(parts[0]);
+    let mut cmd = tokio::process::Command::new(&parts[0]);
 
     if parts.len() > 1 {
         cmd.args(&parts[1..]);
@@ -242,6 +260,28 @@ mod tests {
         let result = execute_hook("~/../../bin/echo tilde_works", &[]).await;
         assert!(result.success);
         assert_eq!(result.stdout.trim(), "tilde_works");
+    }
+
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn runs_script_path_containing_a_space() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("hooks test {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("hook.sh");
+        std::fs::write(&script, "#!/bin/sh\necho ran \"$1\"\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = script.to_str().unwrap();
+
+        let unquoted = execute_hook(path, &[OsString::from("x")]).await;
+        let quoted = execute_hook(&format!("\"{path}\" y"), &[]).await;
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        assert!(unquoted.success, "{}", unquoted.stderr);
+        assert_eq!(unquoted.stdout.trim(), "ran x");
+        assert!(quoted.success, "{}", quoted.stderr);
+        assert_eq!(quoted.stdout.trim(), "ran y");
     }
 
     #[tokio::test]

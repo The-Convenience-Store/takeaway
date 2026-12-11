@@ -4277,6 +4277,7 @@ dependencies = [
  "serde",
  "serde_json",
  "shellexpand",
+ "shlex",
  "specta",
  "thiserror 2.0.18",
  "tokio",

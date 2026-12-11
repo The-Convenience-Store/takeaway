@@ -892,8 +892,10 @@ async fn recover_marker_row(
                                 }
                             }
                         }
+                        let chunk_id = chunk.id.clone();
                         let gap = chunk_interval(&chunk, target.started);
-                        recovery
+                        // A failed chunk stays for the next run; later chunks still recover.
+                        if let Err(error) = recovery
                             .repair(
                                 &store,
                                 session.clone(),
@@ -902,7 +904,11 @@ async fn recover_marker_row(
                                 vec![gap],
                                 resolver,
                             )
-                            .await?;
+                            .await
+                        {
+                            deferred_error.get_or_insert(error);
+                            failed_chunks.insert(chunk_id);
+                        }
                     }
                     Some(target) => {
                         let chunk_id = chunk.id.clone();
@@ -2134,11 +2140,7 @@ impl Recovery {
                 });
             }
         }
-        if words.is_empty() && gaps.iter().any(|gap| gap.end > gap.start) {
-            return Err(failure(
-                "Recovery provider returned no words; chunk retained for retry.",
-            ));
-        }
+        // No words from a successful call means silence: the chunk is done, not failed.
         self.check(generation)?;
         store
             .repair(transcript, before, words, hints, gaps)?

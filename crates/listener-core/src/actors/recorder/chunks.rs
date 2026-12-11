@@ -26,6 +26,8 @@ const BUFFER_FULL_ERROR: &str = "Audio buffer is full while storage is unavailab
 const DISK_FULL_ERROR: &str = "Disk is full: audio saving stopped";
 const UNSAVED_AUDIO_ERROR: &str = "Buffered audio could not be saved before recording stopped";
 const PERSISTENCE_STOPPED_ERROR: &str = "Audio persistence stopped unexpectedly";
+const RECOVERY_FULL_ERROR: &str =
+    "Audio recovery storage is full; unresolved audio has been preserved";
 const RECOVERY_DIR: &str = "audio-recovery";
 pub const DELETE_ON_STOP: &str = ".delete-audio-on-stop";
 
@@ -434,7 +436,9 @@ impl Persister {
 
     fn attempt(&mut self) -> std::io::Result<()> {
         if let Err(error) = self.check() {
-            if let Some(archive) = &mut self.archive
+            let recovery_full = error.to_string() == RECOVERY_FULL_ERROR;
+            if !recovery_full
+                && let Some(archive) = &mut self.archive
                 && !archive.unsynced.is_empty()
             {
                 archive.dirty = true;
@@ -443,6 +447,10 @@ impl Persister {
                 if !chunk.state.unsynced.is_empty() {
                     chunk.state.dirty = true;
                 }
+            }
+            // A full recovery folder only holds back chunks; the main recording keeps saving.
+            if recovery_full {
+                self.sync_archive()?;
             }
             return Err(error);
         }
@@ -819,9 +827,7 @@ fn check_storage(session_dir: &Path) -> std::io::Result<DiskSpace> {
 
 fn storage_budget(available: Option<u64>, used: u64) -> std::io::Result<DiskSpace> {
     if used >= RECOVERY_BUDGET_BYTES {
-        return Err(std::io::Error::other(
-            "Audio recovery storage is full; unresolved audio has been preserved",
-        ));
+        return Err(std::io::Error::other(RECOVERY_FULL_ERROR));
     }
     Ok(
         if available.is_some_and(|bytes| bytes < DISK_RESERVE_BYTES) {
@@ -1414,6 +1420,36 @@ mod tests {
         let wav = dir.path().join("archive.wav");
         takeaway_mp3::decode_to_wav(&dir.path().join("audio.mp3"), &wav).unwrap();
         assert!(hound::WavReader::open(wav).unwrap().duration() >= SAMPLE_RATE * 149);
+    }
+
+    fn check_recovery_full(_: &Path) -> std::io::Result<DiskSpace> {
+        storage_budget(None, RECOVERY_BUDGET_BYTES)
+    }
+
+    #[test]
+    fn full_recovery_budget_holds_chunks_but_keeps_saving_the_recording() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = test_config();
+        config.check = check_recovery_full;
+        let mut sink = ChunkedSink::new(dir.path(), 123, 0, true, false, config).unwrap();
+        let samples = vec![0.1; SAMPLE_RATE as usize];
+        for _ in 0..70 {
+            sink.write(&samples, &samples).unwrap();
+        }
+        let archive = dir.path().join("audio.mp3");
+        for _ in 0..500 {
+            if archive.metadata().is_ok_and(|meta| meta.len() > 0) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(archive.metadata().unwrap().len() > 0);
+        assert!(list_recovery_chunks(dir.path()).unwrap().is_empty());
+        // Chunks stay unsaved, but every second of the main recording is on disk.
+        assert!(sink.finish().is_err());
+        let wav = dir.path().join("archive.wav");
+        takeaway_mp3::decode_to_wav(&archive, &wav).unwrap();
+        assert!(hound::WavReader::open(wav).unwrap().duration() >= SAMPLE_RATE * 69);
     }
 
     #[test]

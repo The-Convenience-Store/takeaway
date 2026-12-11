@@ -3550,6 +3550,137 @@ mod callback_tests {
     }
 
     #[tokio::test]
+    async fn repair_releases_silent_chunk_and_continues_past_a_failed_chunk() {
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
+
+        let _lock = CAPTURE_TEST_LOCK.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("silent-chunk.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+
+        let response = |words: Value| {
+            ResponseTemplate::new(200).set_body_json(json!({"metadata": {}, "results": {"channels": [{"alternatives": [{"transcript": "", "confidence": 1.0, "words": words}]}]}}))
+        };
+        let silence = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(response(json!([])))
+            .mount(&silence)
+            .await;
+        let speech = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(response(json!([{"word": "later", "start": 0.0, "end": 0.3, "confidence": 1.0, "speaker": 0}])))
+            .mount(&speech)
+            .await;
+
+        let storage: Arc<dyn StorageRuntime> = Arc::new(DirStorage(dir.path().to_path_buf()));
+        let session = SessionId(format!("s-silent-chunk-{}", uuid::Uuid::new_v4()).into());
+        let session_dir = session_directory(&storage.vault_base().unwrap(), &session).unwrap();
+        let chunks_dir = session_dir.join("audio-recovery");
+        std::fs::create_dir_all(&chunks_dir).unwrap();
+        let state = prepare_listening_state(
+            &runtime,
+            &session,
+            session_dir,
+            "cap-silent-chunk",
+            &Activities::default(),
+            false,
+            0,
+        )
+        .await;
+        // First minute is silent (no words); the second fails at the provider; the third has speech.
+        let (silence_url, speech_url) = (silence.uri(), speech.uri());
+        let resolver: RecoveryResolver = Arc::new(move |session, path| {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let base_url = if name.contains("-0-1000-") {
+                silence_url.clone()
+            } else {
+                speech_url.clone()
+            };
+            Box::pin(async move {
+                if name.contains("-1000-2000-") {
+                    return Err(failure("Provider is offline."));
+                }
+                Ok(takeaway_listener2_core::BatchParams {
+                    session_id: session.0.to_string(),
+                    provider: takeaway_listener2_core::BatchProvider::Deepgram,
+                    file_path: path.to_string_lossy().into_owned(),
+                    model: Some("nova-3".into()),
+                    base_url,
+                    api_key: "fixture-key".into(),
+                    languages: Vec::new(),
+                    keywords: Vec::new(),
+                    num_speakers: None,
+                    min_speakers: None,
+                    max_speakers: None,
+                    known_speakers: Vec::new(),
+                })
+            })
+        });
+        let (started, transcript_id) = {
+            let mut guard = state.lock().unwrap();
+            let active = guard.lifecycle.active_mut().unwrap();
+            active.repair.resolver = Some(resolver);
+            active
+                .repair_progress
+                .record_incident(3_000, IncidentKind::Transcription);
+            (active.repair.started, active.transcript.clone())
+        };
+        let chunk = |start: u64| {
+            chunks_dir.join(format!("{started}-{start}-{}-{start}.mp3", start + 1_000))
+        };
+        let spec = hound::WavSpec {
+            channels: 2,
+            sample_rate: 16_000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        for start in [0, 1_000, 2_000] {
+            let mut writer = hound::WavWriter::create(chunk(start), spec).unwrap();
+            for _ in 0..3_200 {
+                writer.write_sample(0_i16).unwrap();
+            }
+            writer.finalize().unwrap();
+        }
+
+        repair_current_once(&runtime, &state, RepairPass::DuringCapture)
+            .await
+            .unwrap_err();
+        assert!(!chunk(0).exists(), "silent chunk is released");
+        assert!(chunk(1_000).exists(), "failed chunk is retained for retry");
+        assert!(
+            !chunk(2_000).exists(),
+            "later chunk is repaired past the failure"
+        );
+        assert!(
+            state
+                .lock()
+                .unwrap()
+                .lifecycle
+                .active()
+                .unwrap()
+                .repair_progress
+                .is_incomplete()
+        );
+        let snapshot = TranscriptStore(runtime.clone())
+            .snapshot(transcript_id)
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert!(
+            snapshot
+                .words
+                .iter()
+                .any(|word| word.text.trim() == "later")
+        );
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn earlier_chunk_repair_does_not_clear_unresolved_audio_source_outage() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -4935,7 +5066,10 @@ async fn start(
         let _ = meeting_runtime.set_transcript_start(capture_guard.identity(), started as i64);
         let hook_directory = directory.clone();
         if let Ok(vault_base) = storage.vault_base() {
-            super::hooks::before_listening_started(&vault_base, &hook_directory).await;
+            // Hooks never hold up recording; they run alongside capture start.
+            tokio::spawn(async move {
+                super::hooks::before_listening_started(&vault_base, &hook_directory).await;
+            });
         }
         #[cfg(test)]
         if let Some(hook) = shared
@@ -6142,6 +6276,7 @@ async fn repair_current_once(
             allow_pre_start: false,
         };
         let mut cursor: Option<(u64, u64)> = None;
+        let mut deferred_error = None;
         loop {
             // Advance a cursor past every examined chunk so a full page of inherited chunks cannot
             // hide the current capture's later chunks.
@@ -6164,7 +6299,8 @@ async fn repair_current_once(
                 persistence.flush().await?;
                 let gap = chunk_interval(&chunk, target.started);
                 let end = gap.end.max(0) as u64;
-                repair
+                // A failed chunk stays for the next pass; later chunks still get repaired.
+                match repair
                     .recovery
                     .repair(
                         &store,
@@ -6174,10 +6310,22 @@ async fn repair_current_once(
                         vec![gap],
                         &resolver,
                     )
-                    .await?;
-                recovered_through = recovered_through.max(end);
-                repaired_any = true;
+                    .await
+                {
+                    Ok(()) => {
+                        recovered_through = recovered_through.max(end);
+                        repaired_any = true;
+                    }
+                    Err(ServiceError::Cancelled) => return Err(ServiceError::Cancelled),
+                    Err(error) => {
+                        deferred_error.get_or_insert(error);
+                    }
+                }
             }
+        }
+        // Progress is only recorded once every chunk is repaired.
+        if let Some(error) = deferred_error {
+            return Err(error);
         }
     }
     let unfinalized_parts_remain = if pass == RepairPass::Finalizing {

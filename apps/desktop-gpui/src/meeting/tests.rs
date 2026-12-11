@@ -370,6 +370,56 @@ async fn canonical_context_http_stream_and_tool_approval_persist() {
 }
 
 #[tokio::test]
+async fn chat_correction_waits_for_approval_before_writing() {
+    let fixture = Fixture::new().await;
+    let approvals = super::tools::Approvals::default();
+    let execute = super::tools::executor(fixture.runtime.clone(), approvals.clone());
+    let title = || async {
+        fixture
+            .sql(
+                "SELECT title FROM sessions WHERE id = ?",
+                vec![json!(fixture.session.0)],
+            )
+            .await[0]["title"]
+            .clone()
+    };
+    for (call, approved, status, expected) in [
+        ("call-decline", false, "declined", "Meeting fixture"),
+        ("call-approve", true, "applied", "Meeting demo"),
+    ] {
+        let tool = super::ai::MeetingTool::ApplySessionCorrection {
+            session_id: None,
+            target: Some("summary".into()),
+            enhanced_note_id: None,
+            old_text: "fixture".into(),
+            new_text: "demo".into(),
+            dictionary_terms: Vec::new(),
+        };
+        let context = super::ai::ToolContext {
+            call_id: call.into(),
+            session: Some(fixture.session.0.to_string()),
+            ..Default::default()
+        };
+        let pending = tokio::spawn(execute(tool, context, CancellationToken::new()));
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while !approvals.is_pending(call) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        let edit = approvals.get(call).unwrap();
+        assert_eq!(edit.source.as_ref(), super::tools::ACTION_SOURCE);
+        assert!(edit.current.contains("fixture") && edit.proposed.contains("demo"));
+        assert_eq!(title().await, "Meeting fixture");
+        assert!(approvals.resolve(call, approved));
+        assert_eq!(pending.await.unwrap().unwrap()["status"], status);
+        assert_eq!(title().await, expected);
+    }
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn context_preview_preserves_rows_and_summary_preparation_reuses_its_document() {
     let fixture = Fixture::new().await;
     let resolver = super::context::resolver(fixture.runtime.clone());
@@ -3626,6 +3676,88 @@ async fn dont_save_startup_recovery_transcribes_every_chunk_page_before_deleting
             .words
             .iter()
             .any(|word| word.start_ms >= 129_000)
+    );
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn startup_recovery_releases_silent_chunk_and_skips_failed_chunk() {
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
+
+    let fixture = Fixture::new().await;
+    let server = provider_fixture().await;
+    let silence = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"metadata": {}, "results": {"channels": [{"alternatives": [{"transcript": "", "confidence": 1.0, "words": []}]}]}})))
+        .mount(&silence)
+        .await;
+    fixture
+        .setting("current_stt_provider", json!("deepgram"))
+        .await;
+    fixture.setting("current_stt_model", json!("nova-3")).await;
+    fixture.setting("spoken_languages", json!("[\"en\"]")).await;
+    fixture
+        .setting("ai_provider:stt:deepgram", json!({"base_url":server.url}))
+        .await;
+    let directory =
+        super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
+    let chunks = directory.join("audio-recovery");
+    std::fs::create_dir_all(&chunks).unwrap();
+    let path = |start: u64| chunks.join(format!("1000-{start}-{}-{start}.mp3", start + 1_000));
+    for start in [0, 1_000, 2_000] {
+        silent_chunk(&path(start));
+    }
+    let marker = json!({"version":1, "sessionId":fixture.session, "transcriptId":fixture.transcript, "retainAudio":true, "startedAt":1000});
+    fixture
+        .setting(
+            &format!("capture_lifecycle_pending:{}", fixture.session.0),
+            marker,
+        )
+        .await;
+    // First minute is silent (provider answers with no words); the second fails outright.
+    let real = fixture.providers(&server.url).recovery_resolver();
+    let silence_url = silence.uri();
+    let resolver: super::recovery::RecoveryResolver = Arc::new(move |session, path| {
+        let real = real.clone();
+        let silence_url = silence_url.clone();
+        Box::pin(async move {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if name.starts_with("1000-1000-") {
+                return Err(super::model::failure("Provider is offline."));
+            }
+            let mut params = real(session, path).await?;
+            if name.starts_with("1000-0-") {
+                params.base_url = silence_url;
+            }
+            Ok(params)
+        })
+    });
+    let reports = super::recovery::recover_startup(
+        &fixture.runtime,
+        fixture.directory.clone(),
+        Activities::default(),
+        resolver,
+    )
+    .await
+    .unwrap();
+    assert!(reports[0].result.is_err());
+    assert!(!path(0).exists(), "silent chunk is released");
+    assert!(path(1_000).exists(), "failed chunk is retained for retry");
+    assert!(
+        !path(2_000).exists(),
+        "later chunk is transcribed past the failure"
+    );
+    assert!(
+        fixture
+            .store
+            .snapshot(fixture.transcript.clone())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .words
+            .iter()
+            .any(|word| word.start_ms >= 2_000)
     );
     fixture.close().await;
 }
