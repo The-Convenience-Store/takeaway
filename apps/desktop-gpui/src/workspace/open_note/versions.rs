@@ -570,7 +570,7 @@ fn timestamp(value: &str) -> i64 {
     chrono::DateTime::parse_from_rfc3339(value).map_or(0, |at| at.timestamp_millis())
 }
 
-/// The text, whitespace collapsed, cut at 160 characters.
+/// The text as plain words, its blocks joined by " · ", cut at 160 characters.
 fn preview(body: &str, format: &str) -> String {
     fn visit(node: &Value, parts: &mut String) {
         if let Some(text) = node["text"].as_str() {
@@ -580,7 +580,7 @@ fn preview(body: &str, format: &str) -> String {
             for child in children {
                 visit(child, parts);
             }
-            parts.push(' ');
+            parts.push('\n');
         }
     }
     let text = match serde_json::from_str::<Value>(body) {
@@ -591,7 +591,13 @@ fn preview(body: &str, format: &str) -> String {
         }
         _ => body.to_owned(),
     };
-    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let collapsed = text
+        .lines()
+        .map(|line| crate::workspace::edit_review::plain_line(line).3)
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
     if collapsed.chars().count() <= PREVIEW_LENGTH {
         return collapsed;
     }
@@ -697,6 +703,10 @@ mod tests {
             assert_eq!(
                 preview(&entries[1].body, &entries[1].body_format),
                 "First draft"
+            );
+            assert_eq!(
+                preview("## Travel\n- Book the train", "markdown"),
+                "Travel · Book the train"
             );
             runtime.shutdown().await.unwrap();
         });

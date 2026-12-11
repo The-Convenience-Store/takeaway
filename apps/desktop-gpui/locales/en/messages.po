@@ -213,6 +213,9 @@ msgstr "Authenticate to continue."
 msgid "Authenticating…"
 msgstr "Authenticating…"
 
+msgid "Auto picks the sections that fit each meeting. It writes a heading for each topic with a few clear points under it, and ends with next steps when someone owns a task or a deadline."
+msgstr "Auto picks the sections that fit each meeting. It writes a heading for each topic with a few clear points under it, and ends with next steps when someone owns a task or a deadline."
+
 msgid "Auto-add"
 msgstr "Auto-add"
 
@@ -1327,6 +1330,9 @@ msgstr "Open meeting"
 msgid "Open settings"
 msgstr "Open settings"
 
+msgid "Open transcription settings"
+msgstr "Open transcription settings"
+
 msgid "Ordering"
 msgstr "Ordering"
 
@@ -1912,6 +1918,9 @@ msgstr "This edit is no longer pending."
 
 msgid "This note"
 msgstr "This note"
+
+msgid "This section uses a custom format."
+msgstr "This section uses a custom format."
 
 msgid "This test build always sends them."
 msgstr "This test build always sends them."

@@ -126,6 +126,8 @@ pub struct TranscriptView {
 pub enum TranscriptEvent {
     /// The Transcript tab menu's "Resume listening".
     ResumeListening,
+    /// A failed transcription's "Open transcription settings".
+    OpenSettings,
 }
 
 impl EventEmitter<TranscriptEvent> for TranscriptView {}
@@ -2944,6 +2946,20 @@ impl Render for TranscriptView {
                                     .on_click(|_, _, cx| {
                                         crate::product::account::open_checkout(cx)
                                     }),
+                                )
+                            })
+                            .when(crate::meeting::upload::needs_settings(&error), |row| {
+                                row.child(
+                                    button(
+                                        "transcript-settings",
+                                        colors,
+                                        crate::i18n::t("Open transcription settings", cx),
+                                        None,
+                                        false,
+                                    )
+                                    .on_click(cx.listener(
+                                        |_, _, _, cx| cx.emit(TranscriptEvent::OpenSettings),
+                                    )),
                                 )
                             })
                             .child(self.retranscribe_button(colors, cx)),

@@ -41,8 +41,9 @@ pub const AUDIO_EXTENSIONS: [&str; 9] = [
 const TRANSCRIPT_EXTENSIONS: [&str; 2] = ["vtt", "srt"];
 const EMPTY_TRANSCRIPT: &str = "No speech was detected in the audio.";
 const INCOMPLETE_TRANSCRIPT: &str = "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again.";
-const NO_PROVIDER: &str =
-    "STT connection is not available. Please configure your speech-to-text provider.";
+const NO_PROVIDER: &str = "Transcription isn't set up yet. Choose a service in Settings.";
+/// Ends the line shown when a provider refused its key; such errors offer transcription settings.
+const KEY_REJECTED: &str = "didn't accept your API key.";
 const MISSING_RECORDING: &str = "Recording not found. It may have been deleted.";
 const SYNTHETIC_TEXT_WORD_SECONDS: f64 = 0.4;
 /// The mixed-capture channel profile, the channel of imported subtitle cues.
@@ -1460,7 +1461,7 @@ impl Uploads {
             Ok(host) => host,
             Err(error) => {
                 self.jobs
-                    .insert(session, Job::Failed(error.to_string().into()));
+                    .insert(session, Job::Failed(message(&error).into()));
                 cx.notify();
                 return;
             }
@@ -1852,15 +1853,46 @@ fn message(error: &ServiceError) -> String {
     if let Some(limit) = crate::product::account::limit_message(&text) {
         return limit.to_owned();
     }
+    let lower = text.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|word| lower.contains(word));
+    if has(&[
+        "api key",
+        "401",
+        "403",
+        "unauthorized",
+        "forbidden",
+        "authenticat",
+    ]) {
+        tracing::warn!(error = %text, "transcription provider refused the key");
+        let provider = crate::product::provider_catalog::STT
+            .iter()
+            .find(|provider| !provider.built_in && lower.contains(&provider.name.to_lowercase()))
+            .map_or("Your transcription service", |provider| provider.name);
+        return format!("{provider} {KEY_REJECTED}");
+    }
     // A provider's raw status line means nothing to a person.
     if text.contains("unexpected response status") || text.contains("UnexpectedStatus") {
+        tracing::warn!(error = %text, "transcription failed");
         return "Transcription didn't work this time. Try again in a moment.".to_owned();
     }
     text
 }
 
+/// Whether a failed transcription is fixed in transcription settings.
+pub fn needs_settings(message: &str) -> bool {
+    message == NO_PROVIDER || message.ends_with(KEY_REJECTED)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_refused_key_names_the_provider_without_codes() {
+        let shown = super::message(&super::failure("Deepgram rejected the API key (401)."));
+        assert_eq!(shown, "Deepgram didn't accept your API key.");
+        assert!(super::needs_settings(&shown));
+        assert!(!super::needs_settings(super::EMPTY_TRANSCRIPT));
+    }
+
     #[test]
     fn one_track_with_two_voices_is_not_all_you() {
         let word = |id: &str| StoredTranscriptWord {

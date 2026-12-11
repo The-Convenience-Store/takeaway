@@ -21,7 +21,7 @@ use super::{
 use crate::ui::a11y::Accessible;
 use crate::ui::{
     input::{InputEvent, TextInput},
-    theme::{Theme, monospace_font, radius, theme},
+    theme::{Theme, radius, theme},
 };
 
 const SAVE_DELAY: Duration = Duration::from_millis(250);
@@ -83,6 +83,8 @@ pub struct TemplatesView {
     auto: Option<AutoEditor>,
     /// The section being dragged by its grip, at its current index.
     dragged_section: Option<usize>,
+    /// Shows Auto's raw instructions and sections written in template code.
+    advanced: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -164,6 +166,7 @@ impl TemplatesView {
             message: String::new(),
             auto: None,
             dragged_section: None,
+            advanced: false,
             cancel: CancellationToken::new(),
             focus: cx.focus_handle(),
             _subscriptions: vec![subscription, locale_subscription],
@@ -411,6 +414,7 @@ impl TemplatesView {
     fn select(&mut self, selection: Selection, cx: &mut Context<Self>) {
         self.selected = Some(selection);
         self.menu = None;
+        self.advanced = false;
         self.sync_form(cx);
         cx.notify();
     }
@@ -1417,30 +1421,46 @@ impl TemplatesView {
                                             .when(!editable, |view| view.opacity(0.5))
                                             .child(inputs.title.clone()),
                                     )
-                                    .child(
-                                        // A 100px box; the text scrolls inside.
-                                        div()
-                                            .h(px(100.))
-                                            .w_full()
-                                            .p_3()
-                                            .rounded(radius::MD)
-                                            .border_1()
-                                            .text_sm()
-                                            .line_height(px(20.))
-                                            .map(|view| {
-                                                if !editable {
-                                                    view.bg(colors.muted).border_color(colors.input)
-                                                } else if inputs
-                                                    .description
-                                                    .focus_handle(cx)
-                                                    .is_focused(window)
-                                                {
-                                                    view.border_color(colors.primary)
-                                                } else {
-                                                    view.border_color(colors.input)
-                                                }
-                                            })
-                                            .child(inputs.description.clone()),
+                                    .when(
+                                        !self.advanced
+                                            && is_template_code(
+                                                &inputs.description.read(cx).buffer.text,
+                                            ),
+                                        |view| view.child(self.advanced_hint(index, colors, cx)),
+                                    )
+                                    .when(
+                                        self.advanced
+                                            || !is_template_code(
+                                                &inputs.description.read(cx).buffer.text,
+                                            ),
+                                        |view| {
+                                            view.child(
+                                                // A 100px box; the text scrolls inside.
+                                                div()
+                                                    .h(px(100.))
+                                                    .w_full()
+                                                    .p_3()
+                                                    .rounded(radius::MD)
+                                                    .border_1()
+                                                    .text_sm()
+                                                    .line_height(px(20.))
+                                                    .map(|view| {
+                                                        if !editable {
+                                                            view.bg(colors.muted)
+                                                                .border_color(colors.input)
+                                                        } else if inputs
+                                                            .description
+                                                            .focus_handle(cx)
+                                                            .is_focused(window)
+                                                        {
+                                                            view.border_color(colors.primary)
+                                                        } else {
+                                                            view.border_color(colors.input)
+                                                        }
+                                                    })
+                                                    .child(inputs.description.clone()),
+                                            )
+                                        },
                                     ),
                             )
                     })),
@@ -1475,6 +1495,57 @@ impl TemplatesView {
                 )
             })
             .into_any_element()
+    }
+
+    /// A section written in template code reads as one plain line until Advanced is open.
+    fn advanced_hint(&self, index: usize, colors: Theme, cx: &mut Context<Self>) -> gpui::Div {
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .text_sm()
+            .line_height(px(20.))
+            .text_color(colors.muted_foreground)
+            .child(crate::i18n::t("This section uses a custom format.", cx))
+            .child(self.advanced_toggle(("section-advanced", index), colors, cx))
+    }
+
+    /// The quiet disclosure that shows template internals.
+    fn advanced_toggle(
+        &self,
+        id: impl Into<gpui::ElementId>,
+        colors: Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let label = crate::i18n::t_resolved("Advanced", cx);
+        div()
+            .id(id)
+            .a11y_button(label.text)
+            .a11y_language(label.locale)
+            .aria_expanded(self.advanced)
+            .flex()
+            .items_center()
+            .gap_1()
+            .text_sm()
+            .text_color(colors.muted_foreground)
+            .cursor_pointer()
+            .hover(|style| style.text_color(colors.foreground))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.advanced = !this.advanced;
+                cx.notify();
+            }))
+            .child(label.text)
+            .child(
+                gpui::svg()
+                    .path("editor/ArrowDown01Icon.svg")
+                    .size(px(14.))
+                    .text_color(colors.muted_foreground)
+                    .when(self.advanced, |chevron| {
+                        chevron.with_transformation(gpui::Transformation::rotate(gpui::percentage(
+                            0.5,
+                        )))
+                    }),
+            )
     }
 
     fn section_menu(
@@ -1769,6 +1840,21 @@ impl TemplatesView {
                                     ),
                             )
                             .child(
+                                div()
+                                    .text_sm()
+                                    .line_height(px(20.))
+                                    .text_color(colors.foreground)
+                                    .child(crate::i18n::t(
+                                        "Auto picks the sections that fit each meeting. It writes a heading for each topic with a few clear points under it, and ends with next steps when someone owns a task or a deadline.",
+                                        cx,
+                                    )),
+                            )
+                            .child(div().flex().child(self.advanced_toggle(
+                                "auto-advanced",
+                                colors,
+                                cx,
+                            )))
+                            .when(self.advanced, |view| view.child(
                                     div()
                                         .flex()
                                         .flex_col()
@@ -1783,7 +1869,6 @@ impl TemplatesView {
                                                 .border_1()
                                                 .border_color(colors.border)
                                                 .bg(colors.card)
-                                                .font_family(monospace_font(cx))
                                                 .text_sm()
                                                 .line_height(px(20.))
                                                 .cursor_text()
@@ -1826,7 +1911,7 @@ impl TemplatesView {
                                                     .child(crate::i18n::t("Save", cx)),
                                             ),
                                         ),
-                            ),
+                            )),
                     ),
             )
             .into_any_element()
@@ -1876,6 +1961,11 @@ impl Render for TemplatesView {
                 )
             })
     }
+}
+
+/// Whether a section's text is template code rather than plain instructions.
+fn is_template_code(text: &str) -> bool {
+    text.contains("{%") || text.contains("{{")
 }
 
 #[cfg(test)]

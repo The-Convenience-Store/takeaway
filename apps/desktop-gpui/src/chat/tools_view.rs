@@ -20,7 +20,7 @@ use crate::{
     workspace::{edit_review, navigation::Route},
 };
 
-/// A tool's display title.
+/// A tool's display title, for tools without their own line.
 fn tool_title(name: &str) -> String {
     let mut text = name.replace('_', " ");
     if let Some(first) = text.get(..1) {
@@ -29,6 +29,61 @@ fn tool_title(name: &str) -> String {
     text
 }
 
+/// One plain line for a finished or running step, with no parameters.
+fn step_line(tool: &ToolPart) -> String {
+    let (input, output) = (&tool.input, &tool.output);
+    fn text(value: &Value) -> Option<&str> {
+        value.as_str().filter(|text| !text.trim().is_empty())
+    }
+    let meeting = text(&output["title"]);
+    let folder = text(&input["folder_path"]);
+    let running = tool.running();
+    let line = match (tool.name.as_str(), running) {
+        ("get_meeting", true) => "Reading a meeting".to_owned(),
+        ("get_meeting", false) => {
+            meeting.map_or("Read a meeting".to_owned(), |title| format!("Read {title}"))
+        }
+        ("get_meeting_transcript", true) => "Reading a transcript".to_owned(),
+        ("get_meeting_transcript", false) => "Read a transcript".to_owned(),
+        ("get_recurring_meeting_history", true) => "Looking at earlier meetings".to_owned(),
+        ("get_recurring_meeting_history", false) => "Looked at earlier meetings".to_owned(),
+        ("search_meeting_content", _) => match text(&input["query"]) {
+            Some(query) if running => format!("Searching your notes for “{query}”"),
+            Some(query) => format!("Searched your notes for “{query}”"),
+            None if running => "Searching your notes".to_owned(),
+            None => "Searched your notes".to_owned(),
+        },
+        ("find_related_meetings", true) => "Finding related meetings".to_owned(),
+        ("find_related_meetings", false) => "Found related meetings".to_owned(),
+        ("list_folders", true) => "Looking at your folders".to_owned(),
+        ("list_folders", false) => "Looked at your folders".to_owned(),
+        ("read_folder_material", true) => "Reading folder files".to_owned(),
+        ("read_folder_material", false) => "Read folder files".to_owned(),
+        ("create_folder", _) => match folder {
+            Some(folder) if running => format!("Creating the folder {folder}"),
+            Some(folder) => format!("Created the folder {folder}"),
+            None if running => "Creating a folder".to_owned(),
+            None => "Created a folder".to_owned(),
+        },
+        ("move_meetings_to_folder", true) => "Moving meetings".to_owned(),
+        ("move_meetings_to_folder", false) => folder
+            .map_or("Moved meetings".to_owned(), |folder| {
+                format!("Moved meetings to {folder}")
+            }),
+        ("move_meeting_contents", true) => "Moving meeting notes".to_owned(),
+        ("move_meeting_contents", false) => "Moved meeting notes".to_owned(),
+        ("search_contacts", true) => "Searching your contacts".to_owned(),
+        ("search_contacts", false) => "Searched your contacts".to_owned(),
+        ("search_calendar_events", true) => "Searching your calendar".to_owned(),
+        ("search_calendar_events", false) => "Searched your calendar".to_owned(),
+        ("apply_session_correction", true) => "Correcting the note".to_owned(),
+        ("apply_session_correction", false) => "Corrected the note".to_owned(),
+        (name, _) => tool_title(name),
+    };
+    if running { format!("{line}…") } else { line }
+}
+
+/// "Nov 1", with the year only when it isn't this year.
 fn local_time(value: &Value) -> Option<String> {
     let at = match value {
         Value::Number(ms) => chrono::DateTime::from_timestamp_millis(ms.as_f64()? as i64)?,
@@ -37,54 +92,25 @@ fn local_time(value: &Value) -> Option<String> {
             .with_timezone(&chrono::Utc),
         _ => return None,
     };
+    use chrono::Datelike;
     (at.timestamp_millis() != 0).then(|| {
-        at.with_timezone(&chrono::Local)
-            .format("%-m/%-d/%Y, %-I:%M:%S %p")
-            .to_string()
+        let at = at.with_timezone(&chrono::Local);
+        let format = if at.year() == chrono::Local::now().year() {
+            "%b %-d"
+        } else {
+            "%b %-d, %Y"
+        };
+        at.format(format).to_string()
     })
 }
 
-/// The searched text and the detail lines under the title.
-fn search_input(input: &Value) -> (String, Vec<String>) {
-    let query = input["query"]
+/// The searched text, if any.
+fn search_query(input: &Value) -> Option<String> {
+    input["query"]
         .as_str()
-        .unwrap_or_default()
-        .trim()
-        .to_owned();
-    let mut details = vec![if query.is_empty() {
-        "Query: none".to_owned()
-    } else {
-        format!("Query: {query}")
-    }];
-    let created = &input["filters"]["created_at"];
-    match created["kind"].as_str() {
-        Some("relative") => details.push(format!(
-            "Date: recent {} day(s), including today",
-            created["recent_days"]
-        )),
-        Some("absolute") => {
-            let bounds = ["gte", "lte", "gt", "lt", "eq"]
-                .iter()
-                .filter_map(|key| local_time(&created[*key]).map(|at| format!("{key} {at}")))
-                .collect::<Vec<_>>();
-            if !bounds.is_empty() {
-                details.push(format!("Date: {}", bounds.join(", ")));
-            }
-        }
-        _ => {}
-    }
-    if let Some(limit) = input["limit"].as_i64() {
-        details.push(format!("Limit: {limit}"));
-    }
-    let title = if query.is_empty() {
-        "meetings".to_owned()
-    } else {
-        query
-    };
-    if input.is_null() {
-        return ("meetings".into(), Vec::new());
-    }
-    (title, details)
+        .map(str::trim)
+        .filter(|query| !query.is_empty())
+        .map(str::to_owned)
 }
 
 fn search_results(output: &Value, untitled: &str) -> Vec<(String, String, String, Value)> {
@@ -123,19 +149,6 @@ fn search_tool(name: &str) -> bool {
         name,
         "list_meetings" | "search_meetings" | "search_sessions"
     )
-}
-
-fn pretty(output: &Value) -> Option<String> {
-    match output {
-        Value::Null => None,
-        Value::String(text) => Some(text.clone()),
-        Value::Object(object) if object.contains_key("contextText") => {
-            let mut rest = object.clone();
-            rest.remove("contextText");
-            serde_json::to_string_pretty(&rest).ok()
-        }
-        value => serde_json::to_string_pretty(value).ok(),
-    }
 }
 
 impl ChatView {
@@ -247,7 +260,7 @@ impl ChatView {
                                     Display::Tool(tool) if search_tool(&tool.name) => {
                                         self.search_row(tool, colors, window, cx)
                                     }
-                                    Display::Tool(tool) => self.generic_row(tool, colors, cx),
+                                    Display::Tool(tool) => self.generic_row(tool, colors),
                                     Display::Text(_) => div(),
                                 };
                                 // Rows collapse into a 6px gap.
@@ -289,69 +302,24 @@ impl ChatView {
             .child(div().min_w_0().flex_1().truncate().child(title))
     }
 
-    /// A generic tool row inside the activity list.
-    fn generic_row(&self, tool: &ToolPart, colors: &Theme, cx: &gpui::App) -> Div {
-        let name = tool_title(&tool.name);
-        if tool.running() {
-            return div().child(self.flat_title(
-                &tool.id,
-                "chat/Wrench01Icon.svg",
-                format!("Running {name}…"),
-                true,
-                colors,
-            ));
+    /// A generic tool row inside the activity list: one plain line.
+    fn generic_row(&self, tool: &ToolPart, colors: &Theme) -> Div {
+        if tool.failed() {
+            // The tool's own error is for the log, not the activity list.
+            tracing::warn!(tool = %tool.name, error = ?tool.error, "chat tool failed");
         }
         let title = if tool.failed() {
-            format!("{name} failed")
+            "A step didn't work this time".to_owned()
         } else {
-            name
+            step_line(tool)
         };
-        let muted = colors.muted_foreground;
-        let inputs = tool
-            .input
-            .as_object()
-            .map(|input| {
-                input
-                    .iter()
-                    .map(|(key, value)| {
-                        let value = value
-                            .as_str()
-                            .map(str::to_owned)
-                            .unwrap_or_else(|| value.to_string());
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .child(div().font_weight(MEDIUM).child(format!("{key}: ")))
-                            .child(value)
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        let output = tool.done().then(|| pretty(&tool.output)).flatten();
-        div()
-            .child(self.flat_title(&tool.id, "chat/Wrench01Icon.svg", title, false, colors))
-            .child(
-                div()
-                    .mt_1()
-                    .pl_5()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .text_xs()
-                    .line_height(px(16.))
-                    .text_color(muted)
-                    .when(!inputs.is_empty(), |view| {
-                        view.child(div().flex().flex_col().gap_1().children(inputs))
-                    })
-                    .when(tool.failed(), |view| {
-                        view.child(
-                            div().text_color(colors.destructive).child(
-                                tool.error.clone().unwrap_or_else(|| unknown_error_text(cx)),
-                            ),
-                        )
-                    })
-                    .children(output.map(|output| div().child(output))),
-            )
+        div().child(self.flat_title(
+            &tool.id,
+            "chat/Wrench01Icon.svg",
+            title,
+            tool.running(),
+            colors,
+        ))
     }
 
     /// The meeting search row: the searched text, details and a result carousel.
@@ -362,55 +330,31 @@ impl ChatView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let (query, details) = search_input(&tool.input);
-        let title = match tool.state.as_str() {
-            "input-streaming" => "Preparing search...".to_owned(),
-            "input-available" => format!("Searching for: {query}"),
-            "output-available" => format!("Searched for: {query}"),
-            "output-error" if !tool.input.is_null() => format!("Search failed: {query}"),
-            "output-error" => "Search failed".to_owned(),
-            _ => crate::i18n::t("Search", cx).to_owned(),
+        let query = search_query(&tool.input);
+        let title = match (tool.state.as_str(), &query) {
+            ("output-available", Some(query)) => format!("Searched your meetings for “{query}”"),
+            ("output-available", None) => "Looked through your meetings".to_owned(),
+            ("output-error", _) => "The search didn't work this time".to_owned(),
+            (_, Some(query)) => format!("Searching your meetings for “{query}”…"),
+            (_, None) => "Searching your meetings…".to_owned(),
         };
         let muted = colors.muted_foreground;
-        let detail_lines = (!details.is_empty()).then(|| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .text_size(px(11.))
-                .line_height(px(16.5))
-                .text_color(muted)
-                .children(details.iter().map(|detail| div().child(detail.clone())))
-        });
-        let body = match tool.state.as_str() {
-            "output-available" => {
-                let results = search_results(&tool.output, crate::i18n::t("Untitled", cx));
-                let content = div().flex().flex_col().gap_2().children(detail_lines);
-                Some(if results.is_empty() {
-                    content.child(
-                        div()
-                            .py_2()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_xs()
-                            .line_height(px(16.))
-                            .text_color(muted)
-                            .child("No results found"),
-                    )
-                } else {
-                    content.child(self.carousel(&tool.id, results, colors, window, cx))
-                })
-            }
-            "output-error" => Some(
+        let body = (tool.state == "output-available").then(|| {
+            let results = search_results(&tool.output, crate::i18n::t("Untitled", cx));
+            if results.is_empty() {
                 div()
-                    .text_sm()
-                    .line_height(px(20.))
-                    .text_color(colors.destructive)
-                    .child(format!("Error: {}", tool.error.clone().unwrap_or_default())),
-            ),
-            _ => detail_lines,
-        };
+                    .py_2()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_xs()
+                    .line_height(px(16.))
+                    .text_color(muted)
+                    .child("No results found")
+            } else {
+                self.carousel(&tool.id, results, colors, window, cx)
+            }
+        });
         div()
             .child(self.flat_title(
                 &tool.id,
@@ -558,16 +502,15 @@ impl ChatView {
                                                             .text_color(muted)
                                                             .child(date)
                                                     }))
-                                                    .child(
-                                                        div()
-                                                            .text_color(muted)
-                                                            .line_clamp(3)
-                                                            .child(if excerpt.is_empty() {
-                                                                "No excerpt available".to_owned()
-                                                            } else {
-                                                                excerpt
-                                                            }),
-                                                    ),
+                                                    // No placeholder when a meeting has no excerpt yet.
+                                                    .when(!excerpt.is_empty(), |card| {
+                                                        card.child(
+                                                            div()
+                                                                .text_color(muted)
+                                                                .line_clamp(3)
+                                                                .child(excerpt),
+                                                        )
+                                                    }),
                                             ),
                                     )
                             },

@@ -1055,6 +1055,23 @@ impl ChatView {
                             .line_height(px(20.))
                             .text_color(colors.alert_foreground)
                             .child(SharedString::from(error.clone()))
+                            .when(error.as_str() == super::KEY_ERROR, |pill| {
+                                let open = crate::i18n::t_resolved("Open AI settings", cx);
+                                pill.child(
+                                    div()
+                                        .id("chat-error-settings")
+                                        .a11y_button(open.text)
+                                        .a11y_language(open.locale)
+                                        .mt_1()
+                                        .underline()
+                                        .font_weight(crate::ui::theme::MEDIUM)
+                                        .cursor_pointer()
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| this.open_settings(cx)),
+                                        )
+                                        .child(open.text),
+                                )
+                            })
                             .child(
                                 div()
                                     .id("chat-retry")

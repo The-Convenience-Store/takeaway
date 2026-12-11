@@ -18,7 +18,7 @@ use super::{
 use crate::ui::a11y::Accessible;
 use crate::{
     meeting::{ai_view::AiViewServices, model::failure, tools::Approvals},
-    ui::theme::{MEDIUM, Theme, monospace_font, radius, theme},
+    ui::theme::{MEDIUM, Theme, radius, theme},
 };
 
 /// Bumped whenever a proposal is created, applied or declined, so banners refresh at once.
@@ -301,7 +301,6 @@ impl Render for EditReview {
                 centered(crate::i18n::t("This edit is no longer pending.", cx))
             };
         };
-        let name = if edit.memo { "memo.md" } else { "summary.md" };
         let untitled_session = crate::i18n::t("Untitled session", cx);
         let subtitle = if edit.memo {
             crate::i18n::t("Memo", cx).to_owned()
@@ -397,13 +396,7 @@ impl Render for EditReview {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .child(diff_view(
-                        name,
-                        &self.lines,
-                        edit.proposed.is_empty() || edit.proposed.ends_with('\n'),
-                        colors,
-                        cx,
-                    )),
+                    .child(diff_view(&self.lines, colors, cx)),
             )
     }
 }
@@ -418,8 +411,6 @@ enum Change {
 #[derive(Clone, Debug, PartialEq)]
 struct DiffLine {
     change: Change,
-    old: Option<usize>,
-    new: Option<usize>,
     text: SharedString,
 }
 
@@ -475,47 +466,61 @@ fn diff(old: &str, new: &str) -> Vec<DiffLine> {
     changes
         .into_iter()
         .map(|change| {
-            let (old, new, text) = match change {
+            let text = match change {
                 Change::Same => {
                     old_line += 1;
                     new_line += 1;
-                    (Some(old_line), Some(new_line), b[new_line - 1])
+                    b[new_line - 1]
                 }
                 Change::Removed => {
                     old_line += 1;
-                    (Some(old_line), None, a[old_line - 1])
+                    a[old_line - 1]
                 }
                 Change::Added => {
                     new_line += 1;
-                    (None, Some(new_line), b[new_line - 1])
+                    b[new_line - 1]
                 }
             };
             DiffLine {
                 change,
-                old,
-                new,
                 text: text.to_owned().into(),
             }
         })
         .collect()
 }
 
-/// Shiki's Markdown colors for a line: headings, and list or quote markers.
-fn syntax(text: &str) -> (usize, bool) {
-    let trimmed = text.trim_start();
-    let indent = text.len() - trimmed.len();
-    if trimmed.starts_with('#') {
-        return (text.len(), true);
-    }
-    let marker = ["- ", "* ", "+ ", "> "]
+/// A Markdown line as a reader sees it: its nesting, whether it is a heading, its bullet
+/// and its text without markers.
+pub(crate) fn plain_line(line: &str) -> (usize, bool, Option<String>, String) {
+    let trimmed = line.trim_start();
+    let depth = (line.len() - trimmed.len()) / 2;
+    let heading = trimmed.starts_with('#');
+    let (bullet, rest) = if heading {
+        (None, trimmed.trim_start_matches('#'))
+    } else if let Some(rest) = ["- ", "* ", "+ "]
         .iter()
-        .find(|marker| trimmed.starts_with(**marker))
-        .map(|_| 1)
-        .or_else(|| {
-            let digits = trimmed.chars().take_while(char::is_ascii_digit).count();
-            (digits > 0 && trimmed[digits..].starts_with(". ")).then_some(digits + 1)
-        });
-    (marker.map_or(0, |marker| indent + marker), false)
+        .find_map(|marker| trimmed.strip_prefix(marker))
+    {
+        (Some("•".to_owned()), rest)
+    } else if let Some(rest) = trimmed.strip_prefix("> ") {
+        (None, rest)
+    } else {
+        let digits = trimmed.chars().take_while(char::is_ascii_digit).count();
+        match trimmed[digits..].strip_prefix(". ") {
+            Some(rest) if digits > 0 => (Some(trimmed[..digits + 1].to_owned()), rest),
+            _ => (None, trimmed),
+        }
+    };
+    let rest = rest
+        .strip_prefix("[ ] ")
+        .or_else(|| rest.strip_prefix("[x] "))
+        .unwrap_or(rest);
+    let text = rest
+        .trim()
+        .replace("**", "")
+        .replace("__", "")
+        .replace('`', "");
+    (depth, heading, bullet, text)
 }
 
 /// Words and the whitespace between them, as the diff's word highlights split a line.
@@ -549,7 +554,7 @@ fn changed_ranges(line: &str, other: &str) -> Vec<std::ops::Range<usize>> {
     let (a, b) = (tokens(line), tokens(other));
     let (n, m) = (a.len(), b.len());
     if n * m > 250_000 {
-        return Vec::new();
+        return std::iter::once(0..line.len()).collect();
     }
     let same = |i: usize, j: usize| line[a[i].clone()] == other[b[j].clone()];
     let mut table = vec![0u32; (n + 1) * (m + 1)];
@@ -578,65 +583,16 @@ fn changed_ranges(line: &str, other: &str) -> Vec<std::ops::Range<usize>> {
             i += 1;
         }
     }
-    // A wholly replaced line is shown by its row color alone.
-    if ranges.len() == 1 && ranges[0] == (0..line.len()) {
-        return Vec::new();
-    }
     ranges
 }
 
-/// Splits syntax colors and word highlights into the sorted, disjoint runs text needs.
-fn highlight_runs(
-    length: usize,
-    syntax: std::ops::Range<usize>,
-    words: &[std::ops::Range<usize>],
-    background: gpui::Hsla,
-    syntax_color: gpui::Hsla,
-) -> Vec<(std::ops::Range<usize>, gpui::HighlightStyle)> {
-    let mut bounds = vec![0, length, syntax.start, syntax.end];
-    for range in words {
-        bounds.extend([range.start, range.end]);
-    }
-    bounds.sort_unstable();
-    bounds.dedup();
-    bounds
-        .windows(2)
-        .filter_map(|pair| {
-            let range = pair[0]..pair[1];
-            let colored = syntax.start <= range.start && range.end <= syntax.end;
-            let marked = words
-                .iter()
-                .any(|word| word.start <= range.start && range.end <= word.end);
-            (!range.is_empty() && (colored || marked)).then(|| {
-                (
-                    range,
-                    gpui::HighlightStyle {
-                        color: colored.then_some(syntax_color),
-                        background_color: marked.then_some(background),
-                        ..Default::default()
-                    },
-                )
-            })
-        })
-        .collect()
-}
-
-fn diff_view(
-    name: &str,
-    lines: &[DiffLine],
-    ends_with_newline: bool,
-    colors: Theme,
-    cx: &App,
-) -> Div {
-    let added = lines
+/// The proposed change as the note reads: removed text struck through, added text
+/// highlighted, in the note's own type, with no Markdown markers or line numbers.
+fn diff_view(lines: &[DiffLine], colors: Theme, cx: &App) -> Div {
+    let plain = lines
         .iter()
-        .filter(|line| line.change == Change::Added)
-        .count();
-    let removed = lines
-        .iter()
-        .filter(|line| line.change == Change::Removed)
-        .count();
-    let mono = monospace_font(cx);
+        .map(|line| plain_line(&line.text))
+        .collect::<Vec<_>>();
     // Pair each run of removed lines with the added run after it, for word highlights.
     let mut partners = vec![None; lines.len()];
     let mut index = 0;
@@ -658,150 +614,77 @@ fn diff_view(
             index += 1;
         }
     }
-    let row = |line: &DiffLine, partner: Option<&DiffLine>| {
-        let (line_bg, number_bg, accent, words) = match line.change {
-            Change::Same => (None, None, None, None),
-            Change::Added => (
-                Some(colors.success.opacity(0.08)),
-                Some(colors.success.opacity(0.06)),
-                Some(colors.success),
-                Some(colors.success.opacity(0.22)),
-            ),
-            Change::Removed => (
-                Some(colors.destructive.opacity(0.08)),
-                Some(colors.destructive.opacity(0.06)),
-                Some(colors.destructive),
-                Some(colors.destructive.opacity(0.22)),
-            ),
+    let row = |index: usize| {
+        let line = &lines[index];
+        let (depth, heading, bullet, text) = plain[index].clone();
+        if text.is_empty() && bullet.is_none() {
+            return div().h(px(8.));
+        }
+        let style = match line.change {
+            Change::Same => None,
+            Change::Removed => Some(gpui::HighlightStyle {
+                color: Some(colors.destructive),
+                background_color: Some(colors.destructive.opacity(0.12)),
+                strikethrough: Some(gpui::StrikethroughStyle {
+                    thickness: px(1.),
+                    color: Some(colors.destructive),
+                }),
+                ..Default::default()
+            }),
+            Change::Added => Some(gpui::HighlightStyle {
+                background_color: Some(colors.success.opacity(0.2)),
+                ..Default::default()
+            }),
         };
-        let text = line.text.to_string();
-        let (marker, heading) = syntax(&text);
-        let words_ranges = match (words, partner) {
-            (Some(_), Some(partner)) => changed_ranges(&text, &partner.text),
-            _ => Vec::new(),
-        };
-        let highlights = highlight_runs(
-            text.len(),
-            if heading { 0..text.len() } else { 0..marker },
-            &words_ranges,
-            words.unwrap_or(gpui::transparent_black()),
-            colors.destructive,
-        );
-        let removed = line.change == Change::Removed;
+        let highlights: Vec<_> = style
+            .map(|style| {
+                // A line with no partner is new or gone end to end.
+                let ranges = match partners[index] {
+                    Some(partner) => changed_ranges(&text, &plain[partner].3),
+                    None => std::iter::once(0..text.len()).collect(),
+                };
+                ranges.into_iter().map(|range| (range, style)).collect()
+            })
+            .unwrap_or_default();
         div()
             .flex()
-            .h(px(20.))
-            .child(
+            .gap_2()
+            .pl(px(depth as f32 * 20.))
+            .when(heading, |row| {
+                row.mt_3()
+                    .text_size(px(17.))
+                    .line_height(px(26.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+            })
+            .children(bullet.map(|bullet| {
                 div()
-                    .w(px(4.))
-                    .h_full()
                     .flex_shrink_0()
-                    .when_some(accent.filter(|_| !removed), |bar, color| bar.bg(color))
-                    // Deletions get a dashed bar.
-                    .when(removed, |bar| {
-                        bar.flex().flex_col().children((0..10).map(|_| {
-                            div()
-                                .h(px(2.))
-                                .w_full()
-                                .child(div().h(px(1.)).w_full().bg(colors.destructive))
-                        }))
-                    }),
-            )
+                    .min_w(px(12.))
+                    .text_color(colors.muted_foreground)
+                    .child(bullet)
+            }))
             .child(
                 div()
-                    .w(px(35.))
-                    .h_full()
-                    .flex_shrink_0()
-                    .pr(px(8.))
-                    .flex()
-                    .justify_end()
-                    .when_some(number_bg, |cell, background| cell.bg(background))
-                    .text_color(accent.unwrap_or(colors.muted_foreground))
-                    .child(
-                        line.new
-                            .filter(|_| !removed)
-                            .or(line.old)
-                            .map(|number| number.to_string())
-                            .unwrap_or_default(),
-                    ),
-            )
-            .child(
-                div()
-                    .flex_1()
                     .min_w_0()
-                    .h_full()
-                    .ml(px(2.))
-                    .pl(px(8.))
-                    .when_some(line_bg, |content, background| content.bg(background))
-                    .text_color(colors.foreground)
-                    .whitespace_nowrap()
+                    .flex_1()
+                    .when(line.change == Change::Removed, |text| {
+                        text.text_color(colors.muted_foreground)
+                    })
                     .child(gpui::StyledText::new(text).with_highlights(highlights)),
             )
     };
     div()
+        .max_w(px(720.))
+        .px_6()
+        .py_5()
         .flex()
         .flex_col()
-        .font_family(mono.clone())
-        .text_size(px(13.))
-        .line_height(px(20.))
-        .child(
-            div()
-                .h(px(44.))
-                .flex()
-                .items_center()
-                .gap_2()
-                .px_4()
-                .child(
-                    div()
-                        .size(px(16.))
-                        .flex_shrink_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(radius::SM)
-                        .border(px(1.5))
-                        .border_color(colors.primary)
-                        .child(
-                            div()
-                                .size(px(6.))
-                                .rounded(radius::CONTROL)
-                                .bg(colors.primary),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .font_family(crate::ui::theme::system_font(cx))
-                        .text_color(colors.foreground)
-                        .child(name.to_owned()),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_color(colors.destructive)
-                                .child(format!("-{removed}")),
-                        )
-                        .child(div().text_color(colors.success).child(format!("+{added}"))),
-                ),
-        )
-        .children(
-            lines
-                .iter()
-                .enumerate()
-                .map(|(index, line)| row(line, partners[index].map(|partner| &lines[partner]))),
-        )
-        .when(!ends_with_newline, |view| {
-            view.child(
-                div()
-                    .h(px(20.))
-                    .pl(px(49.))
-                    .text_color(colors.muted_foreground)
-                    .child("No newline at end of file"),
-            )
-        })
+        .gap_1()
+        .font_family(crate::ui::theme::system_font(cx))
+        .text_size(px(15.))
+        .line_height(px(24.))
+        .text_color(colors.foreground)
+        .children((0..lines.len()).map(row))
 }
 
 /// Opens a proposal's review from the note banner.
@@ -942,7 +825,24 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["in the "]
         );
-        assert!(changed_ranges("Old", "New").is_empty());
+        assert_eq!(changed_ranges("Old", "New").len(), 1);
+        assert!(changed_ranges("Ship next", "Ship the next").is_empty());
+    }
+
+    #[test]
+    fn plain_lines_drop_markdown_markers() {
+        assert_eq!(
+            plain_line("## Decisions"),
+            (0, true, None, "Decisions".to_owned())
+        );
+        assert_eq!(
+            plain_line("  - Ship **Friday**"),
+            (1, false, Some("•".to_owned()), "Ship Friday".to_owned())
+        );
+        assert_eq!(
+            plain_line("2. Ask Ben"),
+            (0, false, Some("2.".to_owned()), "Ask Ben".to_owned())
+        );
     }
 
     #[test]
@@ -953,16 +853,16 @@ mod tests {
         );
         let changes = lines
             .iter()
-            .map(|line| (line.change, line.old, line.new, line.text.as_ref()))
+            .map(|line| (line.change, line.text.as_ref()))
             .collect::<Vec<_>>();
         assert_eq!(
             changes,
             vec![
-                (Change::Same, Some(1), Some(1), "# Plan"),
-                (Change::Removed, Some(2), None, "Ship Friday"),
-                (Change::Added, None, Some(2), "Ship Monday"),
-                (Change::Same, Some(3), Some(3), "Ask Ben"),
-                (Change::Added, None, Some(4), "Add QA"),
+                (Change::Same, "# Plan"),
+                (Change::Removed, "Ship Friday"),
+                (Change::Added, "Ship Monday"),
+                (Change::Same, "Ask Ben"),
+                (Change::Added, "Add QA"),
             ]
         );
     }

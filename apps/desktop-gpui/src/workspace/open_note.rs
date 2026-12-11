@@ -2711,6 +2711,9 @@ impl NoteView {
                         this.toggle_recording(cx)
                     }
                 }
+                TranscriptEvent::OpenSettings => cx.emit(WorkspaceEvent::Product(
+                    crate::contracts::ProductRoute::Transcription,
+                )),
             }),
             cx.observe(&transcript, |this, transcript, cx| {
                 let view = transcript.read(cx);

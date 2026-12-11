@@ -72,6 +72,60 @@ enum Phase {
     Failed(String),
 }
 
+/// Shown when the model refused the key, with a button to AI settings.
+pub(super) const KEY_ERROR: &str = "The model didn't accept your API key. Check it in AI settings.";
+
+impl Phase {
+    /// A failed reply in plain words. The provider's own text goes to the log, not the screen.
+    fn failed(error: impl std::fmt::Display) -> Self {
+        let raw = error.to_string();
+        tracing::warn!(error = %raw, "chat reply failed");
+        if let Some(limit) = crate::product::account::limit_message(&raw) {
+            return Self::Failed(limit.into());
+        }
+        let plain = [
+            crate::product::account::PLAN_LIMIT,
+            crate::product::account::DAILY_LIMIT,
+            crate::product::account::DAILY_AI_LIMIT,
+        ];
+        if plain.contains(&raw.as_str()) {
+            return Self::Failed(raw);
+        }
+        let lower = raw.to_lowercase();
+        let has = |words: &[&str]| words.iter().any(|word| lower.contains(word));
+        Self::Failed(
+            if has(&[
+                "context length",
+                "context window",
+                "maximum context",
+                "too long",
+                "tokens",
+                "input limit",
+            ]) {
+                "This conversation is too long for the model. Start a new chat."
+            } else if has(&[
+                "api key",
+                "unauthorized",
+                "401",
+                "403",
+                "forbidden",
+                "authenticat",
+            ]) {
+                KEY_ERROR
+            } else if has(&["rate limit", "429", "overloaded", "529"]) {
+                "The model is busy right now. Try again in a moment."
+            } else if has(&["timed out", "timeout", "connect", "network", "dns"]) {
+                "Couldn't reach the model. Check your connection and try again."
+            } else if has(&["starting", "work queue"]) {
+                "Takeaway is still starting. Try again in a moment."
+            } else {
+                "Something went wrong with that reply. Try again."
+            }
+            .into(),
+        )
+    }
+}
+
 struct Queued {
     id: u64,
     text: String,
@@ -437,7 +491,7 @@ impl ChatView {
                         this.scroll.scroll_to_bottom();
                     }
                     Err(ServiceError::Cancelled) => {}
-                    Err(error) => this.phase = Phase::Failed(error.to_string()),
+                    Err(error) => this.phase = Phase::failed(error),
                 }
                 this.send_queued(cx);
                 cx.notify();
@@ -569,7 +623,7 @@ impl ChatView {
 
     fn send(&mut self, text: String, refs: Vec<ContextRef>, cx: &mut Context<Self>) {
         if text.len() > MAX_TEXT {
-            self.phase = Phase::Failed("Message exceeds the size limit.".into());
+            self.phase = Phase::Failed("That message is too long. Try a shorter one.".into());
             cx.notify();
             return;
         }
@@ -624,7 +678,7 @@ impl ChatView {
 
     fn start(&mut self, user: ChatMessage, previous: Option<String>, cx: &mut Context<Self>) {
         let Some(services) = cx.try_global::<AiViewServices>().cloned() else {
-            self.phase = Phase::Failed("Intelligence is still starting. Try again shortly.".into());
+            self.phase = Phase::failed("still starting");
             cx.notify();
             return;
         };
@@ -636,7 +690,7 @@ impl ChatView {
         let session = match services.ai.chat(SessionId(group.clone()), group.clone()) {
             Ok(session) => session,
             Err(error) => {
-                self.phase = Phase::Failed(error.to_string());
+                self.phase = Phase::failed(error);
                 cx.notify();
                 return;
             }
@@ -821,7 +875,7 @@ impl ChatView {
                     None,
                     None,
                 );
-                self.phase = Phase::Failed(error.to_string());
+                self.phase = Phase::failed(error);
             }
         }
         self.clear_stream();
@@ -1296,6 +1350,24 @@ mod tests {
 
     use super::*;
     use crate::meeting::ai::{AiServices, ProviderAdapter, ProviderEvent, Request};
+
+    #[test]
+    fn failed_replies_read_as_plain_sentences() {
+        let shown = |raw: &str| match Phase::failed(raw) {
+            Phase::Failed(text) => text,
+            phase => panic!("{phase:?}"),
+        };
+        assert_eq!(
+            shown("Request failed: the prompt (5120 tokens) exceeds the context length of 4096"),
+            "This conversation is too long for the model. Start a new chat."
+        );
+        assert_eq!(shown("HTTP 401 Unauthorized"), KEY_ERROR);
+        assert_eq!(
+            shown(crate::product::account::PLAN_LIMIT),
+            crate::product::account::PLAN_LIMIT
+        );
+        assert!(!shown("{\"error\":\"boom\"}").contains('{'));
+    }
 
     fn start_runtime() -> (tempfile::TempDir, RuntimeHandle) {
         let directory = tempfile::tempdir().unwrap();
