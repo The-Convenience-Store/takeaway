@@ -137,6 +137,8 @@ pub async fn rewrite_session_note_body(
     document_id: &str,
     session_id: &str,
     body: &str,
+    current_body: &str,
+    current_updated_at: &str,
     now: &str,
 ) -> Result<u64, sqlx::Error> {
     let result = sqlx::query(
@@ -145,12 +147,16 @@ pub async fn rewrite_session_note_body(
         WHERE id = ?
           AND session_id = ?
           AND kind = 'note'
-          AND deleted_at IS NULL",
+          AND deleted_at IS NULL
+          AND body = ?
+          AND updated_at = ?",
     )
     .bind(body)
     .bind(now)
     .bind(document_id)
     .bind(session_id)
+    .bind(current_body)
+    .bind(current_updated_at)
     .execute(&mut *conn)
     .await?;
 

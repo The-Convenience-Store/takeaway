@@ -370,6 +370,68 @@ async fn canonical_context_http_stream_and_tool_approval_persist() {
 }
 
 #[tokio::test]
+async fn chat_read_tools_hide_a_locked_note_until_it_is_revealed() {
+    let fixture = Fixture::new().await;
+    let id = fixture.session.0.to_string();
+    fixture
+        .sql(
+            "INSERT INTO session_documents (id, session_id, kind, body_format, body) VALUES ('locked-summary', ?, 'summary', 'markdown', 'SECRETSUMMARY')",
+            vec![json!(id)],
+        )
+        .await;
+    fixture
+        .sql(
+            "UPDATE transcripts SET words_json = ? WHERE id = ?",
+            vec![
+                json!(r#"[{"text":"SECRETWORD"}]"#),
+                json!(fixture.transcript),
+            ],
+        )
+        .await;
+    fixture
+        .sql(
+            "UPDATE sessions SET locked = 1 WHERE id = ?",
+            vec![json!(id)],
+        )
+        .await;
+    let execute = super::tools::executor(fixture.runtime.clone(), Default::default());
+    let read = |tool| async {
+        execute(tool, Default::default(), CancellationToken::new())
+            .await
+            .map(|value| value.to_string())
+    };
+    let tools = || {
+        [
+            super::ai::MeetingTool::GetMeeting(takeaway_agent_access::GetMeetingInput {
+                meeting_id: id.clone(),
+            }),
+            super::ai::MeetingTool::GetMeetingTranscript(
+                serde_json::from_value(json!({"meeting_id": id})).unwrap(),
+            ),
+            super::ai::MeetingTool::GetRecurringMeetingHistory(
+                serde_json::from_value(json!({"meeting_id": id})).unwrap(),
+            ),
+        ]
+    };
+    for tool in tools() {
+        assert!(read(tool).await.is_err());
+    }
+    let search = || super::ai::MeetingTool::SearchMeetingContent {
+        query: "SECRETSUMMARY".into(),
+        meeting_ids: Some(vec![id.clone()]),
+        limit: None,
+    };
+    assert!(read(search()).await.unwrap().contains(r#""results":[]"#));
+    super::access::open(&id);
+    for tool in tools() {
+        assert!(read(tool).await.is_ok());
+    }
+    assert!(!read(search()).await.unwrap().contains(r#""results":[]"#));
+    super::access::close(&id);
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn chat_correction_waits_for_approval_before_writing() {
     let fixture = Fixture::new().await;
     let approvals = super::tools::Approvals::default();

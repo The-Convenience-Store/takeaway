@@ -142,6 +142,10 @@ impl ChatMessage {
     }
 }
 
+/// A meeting's chat shares its note's id; it stays hidden while the note is deleted, or locked and
+/// not revealed. Binds `crate::meeting::access::param()`.
+const NOTE_READABLE: &str = "NOT EXISTS (SELECT 1 FROM sessions AS s WHERE s.id = g.id AND (s.deleted_at IS NOT NULL OR (s.locked <> 0 AND s.id NOT IN (SELECT value FROM json_each(?)))))";
+
 /// The general scope excludes groups whose messages were sent from automations.
 const GENERAL_SCOPE: &str = "NOT EXISTS (SELECT 1 FROM chat_messages AS m WHERE m.chat_group_id = g.id AND m.deleted_at IS NULL AND CASE WHEN json_valid(m.metadata_json) THEN json_extract(m.metadata_json, '$.chatScope') ELSE NULL END = 'automations')";
 
@@ -150,8 +154,8 @@ pub fn recent_groups(runtime: &RuntimeHandle, limit: u32) -> Result<Reply<Vec<Ch
         let rows = services
             .executor
             .execute(
-                format!("SELECT g.id, g.title, g.created_at FROM chat_groups AS g WHERE g.deleted_at IS NULL AND {GENERAL_SCOPE} ORDER BY g.created_at DESC, g.id DESC LIMIT ?"),
-                vec![json!(limit)],
+                format!("SELECT g.id, g.title, g.created_at FROM chat_groups AS g WHERE g.deleted_at IS NULL AND {GENERAL_SCOPE} AND {NOTE_READABLE} ORDER BY g.created_at DESC, g.id DESC LIMIT ?"),
+                vec![crate::meeting::access::param(), json!(limit)],
             )
             .await
             .map_err(failure)?;
@@ -175,8 +179,8 @@ pub fn messages(
         let rows = services
             .executor
             .execute(
-                "SELECT id, role, content, parts_json, metadata_json, created_at FROM chat_messages WHERE chat_group_id = ? AND deleted_at IS NULL ORDER BY created_at, rowid".into(),
-                vec![json!(group)],
+                format!("SELECT m.id, m.role, m.content, m.parts_json, m.metadata_json, m.created_at FROM chat_messages AS m, (SELECT ? AS id) AS g WHERE m.chat_group_id = g.id AND m.deleted_at IS NULL AND {NOTE_READABLE} ORDER BY m.created_at, m.rowid"),
+                vec![json!(group), crate::meeting::access::param()],
             )
             .await
             .map_err(failure)?;
@@ -499,6 +503,44 @@ mod tests {
         assert!(message(&row("assistant", " ", r#"[{"type":"step-start"}]"#)).is_none());
         let fallback = message(&row("assistant", "Saved text", "not json")).unwrap();
         assert_eq!(fallback.text(), "Saved text");
+    }
+
+    #[test]
+    fn history_hides_the_chat_of_a_locked_note_until_it_is_revealed() {
+        futures::executor::block_on(async {
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+                database: directory.path().join("chat.sqlite"),
+            })
+            .unwrap();
+            ready.receive().await.unwrap();
+            runtime
+                .submit(|services| async move {
+                    services.executor.execute_transaction(vec![
+                        statement("INSERT INTO sessions (id, owner_user_id, title, locked) VALUES ('locked-chat', 'owner-1', 'Locked title', 1)", vec![], Some(1)),
+                        statement("INSERT INTO chat_groups (id, owner_user_id, title) VALUES ('locked-chat', 'owner-1', 'Locked title')", vec![], Some(1)),
+                        statement("INSERT INTO chat_messages (id, chat_group_id, owner_user_id, role, parts_json, metadata_json) VALUES ('m1', 'locked-chat', 'owner-1', 'user', '[{\"type\":\"text\",\"text\":\"secret\"}]', '{}')", vec![], Some(1)),
+                    ]).await.map_err(failure)
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            let visible = || async {
+                let groups = recent_groups(&runtime, 5).unwrap().receive().await.unwrap();
+                let thread = messages(&runtime, "locked-chat".into(), CancellationToken::new())
+                    .unwrap()
+                    .receive()
+                    .await
+                    .unwrap();
+                (groups.len(), thread.len())
+            };
+            assert_eq!(visible().await, (0, 0));
+            crate::meeting::access::open("locked-chat");
+            assert_eq!(visible().await, (1, 1));
+            crate::meeting::access::close("locked-chat");
+            runtime.shutdown().await.unwrap();
+        });
     }
 
     #[test]

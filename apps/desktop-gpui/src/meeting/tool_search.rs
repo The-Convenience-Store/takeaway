@@ -296,14 +296,19 @@ async fn load_notes(
                 if check.is_cancelled() {
                     return Err(ServiceError::Cancelled);
                 }
-                let meeting = match takeaway_agent_access::get_meeting(
-                    services.db.pool(),
-                    takeaway_agent_access::GetMeetingInput {
-                        meeting_id: id.clone(),
-                    },
-                )
-                .await
-                {
+                let meeting = match super::tools::readable(services.db.pool(), &id).await {
+                    Ok(()) => {
+                        takeaway_agent_access::get_meeting(
+                            services.db.pool(),
+                            takeaway_agent_access::GetMeetingInput {
+                                meeting_id: id.clone(),
+                            },
+                        )
+                        .await
+                    }
+                    Err(error) => Err(error),
+                };
+                let meeting = match meeting {
                     Ok(meeting) => meeting,
                     Err(takeaway_agent_access::Error::NotFound(_)) => continue,
                     Err(error) => return Err(failure(error)),

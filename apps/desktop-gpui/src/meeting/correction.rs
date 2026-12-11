@@ -357,8 +357,8 @@ where
     });
     let title_row = rows(
         runtime,
-        "SELECT title FROM sessions WHERE id = ? AND deleted_at IS NULL",
-        vec![json!(session)],
+        "SELECT title FROM sessions WHERE id = ? AND deleted_at IS NULL AND (locked = 0 OR id IN (SELECT value FROM json_each(?)))",
+        vec![json!(session), super::access::param()],
     )
     .await?;
     let Some(title_row) = title_row.first() else {
@@ -689,12 +689,25 @@ where
     let empty_note = takeaway_tiptap::md_to_tiptap_json("")
         .map_err(failure)?
         .to_string();
+    let source_note_id = source_meeting.note.as_ref().map(|note| note.id.clone());
+    let target_note_id = target_meeting.note.as_ref().map(|note| note.id.clone());
+    // The notes as merged above; either one saved while approval waits makes the move stale.
+    let snapshot = rows(
+        runtime,
+        "SELECT id, body, updated_at FROM session_documents WHERE id IN (?1, ?2)",
+        vec![json!(source_note_id), json!(target_note_id)],
+    )
+    .await?;
+    let seen = |id: &Option<String>| {
+        id.as_ref()
+            .and_then(|id| snapshot.iter().find(|row| row["id"] == id.as_str()))
+            .map(|row| (text(row, "body"), text(row, "updated_at")))
+    };
+    let (source_seen, target_seen) = (seen(&source_note_id), seen(&target_note_id));
     if !confirm(source_meeting.title.clone(), target_meeting.title.clone()).await? {
         return Ok(declined(ids.clone()));
     }
     let (from, to) = (source.clone(), target.clone());
-    let source_note_id = source_meeting.note.as_ref().map(|note| note.id.clone());
-    let target_note_id = target_meeting.note.as_ref().map(|note| note.id.clone());
     let moved = runtime
         .submit(move |services| async move {
             let now = chrono::Utc::now()
@@ -718,6 +731,18 @@ where
                 .begin_with("BEGIN IMMEDIATE")
                 .await
                 .map_err(failure)?;
+            let blocked = sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (SELECT 1 FROM transcripts WHERE session_id = ?2 AND deleted_at IS NULL) OR EXISTS (SELECT 1 FROM session_attachments WHERE ((session_id = ?1 AND id = 'session-audio:' || ?1) OR (session_id = ?2 AND id = 'session-audio:' || ?2)) AND deleted_at IS NULL)",
+            )
+            .bind(&from)
+            .bind(&to)
+            .fetch_one(&mut *transaction)
+            .await
+            .map_err(failure)?;
+            if blocked {
+                transaction.rollback().await.map_err(failure)?;
+                return Ok(None);
+            }
             let transcripts = takeaway_db_app::move_session_transcripts(&mut transaction, &request)
                 .await
                 .map_err(failure)?;
@@ -741,11 +766,19 @@ where
                     transaction.rollback().await.map_err(failure)?;
                     return Err(failure("The target meeting has no note to merge into."));
                 };
+                let (Some((target_body, target_at)), Some((source_body, source_at))) =
+                    (&target_seen, &source_seen)
+                else {
+                    transaction.rollback().await.map_err(failure)?;
+                    return Ok(None);
+                };
                 let target_rows = takeaway_db_app::rewrite_session_note_body(
                     &mut transaction,
                     target_note,
                     &to,
                     next,
+                    target_body,
+                    target_at,
                     &now,
                 )
                 .await
@@ -755,22 +788,32 @@ where
                     source_note,
                     &from,
                     &empty_note,
+                    source_body,
+                    source_at,
                     &now,
                 )
                 .await
                 .map_err(failure)?;
                 if target_rows != 1 || source_rows != 1 {
                     transaction.rollback().await.map_err(failure)?;
-                    return Err(failure("The notes changed while moving."));
+                    return Ok(None);
                 }
             }
             transaction.commit().await.map_err(failure)?;
-            Ok((transcripts, summaries, action_items))
+            Ok(Some((transcripts, summaries, action_items)))
         })?
         .receive()
         .await;
     match moved {
-        Ok((transcripts, summaries, action_items)) => Ok(json!({
+        Ok(None) => {
+            let mut value = ids.clone();
+            value["status"] = json!("stale");
+            value["message"] = json!(
+                "The meetings changed while waiting for approval. Nothing was moved. Read them again and retry."
+            );
+            Ok(value)
+        }
+        Ok(Some((transcripts, summaries, action_items))) => Ok(json!({
             "status": "moved",
             "sourceMeetingId": source,
             "targetMeetingId": target,
@@ -791,6 +834,87 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_move_is_stale_when_a_note_is_saved_while_approval_waits() {
+        use desktop_runtime::{DocumentSnapshot, Profile, SaveDocument};
+        futures::executor::block_on(async {
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, ready) = RuntimeHandle::start(Profile {
+                database: directory.path().join("move.sqlite"),
+            })
+            .unwrap();
+            ready.receive().await.unwrap();
+            let exec = |sql: String, params: Vec<Value>| {
+                let runtime = runtime.clone();
+                async move {
+                    runtime
+                        .submit(move |services| async move {
+                            services
+                                .executor
+                                .execute(sql, params)
+                                .await
+                                .map_err(failure)
+                        })
+                        .unwrap()
+                        .receive()
+                        .await
+                        .unwrap()
+                }
+            };
+            let doc = |t: &str| takeaway_tiptap::md_to_tiptap_json(t).unwrap().to_string();
+            exec(
+                "INSERT INTO sessions (id, title) VALUES ('a','Meeting A'),('b','Meeting B')"
+                    .into(),
+                vec![],
+            )
+            .await;
+            exec("INSERT INTO session_documents (id, session_id, kind, body_format, body) VALUES ('na','a','note','prosemirror_json',?1),('nb','b','note','prosemirror_json',?2)".into(), vec![json!(doc("a1")), json!(doc("b1"))]).await;
+            let rt = runtime.clone();
+            let stale = move_contents(&runtime, "a".into(), "b".into(), |_, _| async move {
+                // The user keeps typing in the target note while the card is open.
+                let row = rt
+                    .read(CancellationToken::new(), |services| async move {
+                        services.executor.execute("SELECT id, session_id, body_format, body, updated_at FROM session_documents WHERE id = 'nb'".into(), vec![]).await.map_err(failure)
+                    })
+                    .unwrap()
+                    .receive()
+                    .await
+                    .unwrap();
+                let base = serde_json::from_value::<DocumentSnapshot>(row[0].clone()).unwrap();
+                rt.save_document(SaveDocument {
+                    base,
+                    body: doc("b2 typed while pending").into(),
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+                Ok(true)
+            })
+            .await
+            .unwrap();
+            assert_eq!(stale["status"], "stale");
+            let body = |id: &'static str| async move {
+                exec(
+                    format!("SELECT body FROM session_documents WHERE id = '{id}'"),
+                    vec![],
+                )
+                .await[0]["body"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            };
+            assert!(body("na").await.contains("a1"));
+            assert!(body("nb").await.contains("b2") && !body("nb").await.contains("a1"));
+            let moved = move_contents(&runtime, "a".into(), "b".into(), |_, _| async { Ok(true) })
+                .await
+                .unwrap();
+            assert_eq!(moved["status"], "moved");
+            assert!(body("nb").await.contains("b2") && body("nb").await.contains("a1"));
+            runtime.shutdown().await.unwrap();
+        });
+    }
 
     #[test]
     fn corrections_match_whole_words_then_loose_phrases() {

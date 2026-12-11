@@ -260,6 +260,7 @@ async fn execute(
         }
         MeetingTool::GetMeeting(input) => {
             pooled(runtime, cancellation, |pool| async move {
+                readable(&pool, &input.meeting_id).await.map_err(failure)?;
                 takeaway_agent_access::get_meeting(&pool, input)
                     .await
                     .map_err(failure)
@@ -268,6 +269,7 @@ async fn execute(
         }
         MeetingTool::GetMeetingTranscript(input) => {
             pooled(runtime, cancellation, |pool| async move {
+                readable(&pool, &input.meeting_id).await.map_err(failure)?;
                 takeaway_agent_access::get_meeting_transcript(&pool, input)
                     .await
                     .map_err(failure)
@@ -276,6 +278,7 @@ async fn execute(
         }
         MeetingTool::GetRecurringMeetingHistory(input) => {
             pooled(runtime, cancellation, |pool| async move {
+                readable(&pool, &input.meeting_id).await.map_err(failure)?;
                 takeaway_agent_access::get_recurring_meeting_history(&pool, input)
                     .await
                     .map_err(failure)
@@ -467,6 +470,28 @@ where
         .await
 }
 
+/// Fails with "not found", as for a missing note, unless the note is live and unlocked or revealed.
+pub(super) async fn readable(
+    pool: &SqlitePool,
+    session: &str,
+) -> std::result::Result<(), takeaway_agent_access::Error> {
+    let open = crate::meeting::access::param();
+    let readable = sqlx::query_scalar::<_, i64>(
+        "SELECT 1 FROM sessions WHERE id = ? AND deleted_at IS NULL AND (locked = 0 OR id IN (SELECT value FROM json_each(?)))",
+    )
+    .bind(session)
+    .bind(open.as_str().unwrap_or("[]"))
+    .fetch_optional(pool)
+    .await
+    .map_err(|source| takeaway_agent_access::Error::Database {
+        action: "load meeting",
+        source,
+    })?;
+    readable
+        .map(|_| ())
+        .ok_or_else(|| takeaway_agent_access::Error::NotFound(format!("meeting '{session}'")))
+}
+
 pub(super) async fn load_meeting(
     runtime: &RuntimeHandle,
     session: &str,
@@ -475,12 +500,17 @@ pub(super) async fn load_meeting(
     let meeting_id = session.to_owned();
     runtime
         .read(cancellation.clone(), move |services| async move {
-            match takeaway_agent_access::get_meeting(
-                services.db.pool(),
-                takeaway_agent_access::GetMeetingInput { meeting_id },
-            )
-            .await
-            {
+            let meeting = match readable(services.db.pool(), &meeting_id).await {
+                Ok(()) => {
+                    takeaway_agent_access::get_meeting(
+                        services.db.pool(),
+                        takeaway_agent_access::GetMeetingInput { meeting_id },
+                    )
+                    .await
+                }
+                Err(error) => Err(error),
+            };
+            match meeting {
                 Ok(meeting) => Ok(Some(meeting)),
                 Err(takeaway_agent_access::Error::NotFound(_)) => Ok(None),
                 Err(error) => Err(failure(error)),
