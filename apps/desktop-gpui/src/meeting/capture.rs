@@ -4156,6 +4156,7 @@ mod callback_tests {
             vec![id.clone()],
             "Projects".into(),
             desktop_runtime::CancellationToken::new(),
+            |_, _| async { Ok(true) },
         )
         .await
         .unwrap();

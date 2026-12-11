@@ -759,13 +759,13 @@ fn tool_definitions() -> Vec<Value> {
         ),
         tool(
             "create_folder",
-            "Create a named meeting folder, including parent folders for a nested path. List folders first and reuse an existing destination when it matches the user's request. This does not move any meetings.",
+            "Create a named meeting folder, including parent folders for a nested path. List folders first and reuse an existing destination when it matches the user's request. This does not move any meetings. The user approves the new folder first; a declined result changed nothing.",
             json!({"folder_path": {"type": "string"}}),
             &["folder_path"],
         ),
         tool(
             "move_meetings_to_folder",
-            "Move up to 200 existing meetings into an existing folder, or use an empty folder_path to unfile them. This changes folder assignment only; it does not merge meetings or move contents between meetings. Resolve meeting IDs with list_meetings or get_recurring_meeting_history and use the exact destination from list_folders or create_folder. For all/every requests, follow meeting pagination and submit each batch. Results report moved, unchanged, and failed meetings separately; never claim failures succeeded.",
+            "Move up to 200 existing meetings into an existing folder, or use an empty folder_path to unfile them. This changes folder assignment only; it does not merge meetings or move contents between meetings. Resolve meeting IDs with list_meetings or get_recurring_meeting_history and use the exact destination from list_folders or create_folder. For all/every requests, follow meeting pagination and submit each batch. The user approves each batch first; a declined result moved nothing. Locked meetings report as not found. Results report moved, unchanged, and failed meetings separately; never claim failures succeeded.",
             json!({"meeting_ids": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "maxItems": 200}, "folder_path": folder_path}),
             &["meeting_ids", "folder_path"],
         ),

@@ -322,7 +322,7 @@ async fn save_terms(runtime: &RuntimeHandle, terms: Vec<String>) -> Result<Vec<S
     Ok(added)
 }
 
-fn declined(mut value: Value) -> Value {
+pub(crate) fn declined(mut value: Value) -> Value {
     value["status"] = json!("declined");
     value["message"] = json!("Declined by user. Nothing was changed.");
     value

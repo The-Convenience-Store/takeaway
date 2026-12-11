@@ -417,7 +417,7 @@ impl Render for AiPane {
                                         .cursor_pointer()
                                         .child("Apply")
                                         .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.services.approvals.decide(&approve, true);
+                                            this.services.approvals.resolve(&approve, true);
                                             cx.notify();
                                         })),
                                 )
@@ -430,7 +430,7 @@ impl Render for AiPane {
                                         .cursor_pointer()
                                         .child(cancel.text)
                                         .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.services.approvals.decide(&reject, false);
+                                            this.services.approvals.resolve(&reject, false);
                                             cx.notify();
                                         }))
                                 }),

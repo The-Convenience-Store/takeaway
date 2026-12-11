@@ -89,10 +89,6 @@ impl Approvals {
         })
     }
 
-    pub fn decide(&self, id: &str, approved: bool) {
-        self.resolve(id, approved);
-    }
-
     /// Registers the edit, opens its review and waits. A stopped chat forgets the edit; its
     /// proposal stays pending for the note's banner.
     async fn wait(
@@ -348,17 +344,44 @@ async fn execute(
             .await
         }
         MeetingTool::CreateFolder { folder_path } => {
+            let edit = action(
+                &context,
+                String::new(),
+                "No new folder".into(),
+                format!("Create folder {folder_path}"),
+            );
+            if !approvals
+                .wait(edit, context.review.as_ref(), &cancellation)
+                .await?
+            {
+                return Ok(super::correction::declined(json!({})));
+            }
             crate::workspace::chat_folders::create(runtime, folder_path).await
         }
         MeetingTool::MoveMeetingsToFolder {
             meeting_ids,
             folder_path,
         } => {
+            let destination = if folder_path.trim().is_empty() {
+                "Move out of folders".to_owned()
+            } else {
+                format!("Move to {}", folder_path.trim())
+            };
+            let confirm = |first: String, titles: Vec<String>| {
+                let edit = action(
+                    &context,
+                    first,
+                    format!("{}\nStay where they are", titles.join("\n")),
+                    format!("{}\n{destination}", titles.join("\n")),
+                );
+                approvals.wait(edit, context.review.as_ref(), &cancellation)
+            };
             crate::workspace::chat_folders::move_meetings(
                 runtime,
                 meeting_ids,
                 folder_path,
-                cancellation,
+                cancellation.clone(),
+                confirm,
             )
             .await
         }

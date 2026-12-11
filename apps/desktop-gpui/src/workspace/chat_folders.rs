@@ -10,6 +10,7 @@ use super::folders::{LIBRARY_SQL, decode_library, filesystem, move_notes};
 use crate::meeting::model::failure;
 
 const INVALID_PATH: &str = "Use a relative folder path without empty, . or .. segments";
+const READABLE: &str = "(locked = 0 OR id IN (SELECT value FROM json_each(?)))";
 
 async fn folder_paths(runtime: &RuntimeHandle) -> Result<Vec<String>> {
     let rows = runtime
@@ -66,13 +67,19 @@ pub async fn create(runtime: &RuntimeHandle, path: String) -> Result<Value> {
     Ok(json!({"status": "ok", "folder_path": created}))
 }
 
-/// Moves each meeting on its own, reporting moved, unchanged and failed meetings.
-pub async fn move_meetings(
+/// Once `confirm(first meeting, titles)` approves, moves each meeting on its own, reporting
+/// moved, unchanged and failed meetings. A locked note counts as missing unless revealed.
+pub async fn move_meetings<Confirm, Decision>(
     runtime: &RuntimeHandle,
     ids: Vec<String>,
     path: String,
     cancellation: CancellationToken,
-) -> Result<Value> {
+    confirm: Confirm,
+) -> Result<Value>
+where
+    Confirm: FnOnce(String, Vec<String>) -> Decision,
+    Decision: std::future::Future<Output = Result<bool>>,
+{
     if ids.is_empty() || ids.len() > 200 {
         return Err(failure("Provide between 1 and 200 meeting ids"));
     }
@@ -85,19 +92,51 @@ pub async fn move_meetings(
         }));
     }
     let mut seen = HashSet::new();
+    let ids = ids
+        .into_iter()
+        .filter(|id| seen.insert(id.clone()))
+        .collect::<Vec<_>>();
+    let open = crate::meeting::access::param();
+    let open = open.as_str().unwrap_or("[]").to_owned();
+    let (wanted, visible_open) = (json!(ids).to_string(), open.clone());
+    let visible = runtime
+        .read(cancellation.clone(), move |services| async move {
+            services
+                .executor
+                .execute(
+                    format!("SELECT id, title FROM sessions WHERE id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL AND {READABLE}"),
+                    vec![json!(wanted), json!(visible_open)],
+                )
+                .await
+                .map_err(failure)
+        })?
+        .receive()
+        .await?;
+    if let Some(first) = visible.first().and_then(|row| row["id"].as_str()) {
+        let titles = visible
+            .iter()
+            .map(|row| match row["title"].as_str().map(str::trim) {
+                Some(title) if !title.is_empty() => title.to_owned(),
+                _ => "Untitled".to_owned(),
+            })
+            .collect();
+        if !confirm(first.to_owned(), titles).await? {
+            return Ok(crate::meeting::correction::declined(json!({"folder_path": path})));
+        }
+    }
     let mut results = Vec::new();
-    for id in ids.into_iter().filter(|id| seen.insert(id.clone())) {
+    for id in ids {
         if cancellation.is_cancelled() {
             return Err(ServiceError::Cancelled);
         }
-        let (meeting_id, destination) = (id.clone(), path.clone());
+        let (meeting_id, destination, open) = (id.clone(), path.clone(), open.clone());
         let outcome = runtime
             .submit(move |services| async move {
                 let rows = services
                     .executor
                     .execute(
-                        "SELECT title, folder_path FROM sessions WHERE id = ? AND deleted_at IS NULL".into(),
-                        vec![json!(meeting_id)],
+                        format!("SELECT title, folder_path FROM sessions WHERE id = ? AND deleted_at IS NULL AND {READABLE}"),
+                        vec![json!(meeting_id), json!(open)],
                     )
                     .await
                     .map_err(failure)?;
@@ -283,4 +322,100 @@ pub async fn read_material(
         base,
         json!({"readable": true, "truncated": truncated, "contextText": text}),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn moves_wait_for_approval_and_skip_locked_notes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("folders.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let mut ids = Vec::new();
+        for title in ["Open", "Private"] {
+            let note = runtime.create_note(title.into()).unwrap().receive().await.unwrap();
+            ids.push(note.summary.id.0.to_string());
+        }
+        let locked = ids[1].clone();
+        runtime
+            .submit(move |services| async move {
+                services
+                    .executor
+                    .execute(
+                        "UPDATE sessions SET locked = 1 WHERE id = ?".into(),
+                        vec![json!(locked)],
+                    )
+                    .await
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        create(&runtime, "Projects".into()).await.unwrap();
+        let folder_of = |id: String| {
+            let runtime = runtime.clone();
+            async move {
+                runtime
+                    .read(CancellationToken::new(), move |services| async move {
+                        services
+                            .executor
+                            .execute(
+                                "SELECT folder_path FROM sessions WHERE id = ?".into(),
+                                vec![json!(id)],
+                            )
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive()
+                    .await
+                    .unwrap()[0]["folder_path"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            }
+        };
+
+        let declined = move_meetings(
+            &runtime,
+            ids.clone(),
+            "Projects".into(),
+            CancellationToken::new(),
+            |_, _| async { Ok(false) },
+        )
+        .await
+        .unwrap();
+        assert_eq!(declined["status"], "declined");
+        assert_eq!(folder_of(ids[0].clone()).await, "");
+
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        let moved = move_meetings(
+            &runtime,
+            ids.clone(),
+            "Projects".into(),
+            CancellationToken::new(),
+            move |_, titles| {
+                *seen.lock().unwrap() = titles;
+                async { Ok(true) }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(*asked.lock().unwrap(), ["Open"]);
+        assert_eq!(moved["moved"], 1);
+        assert_eq!(moved["failed"], 1);
+        assert!(!moved.to_string().contains("Private"), "{moved}");
+        assert_eq!(folder_of(ids[0].clone()).await, "Projects");
+        assert_eq!(folder_of(ids[1].clone()).await, "");
+        runtime.shutdown().await.unwrap();
+    }
 }
