@@ -284,6 +284,16 @@ fn text(row: &Value, key: &str) -> String {
     row[key].as_str().unwrap_or_default().to_owned()
 }
 
+/// The terms the approved text shows. The review card shows only that text, so a term outside
+/// it would reach every later transcription unseen.
+fn shown_terms(terms: Vec<String>, new_text: &str) -> Vec<String> {
+    let shown = new_text.to_lowercase();
+    terms
+        .into_iter()
+        .filter(|term| !term.trim().is_empty() && shown.contains(&term.trim().to_lowercase()))
+        .collect()
+}
+
 /// Adds new dictionary terms to the stored preference, returning the ones added.
 async fn save_terms(runtime: &RuntimeHandle, terms: Vec<String>) -> Result<Vec<String>> {
     const KEY: &str = "personalization_dictionary_terms";
@@ -563,7 +573,8 @@ where
         }));
     }
 
-    let (added, dictionary_failed) = match save_terms(runtime, request.dictionary_terms).await {
+    let terms = shown_terms(request.dictionary_terms, &new);
+    let (added, dictionary_failed) = match save_terms(runtime, terms).await {
         Ok(added) => (added, false),
         Err(_) => (Vec::new(), true),
     };
@@ -844,6 +855,17 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_terms_in_the_reviewed_text_are_saved() {
+        assert_eq!(
+            shown_terms(
+                vec!["Kubernetes".into(), "junk".into(), " ".into(), "acme".into()],
+                "Ship Kubernetes for ACME",
+            ),
+            ["Kubernetes", "acme"]
+        );
+    }
 
     #[test]
     fn a_move_is_stale_when_a_note_is_saved_while_approval_waits() {
