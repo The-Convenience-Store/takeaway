@@ -18,17 +18,17 @@ impl WorkspaceView {
         use super::resource_list::{dialog_button, glass_dialog};
         let colors = theme(window);
         let (title, title_locale) = if count == 1 {
-            let resolved = crate::i18n::t_resolved("Delete 1 selected note?", cx);
+            let resolved = crate::i18n::t_resolved("Delete this note?", cx);
             (resolved.text.to_owned(), resolved.locale)
         } else {
             let count = count.to_string();
             crate::i18n::tf_resolved(
-                "Delete {pendingDeleteCount} selected notes?",
+                "Delete {pendingDeleteCount} notes?",
                 &[("pendingDeleteCount", count.as_str())],
                 cx,
             )
         };
-        let description = crate::i18n::t_resolved("You can undo this action for a short time.", cx);
+        let description = crate::i18n::t_resolved("Its transcript, recording and chat are deleted too.", cx);
         let cancel = crate::i18n::t_resolved("Cancel", cx);
         let delete = crate::i18n::t_resolved("Delete", cx);
         crate::i18n::locale_scope(

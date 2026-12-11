@@ -1,5 +1,5 @@
 //! Delete with undo: a note is
-//! tombstoned at once, an Undo toast restores it for five seconds, then its folder is removed.
+//! tombstoned at once, an Undo toast restores it for five seconds, then it is purged with its files.
 
 use std::{
     sync::Arc,
@@ -123,7 +123,8 @@ async fn tombstone_rows(
 }
 
 /// Once undo has expired, removes the deleted note's folder and any
-/// orphaned interrupted-capture marker.
+/// orphaned interrupted-capture marker, then every row tied to the note with the purge
+/// `takeaway meetings delete` uses. A note still recording keeps its tombstoned rows.
 fn finalize(
     runtime: &RuntimeHandle,
     id: SessionId,
@@ -150,6 +151,7 @@ fn finalize(
         .await
         .map_err(failure)??;
         if clear_recovery_marker {
+            purge(services.db.pool(), &id.0).await?;
             services
                 .executor
                 .execute(
@@ -164,6 +166,32 @@ fn finalize(
         }
         Ok(())
     })
+}
+
+async fn purge(pool: &sqlx::SqlitePool, id: &str) -> Result<()> {
+    use sqlx::Connection as _;
+    let mut connection = pool.acquire().await.map_err(failure)?;
+    sqlx::query("PRAGMA secure_delete=ON")
+        .execute(&mut *connection)
+        .await
+        .map_err(failure)?;
+    let mut tx = connection
+        .begin_with("BEGIN IMMEDIATE")
+        .await
+        .map_err(failure)?;
+    let deleted: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sessions WHERE id = ? AND deleted_at IS NOT NULL)",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(failure)?;
+    if deleted {
+        takeaway_db_app::purge_local_session(&mut tx, id)
+            .await
+            .map_err(failure)?;
+    }
+    tx.commit().await.map_err(failure)
 }
 
 /// Notes deleted together, restored together by one Undo.
@@ -209,7 +237,7 @@ impl Pending {
 }
 
 impl WorkspaceView {
-    /// The single delete: no confirmation, an Undo toast instead. Edits still waiting
+    /// The single delete, once the person confirms, with a short Undo after. Edits still waiting
     /// on the save debounce are saved first, with every note in the deletion read-only
     /// meanwhile: the tombstone rejects later saves, and Undo would restore the older body.
     pub(super) fn delete_notes(&mut self, ids: &[SessionId], batch: bool, cx: &mut Context<Self>) {
@@ -672,7 +700,8 @@ mod tests {
                     )
                     .await
                     .map_err(failure)?;
-                Ok(!rows[0]["deleted_at"].is_null())
+                // A finalized deletion leaves no row at all.
+                Ok(rows.first().is_none_or(|row| !row["deleted_at"].is_null()))
             })
             .unwrap();
         block_on(reply.receive()).unwrap()
@@ -766,6 +795,20 @@ mod tests {
             editor.replace_content(&body.to_string(), cx)
         });
         editor
+    }
+
+    #[gpui::test]
+    fn deleting_a_note_asks_first(cx: &mut gpui::TestAppContext) {
+        let (_directory, runtime, workspace, cx) = workspace(cx);
+        let open = block_on(runtime.create_note("Draft".into()).unwrap().receive()).unwrap();
+        let session = open.summary.id.clone();
+        let request = super::super::library::OpenNote::Delete(vec![session.clone()].into());
+        workspace.update(cx, |workspace, cx| workspace.handle_note(&request, cx));
+        cx.run_until_parked();
+        assert!(!deleted(&runtime, &session), "nothing is deleted before the person confirms");
+        workspace.update(cx, |workspace, cx| workspace.confirm_delete_selected(cx));
+        settle(cx, |_| deleted(&runtime, &session));
+        shut_down(&runtime, cx);
     }
 
     /// Deleting a note within the save debounce of an edit lost the edit: its save ran after
@@ -1382,6 +1425,7 @@ mod tests {
             runtime
                 .submit({
                     let marker_key = marker_key.clone();
+                    let session_id = session.0.clone();
                     move |services| async move {
                         services
                             .executor
@@ -1391,6 +1435,18 @@ mod tests {
                             )
                             .await
                             .map_err(failure)?;
+                        sqlx::query("INSERT INTO chat_groups (id) VALUES (?)")
+                            .bind(session_id.as_ref())
+                            .execute(services.db.pool())
+                            .await
+                            .map_err(failure)?;
+                        sqlx::query(
+                            "INSERT INTO chat_messages (id, chat_group_id, content) VALUES ('m1', ?, 'Private answer')",
+                        )
+                        .bind(session_id.as_ref())
+                        .execute(services.db.pool())
+                        .await
+                        .map_err(failure)?;
                         Ok(services.vault.clone())
                     }
                 })
@@ -1490,6 +1546,27 @@ mod tests {
             !session_dir.exists(),
             "finalizing deletion must remove the session directory alongside the marker"
         );
+        let left = block_on(
+            runtime
+                .submit({
+                    let session_id = session.0.clone();
+                    move |services| async move {
+                        sqlx::query_scalar::<_, i64>(
+                            "SELECT (SELECT count(*) FROM sessions WHERE id = ?1)
+                                  + (SELECT count(*) FROM chat_groups WHERE id = ?1)
+                                  + (SELECT count(*) FROM chat_messages WHERE chat_group_id = ?1)",
+                        )
+                        .bind(session_id.as_ref())
+                        .fetch_one(services.db.pool())
+                        .await
+                        .map_err(failure)
+                    }
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert_eq!(left, 0, "finalizing deletion purges the note and its chat");
         shut_down(&runtime, cx);
     }
 

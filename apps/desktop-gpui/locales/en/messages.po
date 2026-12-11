@@ -585,9 +585,6 @@ msgstr "Default template {title}"
 msgid "Delete"
 msgstr "Delete"
 
-msgid "Delete 1 selected note?"
-msgstr "Delete 1 selected note?"
-
 msgid "Delete selected ({sessionCount})"
 msgstr "Delete selected ({sessionCount})"
 
@@ -609,8 +606,11 @@ msgstr "Delete note"
 msgid "Delete this event"
 msgstr "Delete this event"
 
-msgid "Delete {pendingDeleteCount} selected notes?"
-msgstr "Delete {pendingDeleteCount} selected notes?"
+msgid "Delete this note?"
+msgstr "Delete this note?"
+
+msgid "Delete {pendingDeleteCount} notes?"
+msgstr "Delete {pendingDeleteCount} notes?"
 
 msgid "Describe the template purpose..."
 msgstr "Describe the template purpose..."
@@ -950,6 +950,9 @@ msgstr "Intelligence"
 
 msgid "It couldn't be sent. Try again."
 msgstr "It couldn't be sent. Try again."
+
+msgid "Its transcript, recording and chat are deleted too."
+msgstr "Its transcript, recording and chat are deleted too."
 
 msgid "Job title"
 msgstr "Job title"
@@ -2107,9 +2110,6 @@ msgstr "You"
 
 msgid "You can"
 msgstr "You can"
-
-msgid "You can undo this action for a short time."
-msgstr "You can undo this action for a short time."
 
 msgid "You have an active plan"
 msgstr "You have an active plan"

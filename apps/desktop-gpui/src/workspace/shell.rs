@@ -479,8 +479,9 @@ impl WorkspaceView {
                 })
                 .detach();
             }
-            OpenNote::Delete(ids) => self.delete_notes(ids, false, cx),
-            OpenNote::DeleteSelected(ids) => self.request_delete_selected(ids.clone(), cx),
+            OpenNote::Delete(ids) | OpenNote::DeleteSelected(ids) => {
+                self.request_delete_selected(ids.clone(), cx)
+            }
             OpenNote::Move {
                 ids,
                 folder,
