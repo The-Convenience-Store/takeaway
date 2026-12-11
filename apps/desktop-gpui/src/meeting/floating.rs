@@ -1,22 +1,18 @@
-//! The floating meeting bar: the macOS panel with the live transcript bubbles.
+//! The floating meeting bar: the compact macOS panel shown while a meeting records.
 //! It renders inside its own transparent window sized by [`container_size`].
 
-use std::{cell::RefCell, rc::Rc, sync::Arc};
+use std::{cell::RefCell, rc::Rc};
 
-use desktop_runtime::SessionId;
 use gpui::{
     Context, DispatchPhase, Entity, EventEmitter, FontWeight, Hsla, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Render, ScrollEvent, SharedString, Size, Subscription, Window,
-    canvas, div, point, prelude::*, px, size, svg,
+    MouseMoveEvent, MouseUpEvent, Render, Size, Subscription, Window, canvas, div, point,
+    prelude::*, px, size, svg,
 };
-use takeaway_listener_core::LiveTranscriptSegment;
-use takeaway_transcript::{ChannelProfile, SegmentKey, SpeakerLabeler};
 
-use super::live::{CaptureMode, LiveMeeting, LiveState};
+use super::live::LiveState;
 use super::widgets::dancing_bars;
 use crate::ui::{
     a11y::Accessible,
-    scroll::BottomAnchor,
     theme::{Theme, radius, theme},
 };
 
@@ -32,9 +28,6 @@ pub(crate) const EXPANDED_PADDING: f32 = 12.;
 const HANDLE_TOP_PADDING: f32 = 7.;
 const HANDLE_HEIGHT: f32 = 12.;
 pub const HANDLE_RESERVED: f32 = HANDLE_TOP_PADDING + HANDLE_HEIGHT + 2.;
-/// How many live transcript segments the bar keeps.
-const BUBBLE_LIMIT: usize = 200;
-const OVERLAP_MS: i64 = 300;
 /// Movements past 4px drag the panel and
 /// suppress the release click on buttons underneath.
 const DRAG_CLICK_THRESHOLD: f32 = 4.;
@@ -199,7 +192,7 @@ impl FloatingDrag {
 }
 
 /// Registers window-wide capture/bubble mouse listeners so dragging anywhere on a floating bar
-/// (including over buttons and the expanded transcript) moves the panel without triggering clicks.
+/// (including over buttons and expanded content) moves the panel without triggering clicks.
 /// Must be mounted as the first child of the bar's root so its `Bubble` mouse-up runs after child
 /// `on_click` handlers and clears click suppression cleanly.
 pub(crate) fn floating_drag_canvas(drag: Rc<RefCell<FloatingDrag>>) -> impl IntoElement {
@@ -262,162 +255,10 @@ pub fn container_size(expanded: bool, shows_expand: bool) -> Size<gpui::Pixels> 
     )
 }
 
-/// Whether the caption toggle shows: captions exist only for live transcription.
-pub fn shows_expand(live: &LiveMeeting) -> bool {
-    live.capture == CaptureMode::Live || live.paused.is_some()
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Bubble {
-    pub id: String,
-    pub speaker: SharedString,
-    pub text: SharedString,
-    pub is_self: bool,
-    start_ms: i64,
-    end_ms: i64,
-    pub overlaps_previous: bool,
-    pub overlaps_next: bool,
-}
-
-/// The text of a transcript segment.
-fn segment_text(segment: &LiveTranscriptSegment) -> String {
-    let words: Vec<&str> = segment
-        .words
-        .iter()
-        .map(|word| word.text.trim())
-        .filter(|word| !word.is_empty())
-        .collect();
-    let mut joined = String::new();
-    for word in words {
-        let punctuation = word.starts_with([',', '.', '?', '!', ';', ':']);
-        if !joined.is_empty() && !punctuation {
-            joined.push(' ');
-        }
-        joined.push_str(word);
-    }
-    let text = if joined.is_empty() {
-        segment.text.as_str()
-    } else {
-        joined.as_str()
-    };
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// The newest segments as chat bubbles, the
-/// microphone as "You" and other voices numbered in the order they were first heard.
-pub fn bubbles(
-    segments: &[Arc<LiveTranscriptSegment>],
-    labeler: &mut SpeakerLabeler,
-) -> Vec<Bubble> {
-    bubbles_for_locale(segments, labeler, crate::i18n::SOURCE_LOCALE)
-}
-
-pub fn bubbles_for_locale(
-    segments: &[Arc<LiveTranscriptSegment>],
-    labeler: &mut SpeakerLabeler,
-    locale: &str,
-) -> Vec<Bubble> {
-    let start = segments.len().saturating_sub(BUBBLE_LIMIT);
-    let self_label = crate::i18n::t_static(locale, "You");
-    let mut bubbles: Vec<Bubble> = segments[start..]
-        .iter()
-        .filter_map(|segment| {
-            let text = segment_text(segment);
-            if text.is_empty() {
-                return None;
-            }
-            // Every voice takes a number in first-heard order, the microphone included, so
-            // remote voices keep the transcript tab's numbers.
-            let number = labeler.unknown_speaker_number(&anonymous(&segment.key));
-            let is_self = segment.key.channel == ChannelProfile::DirectMic;
-            let speaker = if is_self {
-                self_label.to_owned()
-            } else {
-                format!("Speaker {number}")
-            };
-            Some(Bubble {
-                id: segment.id.clone(),
-                speaker: speaker.into(),
-                text: text.into(),
-                is_self,
-                start_ms: segment.start_ms,
-                end_ms: segment.end_ms,
-                overlaps_previous: false,
-                overlaps_next: false,
-            })
-        })
-        .collect();
-    mark_overlaps(&mut bubbles);
-    bubbles
-}
-
-fn anonymous(key: &SegmentKey) -> SegmentKey {
-    SegmentKey {
-        speaker_human_id: None,
-        ..key.clone()
-    }
-}
-
-/// Marks speech that runs 300ms into another speaker's.
-fn mark_overlaps(bubbles: &mut [Bubble]) {
-    fn other(boundaries: &[(bool, SharedString, i64)], bubble: &Bubble) -> Option<i64> {
-        boundaries
-            .iter()
-            .find(|(is_self, speaker, _)| *is_self != bubble.is_self || *speaker != bubble.speaker)
-            .map(|boundary| boundary.2)
-    }
-    fn rank(
-        boundaries: &mut Vec<(bool, SharedString, i64)>,
-        bubble: &Bubble,
-        value: i64,
-        largest: bool,
-    ) {
-        let better = |candidate: i64, current: i64| {
-            if largest {
-                candidate > current
-            } else {
-                candidate < current
-            }
-        };
-        match boundaries
-            .iter_mut()
-            .find(|(is_self, speaker, _)| *is_self == bubble.is_self && *speaker == bubble.speaker)
-        {
-            Some(existing) if better(value, existing.2) => existing.2 = value,
-            Some(_) => {}
-            None => boundaries.push((bubble.is_self, bubble.speaker.clone(), value)),
-        }
-        boundaries.sort_by_key(|boundary| if largest { -boundary.2 } else { boundary.2 });
-        boundaries.truncate(2);
-    }
-    let mut latest_ends = Vec::new();
-    for bubble in bubbles.iter_mut() {
-        let long = bubble.end_ms - bubble.start_ms >= OVERLAP_MS;
-        bubble.overlaps_previous = long
-            && other(&latest_ends, bubble).is_some_and(|end| end >= bubble.start_ms + OVERLAP_MS);
-        rank(&mut latest_ends, bubble, bubble.end_ms, true);
-    }
-    let mut earliest_starts = Vec::new();
-    for bubble in bubbles.iter_mut().rev() {
-        bubble.overlaps_next = other(&earliest_starts, bubble)
-            .is_some_and(|start| start <= bubble.end_ms - OVERLAP_MS);
-        if bubble.end_ms - bubble.start_ms >= OVERLAP_MS {
-            rank(&mut earliest_starts, bubble, bubble.start_ms, false);
-        }
-    }
-}
-
 pub struct FloatingBar {
     live: Entity<LiveState>,
-    session: Option<SessionId>,
-    expanded: bool,
     hovered: bool,
     stop_hovered: bool,
-    labeler: SpeakerLabeler,
-    bubbles: Vec<Bubble>,
-    segments: Option<Arc<[Arc<LiveTranscriptSegment>]>>,
-    locale: &'static str,
-    scroll: BottomAnchor,
     drag: Rc<RefCell<FloatingDrag>>,
     _observe: Subscription,
     _locale_observe: Subscription,
@@ -427,177 +268,16 @@ impl EventEmitter<FloatingEvent> for FloatingBar {}
 
 impl FloatingBar {
     pub fn new(live: Entity<LiveState>, cx: &mut Context<Self>) -> Self {
-        let observe = cx.observe(&live, |this, _, cx| this.refresh(cx));
-        let locale_observe =
-            cx.observe_global::<crate::i18n::LocaleState>(|this, cx| this.refresh(cx));
-        let mut bar = Self {
+        let observe = cx.observe(&live, |_, _, cx| cx.notify());
+        let locale_observe = cx.observe_global::<crate::i18n::LocaleState>(|_, cx| cx.notify());
+        Self {
             live,
-            session: None,
-            expanded: false,
             hovered: false,
             stop_hovered: false,
-            labeler: SpeakerLabeler::new(),
-            bubbles: Vec::new(),
-            segments: None,
-            locale: crate::i18n::current_locale(cx),
-            scroll: BottomAnchor::new(true),
             drag: Rc::new(RefCell::new(FloatingDrag::default())),
             _observe: observe,
             _locale_observe: locale_observe,
-        };
-        bar.refresh(cx);
-        bar
-    }
-
-    /// Whether the live transcript drawer is currently expanded.
-    pub fn expanded(&self) -> bool {
-        self.expanded
-    }
-
-    /// Opens or collapses the live transcript, as the expand control does.
-    pub fn set_expanded(&mut self, expanded: bool, cx: &mut Context<Self>) {
-        let shows_expand = self.live.read(cx).current().is_some_and(shows_expand);
-        let expanded = expanded && shows_expand;
-        if self.expanded != expanded {
-            self.expanded = expanded;
-            self.scroll.scroll_to_bottom();
-            cx.notify();
         }
-    }
-
-    fn refresh(&mut self, cx: &mut Context<Self>) {
-        let Some(live) = self.live.read(cx).current().cloned() else {
-            return;
-        };
-        if self.session.as_ref() != Some(&live.session) {
-            // Each meeting starts with captions minimized.
-            self.session = Some(live.session.clone());
-            self.labeler = SpeakerLabeler::new();
-            self.expanded = false;
-            self.scroll.pin();
-        }
-        if self.expanded && !shows_expand(&live) {
-            self.set_expanded(false, cx);
-        }
-        let locale = crate::i18n::current_locale(cx);
-        let changed = self
-            .segments
-            .as_ref()
-            .is_none_or(|segments| !Arc::ptr_eq(segments, &live.segments))
-            || self.locale != locale;
-        if changed {
-            self.bubbles = bubbles_for_locale(&live.segments, &mut self.labeler, locale);
-            self.segments = Some(live.segments.clone());
-            self.locale = locale;
-        }
-        cx.notify();
-    }
-
-    fn expanded_panel(
-        &self,
-        palette: &Palette,
-        notice: Option<SharedString>,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let mut previous: Option<&Bubble> = None;
-        let mut rows = Vec::new();
-        for bubble in &self.bubbles {
-            let label = previous.is_none_or(|previous| {
-                previous.speaker != bubble.speaker || previous.is_self != bubble.is_self
-            });
-            rows.push(bubble_row(bubble, label, palette).into_any_element());
-            previous = Some(bubble);
-        }
-        self.scroll.sync_render(true);
-        let has_content = !self.bubbles.is_empty();
-        div()
-            .size_full()
-            .relative()
-            .p(px(EXPANDED_PADDING))
-            .child(
-                div()
-                    .id("floating-transcript")
-                    .debug_selector(|| "floating-transcript".into())
-                    .size_full()
-                    .overflow_y_scroll()
-                    .track_scroll(self.scroll.handle())
-                    .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
-                        if this.scroll.on_scroll(event, window) {
-                            cx.notify();
-                        }
-                    }))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(8.))
-                            .children(rows)
-                            .when_some(notice, |view, notice| {
-                                view.child(
-                                    div()
-                                        .w_full()
-                                        .py(px(6.))
-                                        .text_size(px(12.))
-                                        .text_center()
-                                        .text_color(palette.content.opacity(0.55))
-                                        .child(notice),
-                                )
-                            })
-                            .child(div().h(px(EXPANDED_PADDING)))
-                            .child(
-                                div()
-                                    .id("floating-transcript-anchor")
-                                    .h(px(1.))
-                                    .flex_shrink_0(),
-                            ),
-                    ),
-            )
-            .when(
-                !self.scroll.is_pinned() && !self.scroll.is_at_bottom() && has_content,
-                |view| {
-                    view.child(
-                        div()
-                            .absolute()
-                            .bottom(px(EXPANDED_PADDING))
-                            .left_0()
-                            .right_0()
-                            .flex()
-                            .justify_center()
-                            .child(
-                                div()
-                                    .id("floating-bottom")
-                                    .a11y_button("Go to bottom")
-                                    .a11y_language(crate::i18n::SOURCE_LOCALE)
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.))
-                                    .px(px(12.))
-                                    .py(px(7.))
-                                    .rounded(radius::CONTROL)
-                                    .bg(palette.chip)
-                                    .border(px(0.5))
-                                    .border_color(palette.chip_stroke)
-                                    .text_color(palette.content)
-                                    .text_size(px(11.))
-                                    .font_weight(crate::ui::theme::MEDIUM)
-                                    .cursor_pointer()
-                                    .child(icon(
-                                        "meeting/ArrowDown02Icon.svg",
-                                        10.,
-                                        palette.content,
-                                    ))
-                                    .child("Go to bottom")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        if this.drag.borrow().suppressing_click() {
-                                            return;
-                                        }
-                                        this.scroll.scroll_to_bottom();
-                                        cx.notify();
-                                    })),
-                            ),
-                    )
-                },
-            )
     }
 }
 
@@ -611,12 +291,6 @@ pub(crate) struct Palette {
     pub dots: Hsla,
     pub chip: Hsla,
     pub chip_stroke: Hsla,
-    bubble_speaker: Hsla,
-    bubble_overlap_icon: Hsla,
-    bubble_text: Hsla,
-    bubble_self: Hsla,
-    bubble_other: Hsla,
-    overlap: Hsla,
 }
 
 /// The bar's colors, shared with the dictation panel.
@@ -637,17 +311,6 @@ pub(crate) fn palette_with(colors: Theme, dark: bool) -> Palette {
         dots: content.opacity(pick(0.48, 0.36)),
         chip: colors.card,
         chip_stroke: colors.border,
-        bubble_speaker: content.opacity(pick(0.88, 0.78)),
-        bubble_overlap_icon: content.opacity(pick(0.72, 0.62)),
-        bubble_text: content,
-        bubble_self: colors.primary.opacity(pick(0.22, 0.12)),
-        // On paper the warm band is too faint behind text, so Paper uses the hairline tone.
-        bubble_other: if dark {
-            colors.secondary
-        } else {
-            colors.border
-        },
-        overlap: content.opacity(pick(0.26, 0.24)),
     }
 }
 
@@ -657,76 +320,6 @@ pub(crate) fn icon(path: &'static str, size: f32, color: Hsla) -> gpui::Svg {
         .size(px(size))
         .flex_shrink_0()
         .text_color(color)
-}
-
-fn bubble_row(bubble: &Bubble, label: bool, palette: &Palette) -> impl IntoElement {
-    let overlapping = bubble.overlaps_previous || bubble.overlaps_next;
-    let content = div()
-        .flex_1()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .gap(px(4.))
-        .when(label || overlapping, |view| {
-            view.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .when(label, |row| {
-                        row.child(
-                            div()
-                                .text_size(px(10.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(palette.bubble_speaker)
-                                .truncate()
-                                .child(bubble.speaker.clone()),
-                        )
-                    })
-                    .when(overlapping, |row| {
-                        row.child(
-                            div()
-                                .size(px(12.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_size(px(8.))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(palette.bubble_overlap_icon)
-                                .child("↔"),
-                        )
-                    }),
-            )
-        })
-        .child(
-            div()
-                .w_full()
-                .px(px(11.))
-                .py(px(8.))
-                .rounded(radius::LG)
-                .bg(if bubble.is_self {
-                    palette.bubble_self
-                } else {
-                    palette.bubble_other
-                })
-                .when(overlapping, |view| {
-                    view.border_1().border_color(palette.overlap)
-                })
-                .text_size(px(13.))
-                .line_height(px(17.))
-                .text_color(palette.bubble_text)
-                .child(bubble.text.clone()),
-        );
-    div()
-        .flex()
-        .w_full()
-        .when(bubble.is_self, |row| {
-            row.child(div().w(px(40.)).flex_shrink_0())
-        })
-        .child(content)
-        .when(!bubble.is_self, |row| {
-            row.child(div().w(px(40.)).flex_shrink_0())
-        })
 }
 
 pub(crate) fn hover_handle(color: Hsla) -> impl IntoElement {
@@ -779,24 +372,16 @@ impl Render for FloatingBar {
         let colors = theme(window);
         let dark = crate::ui::theme::is_dark(window);
         let palette = palette_with(colors, dark);
-        let shows_expand = shows_expand(&live);
-        let expanded = self.expanded && shows_expand;
-        let container = container_size(expanded, shows_expand);
-        // The bar owns its window's size: compact, or tall enough for the live transcript.
+        let container = container_size(false, false);
+        // The bar owns its window's size.
         if window.viewport_size() != container {
             window.defer(cx, move |window, _| window.resize(container));
         }
         let width = container.width - px(INSET * 2.);
         let body = container.height - px(INSET * 2. + HANDLE_RESERVED);
-        let handle = self.hovered && !expanded;
+        let handle = self.hovered;
         let error = live.warning.is_some();
         let accent = colors.destructive;
-        let notice = live.warning.clone().or_else(|| live.paused.clone());
-        let stop_width = if shows_expand {
-            STOP_WIDTH
-        } else {
-            SOLO_STOP_WIDTH
-        };
         let stop_listening = crate::i18n::t_resolved("Stop listening", cx);
         let stop_text = crate::i18n::t("Stop", cx);
         let stop = div()
@@ -804,7 +389,7 @@ impl Render for FloatingBar {
             .debug_selector(|| "floating-stop".into())
             .a11y_button(stop_listening.text)
             .a11y_language(stop_listening.locale)
-            .w(px(stop_width))
+            .w(px(SOLO_STOP_WIDTH))
             .h(px(ICON_SIZE))
             .rounded(radius::CONTROL)
             .flex()
@@ -864,47 +449,15 @@ impl Render for FloatingBar {
             });
         let controls = div()
             .absolute()
-            .left((width - px(controls_width(shows_expand))) / 2.)
+            .left((width - px(controls_width(false))) / 2.)
             .top(body - px(COMPACT_HEIGHT))
-            .w(px(controls_width(shows_expand)))
+            .w(px(controls_width(false)))
             .h(px(COMPACT_HEIGHT))
             .flex()
             .items_center()
-            .child(stop)
-            .when(shows_expand, |controls| {
-                controls.child(
-                    div()
-                        .id("floating-expand")
-                        .debug_selector(|| "floating-expand".into())
-                        .a11y_button(if expanded { "Collapse" } else { "Expand" })
-                        .a11y_language(crate::i18n::SOURCE_LOCALE)
-                        .aria_expanded(expanded)
-                        .size(px(ICON_SIZE))
-                        .rounded(radius::CONTROL)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .hover(|style| style.bg(palette.control))
-                        .child(icon(
-                            if expanded {
-                                "meeting/ArrowShrinkIcon.svg"
-                            } else {
-                                "meeting/ArrowExpandIcon.svg"
-                            },
-                            14.,
-                            palette.content,
-                        ))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if this.drag.borrow().suppressing_click() {
-                                return;
-                            }
-                            this.set_expanded(!expanded, cx);
-                        })),
-                )
-            });
+            .child(stop);
         let bar_height = body + if handle { px(HANDLE_RESERVED) } else { px(0.) };
-        let bar_radius = if expanded || handle {
+        let bar_radius = if handle {
             radius::XL
         } else {
             px(COMPACT_HEIGHT / 2.)
@@ -919,7 +472,7 @@ impl Render for FloatingBar {
                 corner_radius: f32::from(bar_radius),
                 dark,
                 tinted: false,
-                interactive: !expanded,
+                interactive: true,
             }),
             crate::zoom::factor(cx),
         );
@@ -975,17 +528,6 @@ impl Render for FloatingBar {
                                 .bottom_0()
                                 .w(width)
                                 .h(body)
-                                .when(expanded, |view| {
-                                    view.child(
-                                        div()
-                                            .absolute()
-                                            .top_0()
-                                            .left_0()
-                                            .w(width)
-                                            .h(body - px(COMPACT_HEIGHT))
-                                            .child(self.expanded_panel(&palette, notice, cx)),
-                                    )
-                                })
                                 .child(controls),
                         ),
                 ),
@@ -995,98 +537,10 @@ impl Render for FloatingBar {
 
 #[cfg(test)]
 mod tests {
+    use super::super::live::LiveMeeting;
     use super::*;
-    use takeaway_transcript::SegmentWord;
-
-    fn segment(
-        id: &str,
-        channel: ChannelProfile,
-        speaker: Option<i32>,
-        range: (i64, i64),
-        words: &[&str],
-    ) -> Arc<LiveTranscriptSegment> {
-        Arc::new(LiveTranscriptSegment {
-            id: id.into(),
-            key: SegmentKey {
-                channel,
-                speaker_index: speaker,
-                speaker_human_id: None,
-            },
-            start_ms: range.0,
-            end_ms: range.1,
-            text: String::new(),
-            words: words
-                .iter()
-                .map(|text| SegmentWord {
-                    text: (*text).into(),
-                    start_ms: range.0,
-                    end_ms: range.1,
-                    channel,
-                    is_final: true,
-                    id: None,
-                })
-                .collect(),
-        })
-    }
-
-    #[test]
-    fn bubbles_label_speakers_join_words_and_mark_overlapping_speech() {
-        let segments = [
-            segment(
-                "a",
-                ChannelProfile::DirectMic,
-                None,
-                (0, 2000),
-                &[" Hello", " there", " ."],
-            ),
-            segment(
-                "b",
-                ChannelProfile::RemoteParty,
-                Some(1),
-                (1500, 4000),
-                &[" Hi"],
-            ),
-            segment(
-                "c",
-                ChannelProfile::RemoteParty,
-                Some(0),
-                (4200, 5000),
-                &[" Yes", ","],
-            ),
-            segment(
-                "d",
-                ChannelProfile::RemoteParty,
-                Some(1),
-                (5000, 5100),
-                &["  "],
-            ),
-        ];
-        let mut labeler = SpeakerLabeler::new();
-        let bubbles = bubbles(&segments, &mut labeler);
-        let summary: Vec<_> = bubbles
-            .iter()
-            .map(|bubble| {
-                (
-                    bubble.speaker.as_ref(),
-                    bubble.text.as_ref(),
-                    bubble.is_self,
-                )
-            })
-            .collect();
-        assert_eq!(
-            summary,
-            [
-                ("You", "Hello there.", true),
-                ("Speaker 2", "Hi", false),
-                ("Speaker 3", "Yes,", false)
-            ]
-        );
-        assert!(bubbles[0].overlaps_next && bubbles[1].overlaps_previous);
-        assert!(!bubbles[2].overlaps_previous && !bubbles[2].overlaps_next);
-        // Numbering is first-heard for the meeting, so later windows keep each voice's number.
-        let later = super::bubbles(&segments[2..3], &mut labeler);
-        assert_eq!(later[0].speaker.as_ref(), "Speaker 3");
-    }
+    use desktop_runtime::SessionId;
+    use std::sync::Arc;
 
     #[test]
     fn bar_sizes_follow_the_layout() {
@@ -1100,21 +554,14 @@ mod tests {
         use gpui::{Role, accesskit::TextDirection};
 
         let window = crate::ui::a11y::TestA11yWindow::open(
-            container_size(false, true),
+            container_size(false, false),
             |cx| cx.set_global(crate::i18n::LocaleState::default()),
             |_, cx| {
                 let live = LiveState::install(cx);
-                let mut meeting = LiveMeeting::new(
+                let meeting = LiveMeeting::new(
                     SessionId("live-1".into()),
                     super::super::live::SessionMode::Active,
                 );
-                meeting.segments = Arc::from([segment(
-                    "a",
-                    ChannelProfile::DirectMic,
-                    None,
-                    (0, 1000),
-                    &["Hello"],
-                )]);
                 live.update(cx, |state, cx| state.set(Some(meeting), cx));
                 FloatingBar::new(live, cx)
             },
@@ -1141,16 +588,6 @@ mod tests {
             let stop_listening = crate::i18n::t_resolved_for(expected_locale, "Stop listening");
             let stop = tree.find(Role::Button, stop_listening.text);
             assert_eq!(stop.effective_language(), Some(stop_listening.locale));
-
-            let expand = tree.find(Role::Button, "Expand");
-            assert_eq!(
-                expand.effective_language(),
-                Some(crate::i18n::SOURCE_LOCALE)
-            );
-            assert_eq!(
-                expand.effective_text_direction(),
-                Some(TextDirection::LeftToRight)
-            );
         };
 
         assert_locale("en", TextDirection::LeftToRight);
@@ -1187,12 +624,11 @@ mod tests {
                 stops_counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             })
         });
-        cx.simulate_resize(container_size(false, true));
+        cx.simulate_resize(container_size(false, false));
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.run_until_parked();
 
         let stop_bounds = cx.debug_bounds("floating-stop").expect("stop bounds");
-        let expand_bounds = cx.debug_bounds("floating-expand").expect("expand bounds");
         bar.read_with(cx, |bar, _| {
             bar.drag.borrow_mut().test_anchor = Some(
                 crate::platform::windows::FloatingDragAnchor::new(500., 300., 450., 280.),
@@ -1217,47 +653,6 @@ mod tests {
         cx.simulate_click(start, gpui::Modifiers::none());
         cx.run_until_parked();
         assert_eq!(stops.load(std::sync::atomic::Ordering::SeqCst), 1);
-
-        // Dragging from Expand moves the panel without expanding; clicking Expand expands.
-        let expand_start = expand_bounds.center();
-        cx.simulate_mouse_down(expand_start, MouseButton::Left, gpui::Modifiers::none());
-        cx.simulate_mouse_move(
-            point(expand_start.x + px(16.), expand_start.y),
-            Some(MouseButton::Left),
-            gpui::Modifiers::none(),
-        );
-        cx.simulate_mouse_up(expand_start, MouseButton::Left, gpui::Modifiers::none());
-        cx.run_until_parked();
-        assert_eq!(
-            moved_origins(cx),
-            vec![(470., 290.), (450., 280.), (466., 280.)]
-        );
-        assert!(!bar.read_with(cx, |bar, _| bar.expanded()));
-
-        cx.simulate_click(expand_start, gpui::Modifiers::none());
-        cx.run_until_parked();
-        assert!(bar.read_with(cx, |bar, _| bar.expanded()));
-
-        // Expanded transcript body is also draggable across the whole panel.
-        cx.simulate_resize(container_size(true, true));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.run_until_parked();
-        let transcript = cx
-            .debug_bounds("floating-transcript")
-            .expect("expanded transcript bounds")
-            .center();
-        cx.simulate_mouse_down(transcript, MouseButton::Left, gpui::Modifiers::none());
-        cx.simulate_mouse_move(
-            point(transcript.x + px(24.), transcript.y - px(12.)),
-            Some(MouseButton::Left),
-            gpui::Modifiers::none(),
-        );
-        cx.simulate_mouse_up(transcript, MouseButton::Left, gpui::Modifiers::none());
-        cx.run_until_parked();
-        assert_eq!(
-            moved_origins(cx),
-            vec![(470., 290.), (450., 280.), (466., 280.), (474., 268.)]
-        );
     }
 
     #[test]

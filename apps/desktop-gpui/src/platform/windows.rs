@@ -105,7 +105,6 @@ pub enum WindowIdentity {
     Note(SessionId),
     Composer,
     FloatingBar,
-    LiveCaption,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -199,7 +198,6 @@ impl WindowIdentity {
             Self::Note(id) => format!("note-{}", id.0),
             Self::Composer => "composer".into(),
             Self::FloatingBar => "floating-bar".into(),
-            Self::LiveCaption => "live-caption".into(),
         }
     }
 
@@ -209,7 +207,6 @@ impl WindowIdentity {
             Self::Note(_) => (720.0, 820.0, (420.0, 500.0), WindowKind::Normal),
             Self::Composer => (640.0, 180.0, (400.0, 120.0), WindowKind::Floating),
             Self::FloatingBar => (320.0, 64.0, (280.0, 64.0), WindowKind::PopUp),
-            Self::LiveCaption => (640.0, 180.0, (320.0, 100.0), WindowKind::Floating),
         };
         let bounds = match restored_logical {
             Some(frame) if frame.valid() => frame.bounds(),
@@ -221,7 +218,7 @@ impl WindowIdentity {
             window_min_size: Some(size(px(minimum.0), px(minimum.1))),
             window_decorations: matches!(self, Self::Main).then_some(WindowDecorations::Client),
             kind,
-            focus: !matches!(self, Self::FloatingBar | Self::LiveCaption),
+            focus: !matches!(self, Self::FloatingBar),
             is_resizable: !matches!(self, Self::FloatingBar),
             is_minimizable: matches!(self, Self::Main | Self::Note(_)),
             titlebar: if matches!(self, Self::Main) && !cfg!(target_os = "macos") {

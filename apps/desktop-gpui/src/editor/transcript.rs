@@ -32,7 +32,7 @@ use crate::ui::a11y::Accessible;
 use crate::{
     meeting::{
         MeetingServices,
-        live::{CaptureMode, LiveMeeting, LiveState, SessionMode},
+        live::{LiveMeeting, LiveState, SessionMode},
         model::Transcript,
         playback::{Command, State},
         speaker::{self, SelfIdentity},
@@ -1181,9 +1181,7 @@ enum Screen {
     Listening {
         finalizing: bool,
     },
-    Batch {
-        requested_live: bool,
-    },
+    Batch,
     Empty {
         audio: bool,
         error: Option<SharedString>,
@@ -1198,17 +1196,9 @@ fn screen(job: Option<&Job>, live: Option<&LiveMeeting>, has_words: bool, audio:
             percentage: *percentage,
         };
     }
-    let visible = has_words || live.is_some_and(|live| !live.segments.is_empty());
-    let active = live.is_some_and(|live| live.mode == SessionMode::Active);
-    if active && live.is_some_and(|live| live.capture == CaptureMode::RecordOnly) {
-        return Screen::Batch {
-            requested_live: false,
-        };
-    }
-    if !visible && live.is_some_and(|live| live.paused.is_some()) {
-        return Screen::Batch {
-            requested_live: true,
-        };
+    let visible = has_words;
+    if live.is_some_and(|live| live.mode == SessionMode::Active) {
+        return Screen::Batch;
     }
     if !visible && let Some(live) = live {
         return Screen::Listening {
@@ -1760,20 +1750,6 @@ fn waveform(colors: Theme) -> gpui::AnyElement {
         .into_any_element()
 }
 
-/// The notice shown when the live transcript is interrupted.
-fn paused_notice(colors: Theme, message: SharedString) -> impl IntoElement {
-    div().w_full().flex().justify_center().child(
-        div()
-            .max_w(px(448.))
-            .px_6()
-            .text_center()
-            .text_sm()
-            .line_height(px(22.75))
-            .text_color(colors.muted_foreground)
-            .child(message),
-    )
-}
-
 /// A small button: primary, or outline with an optional icon.
 fn button(
     id: &'static str,
@@ -2009,7 +1985,7 @@ impl TranscriptView {
         let live_transcript = live.and(self.latest_transcript.as_ref());
         merge(
             &self.segments,
-            live.map(|live| &live.segments[..]).unwrap_or(&[]),
+            &[],
             &self.word_transcripts,
             live_transcript,
             Some(&self.self_identity),
@@ -2546,7 +2522,6 @@ impl Render for TranscriptView {
             .on_key_down(cx.listener(Self::key_down));
         let frame = match screen {
             Screen::Ready => {
-                let paused = live.as_ref().and_then(|live| live.paused.clone());
                 let mut rows = self.merge_rows(live.as_ref());
                 // Editing and seeking start only once the meeting is over.
                 let editing = self.edit_mode && live.is_none();
@@ -2858,9 +2833,6 @@ impl Render for TranscriptView {
                             })
                             .children(detached_panel)
                             .children(children)
-                            .when_some(paused, |view, message| {
-                                view.child(div().pt_8().child(paused_notice(colors, message)))
-                            })
                             .child(
                                 div()
                                     .id("note-transcript-scroll-anchor")
@@ -2921,22 +2893,7 @@ impl Render for TranscriptView {
                         )
                     }
                     .into_any_element(),
-                    Screen::Batch {
-                        requested_live: true,
-                    } => div()
-                        .size_full()
-                        .min_h(px(400.))
-                        .pt_2()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .when_some(live.and_then(|live| live.paused), |view, message| {
-                            view.child(paused_notice(colors, message))
-                        })
-                        .into_any_element(),
-                    Screen::Batch {
-                        requested_live: false,
-                    } => status(
+                    Screen::Batch => status(
                         colors,
                         dancing_sticks(
                             "transcript-batch",
@@ -3954,28 +3911,9 @@ mod tests {
     #[test]
     fn screens_follow_capture_states() {
         let mut live = LiveMeeting::new(SessionId("s".into()), SessionMode::Active);
-        assert_eq!(
-            screen(None, Some(&live), false, false),
-            Screen::Listening { finalizing: false }
-        );
-        live.capture = CaptureMode::RecordOnly;
-        assert_eq!(
-            screen(None, Some(&live), true, false),
-            Screen::Batch {
-                requested_live: false
-            }
-        );
-        live.capture = CaptureMode::FallbackRecordOnly;
-        live.paused = Some("paused".into());
-        assert_eq!(
-            screen(None, Some(&live), false, false),
-            Screen::Batch {
-                requested_live: true
-            }
-        );
-        assert_eq!(screen(None, Some(&live), true, false), Screen::Ready);
+        assert_eq!(screen(None, Some(&live), false, false), Screen::Batch);
+        assert_eq!(screen(None, Some(&live), true, false), Screen::Batch);
         live.mode = SessionMode::Finalizing;
-        live.paused = None;
         assert_eq!(
             screen(None, Some(&live), false, false),
             Screen::Listening { finalizing: true }
@@ -4208,165 +4146,6 @@ mod tests {
             words.contains("there.") && !words.contains("world."),
             "{words}"
         );
-        futures::executor::block_on(runtime.shutdown()).unwrap();
-    }
-
-    fn live_segment(id: &str, start_ms: i64, text: &str) -> Arc<LiveTranscriptSegment> {
-        Arc::new(LiveTranscriptSegment {
-            id: id.into(),
-            key: SegmentKey {
-                channel: ChannelProfile::DirectMic,
-                speaker_index: Some(0),
-                speaker_human_id: None,
-            },
-            start_ms,
-            end_ms: start_ms + 500,
-            text: text.into(),
-            words: vec![SegmentWord {
-                id: None,
-                text: format!(" {text}"),
-                start_ms,
-                end_ms: start_ms + 500,
-                channel: ChannelProfile::DirectMic,
-                is_final: false,
-            }],
-        })
-    }
-
-    #[gpui::test]
-    fn live_transcript_bottom_anchor_releases_on_small_upward_scroll_and_repins_at_bottom(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        cx.executor().allow_parking();
-        cx.update(crate::ui::theme::UiFonts::init);
-        let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
-            database: directory.path().join("library.sqlite"),
-        })
-        .unwrap();
-        futures::executor::block_on(ready.receive()).unwrap();
-        sql(
-            &runtime,
-            "INSERT INTO sessions (id, title) VALUES ('s', 'Sync')",
-        );
-        let stored_words: Vec<_> = (0..18)
-            .map(|index| {
-                json!({
-                    "id": format!("w{index}"),
-                    "text": format!("Line {index} with plenty of spoken content."),
-                    "start_ms": index * 3_000,
-                    "end_ms": index * 3_000 + 400,
-                    "channel": index % 2,
-                })
-            })
-            .collect();
-        let insert = runtime
-            .submit({
-                let words = serde_json::to_string(&stored_words).unwrap();
-                move |services| async move {
-                    services
-                        .executor
-                        .execute(
-                            "INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
-                             VALUES ('t', 's', 0, 60000, ?)"
-                                .into(),
-                            vec![json!(words)],
-                        )
-                        .await
-                        .map_err(|error| {
-                            desktop_runtime::ServiceError::Failed(error.to_string().into())
-                        })
-                }
-            })
-            .unwrap();
-        futures::executor::block_on(insert.receive()).unwrap();
-
-        let live = cx.update(LiveState::install);
-        let runtime_view = runtime.clone();
-        let (view, cx) = cx
-            .add_window_view(|_, cx| TranscriptView::new(runtime_view, SessionId("s".into()), cx));
-        cx.simulate_resize(gpui::size(px(360.), px(220.)));
-        settle(cx, &|cx| {
-            view.read_with(cx, |view, _| !view.segments.is_empty())
-        });
-
-        // Inactive transcript opens at the top, not pinned to the bottom.
-        view.read_with(cx, |view, _| {
-            assert_eq!(view.scroll.handle().offset().y, px(0.));
-            assert!(!view.scroll.is_pinned());
-            assert!(view.scroll.handle().max_offset().y > px(150.));
-        });
-
-        // Activating live capture pins to the bottom as live segments arrive.
-        let mut meeting = LiveMeeting::new(SessionId("s".into()), SessionMode::Active);
-        meeting.segments = Arc::from([live_segment("live-1", 70_000, "First live sentence.")]);
-        live.update(cx, |state, cx| state.set(Some(meeting.clone()), cx));
-        settle(cx, &|cx| {
-            view.read_with(cx, |view, _| {
-                view.scroll.is_pinned() && view.scroll.is_at_bottom()
-            })
-        });
-
-        let center = view.read_with(cx, |view, _| view.scroll.handle().bounds().center());
-
-        // Even a 20px upward scroll (well below the old 120px gravity well) detaches immediately.
-        cx.simulate_event(ScrollEvent {
-            position: center,
-            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(20.))),
-            ..Default::default()
-        });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-
-        let offset_while_reading = view.read_with(cx, |view, _| {
-            assert!(!view.scroll.is_pinned());
-            assert!(view.user_scrolled_away);
-            view.scroll.handle().offset().y
-        });
-
-        // Subsequent live segments must not drag the reader back to the bottom.
-        meeting.segments = Arc::from([
-            live_segment("live-1", 70_000, "First live sentence."),
-            live_segment("live-2", 75_000, "Second live sentence arrives."),
-            live_segment("live-3", 80_000, "Third live sentence arrives."),
-        ]);
-        live.update(cx, |state, cx| state.set(Some(meeting.clone()), cx));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.run_until_parked();
-
-        let remaining = view.read_with(cx, |view, _| {
-            assert!(!view.scroll.is_pinned());
-            assert_eq!(view.scroll.handle().offset().y, offset_while_reading);
-            view.scroll.distance_from_bottom()
-        });
-
-        // Scrolling back to the bottom re-pins and follows subsequent chunks.
-        cx.simulate_event(ScrollEvent {
-            position: center,
-            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), -remaining - px(40.))),
-            ..Default::default()
-        });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-
-        view.read_with(cx, |view, _| {
-            assert!(view.scroll.is_pinned());
-            assert!(!view.user_scrolled_away);
-            assert!(view.scroll.is_at_bottom());
-        });
-
-        meeting.segments = Arc::from([
-            live_segment("live-1", 70_000, "First live sentence."),
-            live_segment("live-2", 75_000, "Second live sentence arrives."),
-            live_segment("live-3", 80_000, "Third live sentence arrives."),
-            live_segment("live-4", 85_000, "Fourth live sentence follows."),
-        ]);
-        live.update(cx, |state, cx| state.set(Some(meeting), cx));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.run_until_parked();
-
-        view.read_with(cx, |view, _| {
-            assert!(view.scroll.is_pinned());
-            assert!(view.scroll.is_at_bottom());
-        });
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
@@ -7295,35 +7074,8 @@ mod tests {
 
         wait_labels(cx, &["Jane Doe", "Speaker 1"]);
 
-        // Resuming live capture labels the recipient's live mic turns as Bob, not Jane.
-        let mut live_meeting = LiveMeeting::new(SessionId("s".into()), SessionMode::Active);
-        live_meeting.segments = Arc::from([Arc::new(LiveTranscriptSegment {
-            id: "live-bob".into(),
-            key: SegmentKey {
-                channel: ChannelProfile::DirectMic,
-                speaker_index: None,
-                speaker_human_id: None,
-            },
-            start_ms: 2000,
-            end_ms: 2400,
-            text: "Bob live.".into(),
-            words: vec![SegmentWord {
-                text: "Bob live.".into(),
-                start_ms: 2000,
-                end_ms: 2400,
-                channel: ChannelProfile::DirectMic,
-                is_final: false,
-                id: None,
-            }],
-        })]);
         view.read_with(cx, |view, _| {
             assert_eq!(view.self_identity.human_id.as_deref(), Some("h-bob"));
-            let live_labels: Vec<String> = view
-                .merge_rows(Some(&live_meeting))
-                .into_iter()
-                .map(|row| row.label.to_string())
-                .collect();
-            assert_eq!(live_labels, ["Jane Doe", "Speaker 1", "Bob Smith"]);
         });
 
         // A newly stored transcript on the same session resolves its own mic as Bob.

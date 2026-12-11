@@ -3230,22 +3230,9 @@ mod tests {
             let app = fixture.app_entity.read(cx);
             assert!(!app.main_window_active);
             assert!(app.meeting_host.floating_open());
-            assert_eq!(app.meeting_host.floating_expanded(cx), Some(false));
         });
 
-        cx.update(|cx| {
-            fixture.app_entity.update(cx, |app, cx| {
-                app.meeting_host.set_floating_expanded(true, cx)
-            });
-        });
-        cx.run_until_parked();
-        let (expanded_bounds, expected_display_id) = cx.update(|cx| {
-            let expanded = fixture
-                .app_entity
-                .read(cx)
-                .meeting_host
-                .floating_expanded(cx);
-            assert_eq!(expanded, Some(true));
+        let (open_bounds, expected_display_id) = cx.update(|cx| {
             let bounds = fixture
                 .app_entity
                 .update(cx, |app, cx| app.meeting_host.floating_bounds(cx))
@@ -3265,24 +3252,19 @@ mod tests {
 
         activate(fixture.detached_window, cx);
         cx.update(|cx| {
-            let (main_active, open, expanded) = {
+            let (main_active, open) = {
                 let app = fixture.app_entity.read(cx);
-                (
-                    app.main_window_active,
-                    app.meeting_host.floating_open(),
-                    app.meeting_host.floating_expanded(cx),
-                )
+                (app.main_window_active, app.meeting_host.floating_open())
             };
             assert!(!main_active);
             assert!(open);
-            assert_eq!(expanded, Some(true));
             let bounds = fixture
                 .app_entity
                 .update(cx, |app, cx| app.meeting_host.floating_bounds(cx));
             let display_id = fixture
                 .app_entity
                 .update(cx, |app, cx| app.meeting_host.floating_display_id(cx));
-            assert_eq!(bounds, Some(expanded_bounds));
+            assert_eq!(bounds, Some(open_bounds));
             assert_eq!(display_id, expected_display_id);
         });
 
@@ -3294,7 +3276,6 @@ mod tests {
                     session,
                     Some(gpui::DisplayId::new(u64::MAX)),
                     gpui::point(gpui::px(9999.), gpui::px(9999.)),
-                    true,
                 );
             });
         });
@@ -3306,14 +3287,6 @@ mod tests {
                 .update(cx, |app, cx| app.meeting_host.floating_bounds(cx))
                 .expect("reopened on default display");
             assert_ne!(bounds.origin, gpui::point(gpui::px(9999.), gpui::px(9999.)));
-            assert_eq!(
-                fixture
-                    .app_entity
-                    .read(cx)
-                    .meeting_host
-                    .floating_expanded(cx),
-                Some(true)
-            );
         });
 
         activate(fixture.main_window, cx);

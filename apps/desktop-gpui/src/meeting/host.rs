@@ -10,7 +10,7 @@ use gpui::{
 use tokio::sync::oneshot;
 
 use super::MeetingServices;
-use super::floating::{FloatingBar, FloatingEvent, container_size, shows_expand};
+use super::floating::{FloatingBar, FloatingEvent, container_size};
 use super::live::{LiveState, SessionMode};
 use super::playback;
 
@@ -20,7 +20,6 @@ struct SavedFloating {
     session: SessionId,
     display_id: Option<DisplayId>,
     origin: Point<Pixels>,
-    expanded: bool,
 }
 
 /// Starts capture for a session, pausing playback first.
@@ -99,13 +98,6 @@ impl MeetingHost {
     }
 
     #[cfg(test)]
-    pub(crate) fn floating_expanded(&self, cx: &App) -> Option<bool> {
-        self.floating
-            .as_ref()
-            .and_then(|(handle, _)| handle.read_with(cx, |bar, _| bar.expanded()).ok())
-    }
-
-    #[cfg(test)]
     pub(crate) fn floating_bounds(&self, cx: &mut App) -> Option<Bounds<Pixels>> {
         self.floating
             .as_ref()
@@ -128,21 +120,12 @@ impl MeetingHost {
         session: SessionId,
         display_id: Option<DisplayId>,
         origin: Point<Pixels>,
-        expanded: bool,
     ) {
         self.saved_floating = Some(SavedFloating {
             session,
             display_id,
             origin,
-            expanded,
         });
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_floating_expanded(&self, expanded: bool, cx: &mut App) {
-        if let Some((handle, _)) = &self.floating {
-            let _ = handle.update(cx, |bar, _, cx| bar.set_expanded(expanded, cx));
-        }
     }
 
     /// Shows the floating bar when enabled while a meeting is listening and closes it otherwise.
@@ -175,10 +158,7 @@ impl MeetingHost {
                     .saved_floating
                     .take()
                     .filter(|saved| saved.session == live.session);
-                let expanded =
-                    saved.as_ref().is_some_and(|saved| saved.expanded) && shows_expand(live);
-                let size =
-                    crate::zoom::window_size(container_size(expanded, shows_expand(live)), cx);
+                let size = crate::zoom::window_size(container_size(false, false), cx);
                 let saved_placement = saved.filter(|saved| {
                     saved
                         .display_id
@@ -229,9 +209,6 @@ impl MeetingHost {
                     .open_window(options, |window, cx| {
                         crate::platform::windows::configure_floating_panel(window);
                         let bar = cx.new(|cx| FloatingBar::new(state, cx));
-                        if expanded {
-                            bar.update(cx, |bar, cx| bar.set_expanded(true, cx));
-                        }
                         subscription = Some(cx.subscribe(&bar, move |_, event, cx| {
                             let FloatingEvent::Stop = event;
                             let reply = stop(&services);
@@ -253,22 +230,18 @@ impl MeetingHost {
             (Some(_), None, _) => {
                 if let Some((handle, _)) = self.floating.take() {
                     let saved = handle
-                        .update(cx, |bar, window, cx| {
+                        .update(cx, |_, window, cx| {
                             let display_id = window.display(cx).map(|display| display.id());
                             let origin = window.bounds().origin;
-                            let expanded = bar.expanded();
                             window.remove_window();
-                            (display_id, origin, expanded)
+                            (display_id, origin)
                         })
                         .ok();
-                    if let (Some(live), Some((display_id, origin, expanded))) =
-                        (live.as_ref(), saved)
-                    {
+                    if let (Some(live), Some((display_id, origin))) = (live.as_ref(), saved) {
                         self.saved_floating = Some(SavedFloating {
                             session: live.session.clone(),
                             display_id,
                             origin,
-                            expanded,
                         });
                     } else {
                         self.saved_floating = None;

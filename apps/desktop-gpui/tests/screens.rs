@@ -17,8 +17,8 @@ use desktop_gpui::{
     application::ApplicationView,
     chat::{ChatView, state::ChatEvent},
     meeting::{
-        floating::{FloatingBar, container_size, shows_expand},
-        live::{CaptureMode, LiveMeeting, LiveState, SessionMode},
+        floating::{FloatingBar, container_size},
+        live::{LiveMeeting, LiveState, SessionMode},
         upload::{Progress, Transcriber, TranscriberGlobal, Transcription, Warn},
     },
     ui::theme::UiFonts,
@@ -31,8 +31,6 @@ use gpui::{
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, ScrollDelta, ScrollEvent,
     ScrollSource, TouchPhase, WindowHandle, point, px, size,
 };
-use takeaway_listener_core::LiveTranscriptSegment;
-use takeaway_transcript::{ChannelProfile, SegmentKey, SegmentWord};
 
 const WINDOW: (f32, f32) = (1080., 720.);
 
@@ -458,8 +456,7 @@ fn zoom(cx: &mut HeadlessAppContext, window: WindowHandle<ApplicationView>, out:
     live.amplitude = 0.35;
     set_live(cx, Some(live));
     let state = cx.update(|cx| LiveState::global(cx).unwrap());
-    let shows = cx.update(|cx| state.read(cx).current().is_some_and(shows_expand));
-    let size = cx.update(|cx| zoom::window_size(container_size(false, shows), cx));
+    let size = cx.update(|cx| zoom::window_size(container_size(false, false), cx));
     let bar = cx
         .open_window(size, move |_, cx| cx.new(|cx| FloatingBar::new(state, cx)))
         .unwrap();
@@ -1755,31 +1752,17 @@ fn meeting(
     capture(cx, window, out, "meeting-live-memos");
     click(cx, window, TRANSCRIPT_TAB_LIVE.0, TRANSCRIPT_TAB_LIVE.1);
     capture(cx, window, out, "meeting-listening");
-    floating(cx, out, "floating-compact", false, false);
-    floating(cx, out, "floating-hover", false, true);
+    floating(cx, out, "floating-compact", false);
+    floating(cx, out, "floating-hover", true);
 
-    // Live captions only: the app still draws them, but no meeting transcribes live any more.
-    let mut captions = live.clone();
-    captions.capture = CaptureMode::Live;
-    captions.segments = live_segments().into();
-    set_live(cx, Some(captions.clone()));
-    capture(cx, window, out, "meeting-live-transcript");
-    floating(cx, out, "floating-expanded", true, false);
-
-    let mut paused = captions;
-    paused.capture = CaptureMode::FallbackRecordOnly;
-    paused.paused = Some(
-        "Live transcript paused because Deepgram is having an outage. Your audio is still being saved, and the missing part will be filled in from the recording."
-            .into(),
-    );
-    paused.warning = Some("Microphone unavailable. System audio continues".into());
-    set_live(cx, Some(paused));
-    capture(cx, window, out, "meeting-paused");
-    floating(cx, out, "floating-warning", true, false);
+    let mut warning = live.clone();
+    warning.warning = Some("Microphone unavailable. System audio continues".into());
+    set_live(cx, Some(warning));
+    floating(cx, out, "floating-warning", false);
 
     set_live(cx, Some(live));
     capture(cx, window, out, "meeting-batch");
-    floating(cx, out, "floating-batch", false, false);
+    floating(cx, out, "floating-batch", false);
 
     set_live(
         cx,
@@ -1899,10 +1882,7 @@ const NOTE_MORE: (f32, f32) = (1042., 23.);
 
 /// A meeting as users see it: recorded now, transcribed after it ends.
 fn recording(session: SessionId, mode: SessionMode) -> LiveMeeting {
-    LiveMeeting {
-        capture: CaptureMode::RecordOnly,
-        ..LiveMeeting::new(session, mode)
-    }
+    LiveMeeting::new(session, mode)
 }
 
 fn set_live(cx: &mut HeadlessAppContext, live: Option<LiveMeeting>) {
@@ -1918,13 +1898,7 @@ fn set_live(cx: &mut HeadlessAppContext, live: Option<LiveMeeting>) {
 /// must already show its bar for the live meeting; headless windows cannot resize their layout
 /// viewport, so each state gets a window of its exact size. `hover` places the pointer on the
 /// bar, otherwise it sits outside.
-fn floating(
-    cx: &mut HeadlessAppContext,
-    out: &std::path::Path,
-    name: &str,
-    expanded: bool,
-    hover: bool,
-) {
+fn floating(cx: &mut HeadlessAppContext, out: &std::path::Path, name: &str, hover: bool) {
     assert!(
         cx.update(|cx| cx
             .windows()
@@ -1933,16 +1907,9 @@ fn floating(
         "the application shows a floating bar while listening"
     );
     let live = cx.update(|cx| LiveState::global(cx).unwrap());
-    let shows = cx.update(|cx| live.read(cx).current().is_some_and(shows_expand));
-    let size = container_size(expanded && shows, shows);
+    let size = container_size(false, false);
     let bar = cx
-        .open_window(size, move |_, cx| {
-            cx.new(|cx| {
-                let mut bar = FloatingBar::new(live, cx);
-                bar.set_expanded(expanded, cx);
-                bar
-            })
-        })
+        .open_window(size, move |_, cx| cx.new(|cx| FloatingBar::new(live, cx)))
         .unwrap();
     settle(cx);
     let window: AnyWindowHandle = bar.into();
@@ -2085,83 +2052,6 @@ fn dictation(cx: &mut HeadlessAppContext, out: &std::path::Path) {
         cx.update_window(window, |_, window, _| window.remove_window())
             .unwrap();
     }
-}
-
-fn segment(
-    id: &str,
-    channel: ChannelProfile,
-    speaker: Option<i32>,
-    start_ms: i64,
-    words: &[(&str, bool)],
-) -> Arc<LiveTranscriptSegment> {
-    let words: Vec<SegmentWord> = words
-        .iter()
-        .enumerate()
-        .map(|(index, (text, is_final))| SegmentWord {
-            text: (*text).into(),
-            start_ms: start_ms + index as i64 * 300,
-            end_ms: start_ms + index as i64 * 300 + 280,
-            channel,
-            is_final: *is_final,
-            id: is_final.then(|| format!("{id}-{index}")),
-        })
-        .collect();
-    Arc::new(LiveTranscriptSegment {
-        id: id.into(),
-        key: SegmentKey {
-            channel,
-            speaker_index: speaker,
-            speaker_human_id: None,
-        },
-        start_ms,
-        end_ms: words.last().map_or(start_ms, |word| word.end_ms),
-        text: String::new(),
-        words,
-    })
-}
-
-fn live_segments() -> Vec<Arc<LiveTranscriptSegment>> {
-    fn words(text: &'static str) -> Vec<(&'static str, bool)> {
-        text.split(' ').map(|word| (word, true)).collect()
-    }
-    vec![
-        segment(
-            "l1",
-            ChannelProfile::DirectMic,
-            None,
-            0,
-            &words("Okay, let's get started with the launch checklist."),
-        ),
-        segment(
-            "l2",
-            ChannelProfile::RemoteParty,
-            Some(0),
-            4000,
-            &words("Marketing assets are ready and the press note goes out Thursday."),
-        ),
-        segment(
-            "l3",
-            ChannelProfile::DirectMic,
-            None,
-            9000,
-            &words("Great. What is still blocking the beta invites?"),
-        ),
-        segment(
-            "l4",
-            ChannelProfile::RemoteParty,
-            Some(1),
-            13000,
-            &[
-                ("We", true),
-                ("still", true),
-                ("need", true),
-                ("the", true),
-                ("updated", false),
-                ("pricing", false),
-                ("page", false),
-            ],
-        ),
-    ]
 }
 
 /// A stereo 16 kHz WAV whose two channels pulse like alternating speakers.
