@@ -3790,6 +3790,69 @@ async fn dont_save_startup_recovery_transcribes_every_chunk_page_before_deleting
 }
 
 #[tokio::test]
+async fn startup_recovery_transcribes_a_gap_from_the_main_recording() {
+    let fixture = Fixture::new().await;
+    let server = provider_fixture().await;
+    fixture
+        .setting("current_stt_provider", json!("deepgram"))
+        .await;
+    fixture.setting("current_stt_model", json!("nova-3")).await;
+    fixture.setting("spoken_languages", json!("[\"en\"]")).await;
+    fixture
+        .setting("ai_provider:stt:deepgram", json!({"base_url":server.url}))
+        .await;
+    let directory =
+        super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
+    let chunks = directory.join("audio-recovery");
+    std::fs::create_dir_all(&chunks).unwrap();
+    // The recorder let this minute's chunk go while the recovery folder was full.
+    silent_chunk(&directory.join("audio.mp3"));
+    let length = std::fs::metadata(directory.join("audio.mp3"))
+        .unwrap()
+        .len();
+    let gap = chunks.join("1000-5000-6000-5000.gap");
+    std::fs::write(&gap, format!("0 {length}")).unwrap();
+    let marker = json!({"version":1, "sessionId":fixture.session, "transcriptId":fixture.transcript, "retainAudio":true, "startedAt":1000});
+    fixture
+        .setting(
+            &format!("capture_lifecycle_pending:{}", fixture.session.0),
+            marker,
+        )
+        .await;
+    let real = fixture.providers(&server.url).recovery_resolver();
+    let recovery_dir = chunks.clone();
+    let resolver: super::recovery::RecoveryResolver = Arc::new(move |session, path| {
+        let real = real.clone();
+        assert!(path.starts_with(&recovery_dir) && path.extension().unwrap() == "mp3");
+        Box::pin(async move { real(session, path).await })
+    });
+    let reports = super::recovery::recover_startup(
+        &fixture.runtime,
+        fixture.directory.clone(),
+        Activities::default(),
+        resolver,
+    )
+    .await
+    .unwrap();
+    assert!(reports.iter().all(|report| report.result.is_ok()));
+    assert!(!gap.exists(), "the gap is released once transcribed");
+    assert_eq!(
+        std::fs::read_dir(&chunks).map_or(0, |entries| entries.count()),
+        0
+    );
+    let words = fixture
+        .store
+        .snapshot(fixture.transcript.clone())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap()
+        .words;
+    assert!(!words.is_empty() && words.iter().all(|word| word.start_ms >= 5_000));
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn startup_recovery_releases_silent_chunk_and_skips_failed_chunk() {
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
 

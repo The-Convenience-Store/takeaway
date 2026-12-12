@@ -9,7 +9,7 @@ use serde_json::json;
 use takeaway_listener_core::actors::recorder::{
     DELETE_ON_STOP, RecoveryAudioChunk, acknowledge_recovery_chunk,
     delete_transcribed_capture_audio_with, list_recovery_chunks_after,
-    recover_interrupted_captures_protected,
+    recover_interrupted_captures_protected, write_gap_audio,
 };
 use takeaway_listener2_core::{BatchEvent, BatchParams, BatchRuntime, run_batch};
 use tokio::sync::Mutex;
@@ -1389,10 +1389,13 @@ async fn replace_marker(
         .await
 }
 
-/// Parses a recovery chunk (`.mp3`, 4 numeric fields) or partial (`.part`, 3 numeric fields)
+/// Parses a recovery chunk (`.mp3` or `.gap`, 4 numeric fields) or partial (`.part`, 3 numeric fields)
 /// filename into `(capture_started_at, is_partial)`.
 pub(super) fn parse_chunk_name(name: &str) -> Option<(u64, bool)> {
-    let (stem, expected_parts, is_part) = if let Some(stem) = name.strip_suffix(".mp3") {
+    let (stem, expected_parts, is_part) = if let Some(stem) = name
+        .strip_suffix(".mp3")
+        .or_else(|| name.strip_suffix(".gap"))
+    {
         (stem, 4, false)
     } else {
         (name.strip_suffix(".part")?, 3, true)
@@ -2133,7 +2136,32 @@ impl Recovery {
         let offset =
             chunk.capture_started_at as i64 - snapshot.started_at + chunk.audio_start_ms as i64;
         let before = snapshot.words;
-        let path = PathBuf::from(&chunk.path);
+        let source = PathBuf::from(&chunk.path);
+        // A gap stands for audio only the main recording holds; transcribe a copy of that stretch,
+        // kept inside the recovery folder so deleting the audio deletes it too.
+        let gap_copy = if chunk.id.ends_with(".gap") {
+            let gap = source.clone();
+            let copy =
+                tokio::task::spawn_blocking(move || -> std::io::Result<tempfile::TempDir> {
+                    let directory = gap
+                        .parent()
+                        .ok_or_else(|| std::io::Error::other("Invalid recovery gap"))?;
+                    let copy = tempfile::Builder::new()
+                        .prefix(".gap-")
+                        .tempdir_in(directory)?;
+                    write_gap_audio(&gap, &copy.path().join("audio.mp3"))?;
+                    Ok(copy)
+                })
+                .await
+                .map_err(failure)?
+                .map_err(failure)?;
+            Some(copy)
+        } else {
+            None
+        };
+        let path = gap_copy
+            .as_ref()
+            .map_or_else(|| source.clone(), |copy| copy.path().join("audio.mp3"));
         let params = tokio::select! {
             _ = self.cancellation.cancelled() => return Err(ServiceError::Cancelled),
             result = resolver(session.clone(), path.clone()) => result?,
@@ -2195,7 +2223,8 @@ impl Recovery {
             .receive()
             .await?;
         self.check(generation)?;
-        let directory = path
+        drop(gap_copy);
+        let directory = source
             .parent()
             .and_then(|path| path.parent())
             .ok_or_else(|| failure("Invalid recovery chunk path."))?;
