@@ -75,6 +75,7 @@ enum Act {
     SignIn,
     Download,
     Install,
+    ChoosePlan,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -135,6 +136,8 @@ impl Notice {
 struct Inputs<'a> {
     /// `None` when hosted sign-in is not configured.
     signed_in: Option<bool>,
+    /// Signed in, transcribing through Takeaway, and no hours left.
+    out_of_hours: bool,
     live: bool,
     downloads: &'a [(String, u8)],
     update: &'a UpdateMenu,
@@ -265,6 +268,16 @@ fn registry(inputs: &Inputs) -> Vec<Notice> {
         update_notice(inputs.update, inputs.installing, locale).filter(|_| !inputs.live)
     {
         notices.push(update);
+    }
+    if inputs.out_of_hours {
+        let message = crate::i18n::t_resolved_for(locale, "You're out of hours");
+        notices.push(Notice {
+            action: Some((
+                crate::i18n::t_resolved_for(locale, "Choose a plan"),
+                Act::ChoosePlan,
+            )),
+            ..Notice::new("out-of-hours", message.text, message.locale, Lifecycle::Day)
+        });
     }
     if signed_out {
         let message = crate::i18n::t_resolved_for(locale, "Sign in to get transcripts and notes");
@@ -461,10 +474,25 @@ impl ApplicationView {
             .native
             .as_ref()
             .is_some_and(|native| native.account.is_some());
-        let signed_in = cx
+        let account = cx
             .try_global::<crate::product::account::Account>()
-            .filter(|_| cloud)
-            .map(|account| account.signed_in());
+            .filter(|_| cloud);
+        let signed_in = account.map(|account| account.signed_in());
+        let hosted = self
+            .notifications
+            .preferences
+            .as_ref()
+            .is_some_and(|snapshot| {
+                matches!(choice(snapshot, "current_stt_provider"), "" | "takeaway")
+            });
+        let out_of_hours = hosted
+            && account.is_some_and(|account| {
+                account.signed_in()
+                    && account
+                        .claims
+                        .as_ref()
+                        .is_some_and(|claims| !claims.has(crate::product::account::TRANSCRIPTION))
+            });
         let downloads = self.notifications.downloads.clone();
         let update = self.update_menu();
         // Session dismissals of a failed update or a finished download do not outlive them.
@@ -483,6 +511,7 @@ impl ApplicationView {
         self.notifications.downloading = !downloads.is_empty();
         let notices = registry(&Inputs {
             signed_in,
+            out_of_hours,
             live: self.meeting_live(),
             downloads: &downloads,
             update: &update,
@@ -563,6 +592,7 @@ impl ApplicationView {
             }
             Act::Download => self.download_update(false, cx),
             Act::Install => self.apply_update(false, cx),
+            Act::ChoosePlan => crate::product::account::open_checkout(cx),
         }
     }
 
@@ -614,6 +644,7 @@ mod tests {
     fn inputs<'a>() -> Inputs<'a> {
         Inputs {
             signed_in: None,
+            out_of_hours: false,
             live: false,
             downloads: &[],
             update: &UpdateMenu::CheckForUpdate,
@@ -636,6 +667,19 @@ mod tests {
                 ..inputs()
             })
             .is_empty()
+        );
+        let out_of_hours = Inputs {
+            signed_in: Some(true),
+            out_of_hours: true,
+            ..inputs()
+        };
+        assert_eq!(ids(&registry(&out_of_hours)), ["out-of-hours"]);
+        assert_eq!(
+            registry(&out_of_hours)[0].action,
+            Some((
+                crate::i18n::LocalizedText::english("Choose a plan"),
+                Act::ChoosePlan
+            ))
         );
         let signed_out = Inputs {
             signed_in: Some(false),
