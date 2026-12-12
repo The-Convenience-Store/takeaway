@@ -179,6 +179,8 @@ pub struct ChatView {
     groups: Vec<ChatGroup>,
     history_open: bool,
     model_configured: Option<bool>,
+    /// A suggestion clicked before the model check finished; it sends once the check is in.
+    pending_suggestion: Option<String>,
     /// The chosen model is Takeaway's hosted one, which needs a paid plan.
     hosted_model: bool,
     composer: Entity<Composer>,
@@ -274,6 +276,7 @@ impl ChatView {
             groups: Vec::new(),
             history_open: false,
             model_configured: None,
+            pending_suggestion: None,
             hosted_model: false,
             composer,
             sent: SentHistory::default(),
@@ -368,7 +371,9 @@ impl ChatView {
         }
         // Only the main window shows toasts; a note window's chat leaves them be.
         if self.note.is_none() {
-            cx.defer(move |cx| crate::application::toasts::hide_notices(mode.is_open(), cx));
+            // Only the floating panel covers the notices.
+            let hidden = mode == ChatMode::FloatingOpen;
+            cx.defer(move |cx| crate::application::toasts::hide_notices(hidden, cx));
         }
         if was_right == is_right || self.note.is_some() {
             return;
@@ -548,13 +553,30 @@ impl ChatView {
             let (configured, hosted) = async { reply?.receive().await }
                 .await
                 .unwrap_or((false, false));
-            let _ = this.update(cx, |this, cx| {
-                this.model_configured = Some(configured);
-                this.hosted_model = hosted;
-                cx.notify();
-            });
+            let _ = this.update(cx, |this, cx| this.model_checked(configured, hosted, cx));
         })
         .detach();
+    }
+
+    fn model_checked(&mut self, configured: bool, hosted: bool, cx: &mut Context<Self>) {
+        self.model_configured = Some(configured);
+        self.hosted_model = hosted;
+        if let Some(prompt) = self.pending_suggestion.take() {
+            self.send_suggestion(prompt, cx);
+        }
+        cx.notify();
+    }
+
+    /// Sends a suggestion's prompt when a model is ready, or once the first check says so.
+    fn send_suggestion(&mut self, prompt: String, cx: &mut Context<Self>) {
+        match self.model_ready(cx) {
+            Some(true) => {
+                let refs = self.pending_refs(cx);
+                self.submit(prompt, refs, cx);
+            }
+            None => self.pending_suggestion = Some(prompt),
+            Some(false) => {}
+        }
     }
 
     fn open_settings(&mut self, cx: &mut Context<Self>) {
@@ -1511,6 +1533,20 @@ mod tests {
         idle(cx, &chat);
         let shown = texts(cx, &chat);
         assert!(!shown.iter().any(|text| text.contains("more")), "{shown:?}");
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_suggestion_clicked_before_the_model_check_sends_once_it_lands(cx: &mut TestAppContext) {
+        let (_directory, runtime, _, chat) = chat_with_model(cx);
+        chat.update(cx, |chat, cx| {
+            chat.model_configured = None;
+            chat.send_suggestion("hello".into(), cx);
+        });
+        assert!(texts(cx, &chat).is_empty());
+        chat.update(cx, |chat, cx| chat.model_checked(true, false, cx));
+        idle(cx, &chat);
+        assert_eq!(texts(cx, &chat), ["hello", "re: hello"]);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 

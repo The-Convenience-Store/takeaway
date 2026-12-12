@@ -276,10 +276,7 @@ fn suggestion_chip(chat: &Entity<ChatView>, colors: &Theme, cx: &App) -> Statefu
             cx.stop_propagation();
             chat.update(cx, |chat, cx| {
                 chat.event(ChatEvent::Open, window, cx);
-                if chat.model_ready(cx) == Some(true) {
-                    let refs = chat.pending_refs(cx);
-                    chat.submit(prompt.to_owned(), refs, cx);
-                }
+                chat.send_suggestion(prompt.to_owned(), cx);
             })
         })
         .child(icon(
