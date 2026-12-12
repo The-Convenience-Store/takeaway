@@ -64,7 +64,8 @@ const exact = [...new Set(localFiles.flatMap((f) => accountValues(`${ROOT}${f}`)
 const ALLOWED_EMAIL = /^(?:[a-z0-9-]+\.)*(?:example\.(?:com|org|net)|theconveniencestore\.ai|users\.noreply\.github\.com)$|\.invalid$|^localhost$/i;
 const RETINA = /^[23]x\.(?:png|jpe?g|gif|webp|avif|svg|icns|ico|pdf)$/i;
 // A licence text is someone else's wording, so it can't carry a marker, and its copyright line often has the author's email.
-const LICENCE_FILE = /^(?:LICEN[SC]E|NOTICE|COPYING)(?:[.-].*)?$|^OFL\.txt$/i;
+// THIRD_PARTY_LICENSES.md collects other projects' copyright lines; a partial diff of it can't show its markers.
+const LICENCE_FILE = /^(?:THIRD_PARTY_LICEN[SC]ES\.md|(?:LICEN[SC]E|NOTICE|COPYING)(?:[.-].*)?|OFL\.txt)$/i;
 const PLACEHOLDER_PERSON = /^(user|username|name|me|you|alice|bob|jane|john|someone|example|test|tester|runner)$/i;
 /** Real ids and keys use many different characters. 'ffff…' and '0000…0001' in tests don't. */
 const varied = (hex: string) => new Set(hex.toLowerCase()).size >= 6;
