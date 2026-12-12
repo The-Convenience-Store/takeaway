@@ -31,8 +31,8 @@ jobs:
       - run: pnpm -F @takeaway/api test
 
   # The shared crates link Apple frameworks and Swift bridges, so they are checked on macOS.
-  # The compiled dependencies are cached per lockfile and toolchain, saved only from pushes so
-  # pull requests don't fill the cache the staging deploy relies on.
+  # No build cache: the repo's 10 GB cache budget is kept for the staging deploy, whose cache
+  # saves about 35 minutes a deploy. These checks run beside the deploy, so a cold build is fine.
   rust-crates:
     runs-on: macos-26
     timeout-minutes: 90
@@ -40,26 +40,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: cache
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ci-crates-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-          restore-keys: ci-crates-${{ runner.os }}-
       - run: xcodebuild -downloadComponent MetalToolchain
       - run: cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
       - run: cargo test --locked --workspace
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ steps.cache.outputs.cache-primary-key }}
 
   mac-app:
     runs-on: macos-26
@@ -71,23 +54,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: cache
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            apps/desktop-gpui/target
-          key: ci-app-${{ runner.os }}-${{ hashFiles('apps/desktop-gpui/Cargo.lock', 'apps/desktop-gpui/rust-toolchain.toml') }}
-          restore-keys: ci-app-${{ runner.os }}-
       - run: xcodebuild -downloadComponent MetalToolchain
       - run: cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
       - run: cargo test --locked --workspace
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            apps/desktop-gpui/target
-          key: ${{ steps.cache.outputs.cache-primary-key }}
