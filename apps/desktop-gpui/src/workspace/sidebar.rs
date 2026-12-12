@@ -603,15 +603,13 @@ impl WorkspaceView {
         true
     }
 
-    /// The sidebar toggle shown over the main surface while the sidebar is collapsed, with the
-    /// red dot when a meeting is about to start.
+    /// The sidebar toggle shown over the main surface while the sidebar is collapsed.
     pub(super) fn collapsed_sidebar_chrome(
         &self,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let colors = theme(window);
-        let upcoming = self.library.read(cx).has_upcoming_meeting();
         let show_sidebar = crate::i18n::t_resolved("Show sidebar", cx);
         div()
             .absolute()
@@ -630,27 +628,7 @@ impl WorkspaceView {
                 )
                 .a11y_button(show_sidebar.text)
                 .a11y_language(show_sidebar.locale)
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))
-                .when(upcoming, |button| {
-                    button.child(
-                        div()
-                            .absolute()
-                            .top(px(2.))
-                            .right(px(2.))
-                            .size(px(10.))
-                            .rounded(radius::CONTROL)
-                            .bg(colors.background)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                div()
-                                    .size(px(6.))
-                                    .rounded(radius::CONTROL)
-                                    .bg(colors.destructive),
-                            ),
-                    )
-                }),
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
             )
     }
 }

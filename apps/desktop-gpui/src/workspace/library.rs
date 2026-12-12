@@ -156,6 +156,11 @@ impl Selection {
         }
         self.anchor = Some(id);
     }
+
+    /// The row the keyboard is on, which Enter opens.
+    fn current(&self) -> Option<&SessionId> {
+        self.cursor.as_ref().or(self.anchor.as_ref())
+    }
 }
 
 /// Stable row identity, so a new note or a passing minute does not reset the scroll.
@@ -302,20 +307,6 @@ impl LibraryView {
     /// Nothing to list: no notes and no meetings, with the default sort and grouping.
     pub fn is_empty(&self) -> bool {
         self.timeline.items.is_empty() && self.view == View::default()
-    }
-
-    pub fn has_upcoming_meeting(&self) -> bool {
-        let now = Utc::now();
-        self.timeline.upcoming.as_ref().is_some_and(|upcoming| {
-            match self.timeline.items[upcoming.item].source {
-                Source::Session(index) => self.active.as_ref() != Some(&self.page.items[index].id),
-                Source::Event(_) => true,
-            }
-        }) || self.events.events.iter().any(|event| {
-            !event.all_day
-                && event.start - now <= chrono::TimeDelta::minutes(5)
-                && event.end.unwrap_or(event.start) > now
-        })
     }
 
     fn rebuild(&mut self, remeasure: bool, cx: &mut Context<Self>) {
@@ -1516,7 +1507,7 @@ impl Render for LibraryView {
                     return;
                 }
                 if event.keystroke.key == "enter" {
-                    if let Some(id) = this.selection.anchor.clone() {
+                    if let Some(id) = this.selection.current().cloned() {
                         cx.emit(OpenNote::Current(id));
                     }
                     cx.stop_propagation();
@@ -1841,6 +1832,15 @@ mod tests {
         selection.click(ids[1].clone(), &ids, false, false);
         assert!(selection.ids.is_empty());
         assert_eq!(selection.anchor, Some(ids[1].clone()));
+    }
+
+    #[test]
+    fn enter_opens_the_row_a_shift_arrow_moved_to() {
+        let ids = ["a", "b", "c"].map(|id| SessionId(id.into()));
+        let mut selection = Selection::default();
+        selection.click(ids[0].clone(), &ids, false, false);
+        selection.click(ids[2].clone(), &ids, false, true);
+        assert_eq!(selection.current(), Some(&ids[2]));
     }
 
     #[test]
