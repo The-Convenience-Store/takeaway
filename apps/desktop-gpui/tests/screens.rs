@@ -64,14 +64,13 @@ fn main() {
         cx.set_global(Zoom::load(profile.path().join("zoom.json")));
         desktop_gpui::i18n::set_locale("en", cx);
     });
-    // Imports detection, Reminders access and GitHub answer from fixtures, never this Mac;
+    // Imports detection and GitHub answer from fixtures, never this Mac;
     // the upload file picker answers as cancelled and its Finder reveal does nothing.
     cx.update(|cx| {
         use desktop_gpui::{meeting::upload::FilesGlobal, product, workspace::task};
         cx.set_global(product::local::imports::InstalledAppsOverride(Arc::new(
             Apps(vec![]),
         )));
-        cx.set_global(product::ticket::RemindersOverride(Arc::new(Reminders)));
         cx.set_global(task::GithubOverride(Arc::new(Github)));
         cx.set_global(FilesGlobal(std::rc::Rc::new(NoFiles)));
     });
@@ -1301,18 +1300,6 @@ impl desktop_gpui::product::local::imports::InstalledApps for Apps {
                 name: (*name).into(),
             })
             .collect())
-    }
-}
-
-struct Reminders;
-
-impl desktop_gpui::product::ticket::Reminders for Reminders {
-    fn status(&self) -> desktop_gpui::product::ticket::Access {
-        desktop_gpui::product::ticket::Access::NotDetermined
-    }
-
-    fn request(&self) -> desktop_gpui::product::ticket::Access {
-        self.status()
     }
 }
 

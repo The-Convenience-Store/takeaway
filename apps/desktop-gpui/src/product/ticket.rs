@@ -1,10 +1,10 @@
-//! Settings › Ticket: the GitHub repository filter, and Apple Reminders access on macOS.
+//! Settings › Ticket: the GitHub repository filter.
 
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, Entity, Focusable, Global, SharedString,
-    Subscription, Transformation, Window, div, img, percentage, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Div, Entity, Focusable, SharedString, Subscription,
+    Transformation, Window, div, percentage, prelude::*, px,
 };
 use serde_json::Value;
 
@@ -20,60 +20,6 @@ use crate::ui::{
 
 const REPOSITORY: &str = "todo_github_repository";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Access {
-    Authorized,
-    Denied,
-    NotDetermined,
-}
-
-/// Reminders authorization.
-pub trait Reminders: Send + Sync {
-    fn status(&self) -> Access;
-    fn request(&self) -> Access;
-}
-
-/// Replaces the system Reminders permission (tests and screenshots).
-#[derive(Clone)]
-pub struct RemindersOverride(pub Arc<dyn Reminders>);
-
-impl Global for RemindersOverride {}
-
-struct SystemReminders;
-
-impl Reminders for SystemReminders {
-    #[cfg(target_os = "macos")]
-    fn status(&self) -> Access {
-        match takeaway_apple_todo::Handle::authorization_status() {
-            takeaway_apple_todo::ReminderAuthStatus::Authorized => Access::Authorized,
-            takeaway_apple_todo::ReminderAuthStatus::NotDetermined => Access::NotDetermined,
-            _ => Access::Denied,
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    fn request(&self) -> Access {
-        takeaway_apple_todo::Handle::request_full_access();
-        self.status()
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    fn status(&self) -> Access {
-        Access::Denied
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    fn request(&self) -> Access {
-        Access::Denied
-    }
-}
-
-fn reminders(cx: &App) -> Arc<dyn Reminders> {
-    cx.try_global::<RemindersOverride>()
-        .map(|installed| installed.0.clone())
-        .unwrap_or_else(|| Arc::new(SystemReminders))
-}
-
 pub fn is_repository(value: &str) -> bool {
     let valid = |part: &str| {
         !part.is_empty()
@@ -85,15 +31,12 @@ pub fn is_repository(value: &str) -> bool {
 }
 
 pub struct Ticket {
-    open: [bool; 2],
+    open: [bool; 1],
     adding: bool,
     input: Entity<TextInput>,
     suggestions: Vec<String>,
     show_suggestions: bool,
     search: u64,
-    reminders: Option<Access>,
-    requesting: bool,
-    trouble: bool,
 }
 
 impl Ticket {
@@ -113,15 +56,12 @@ impl Ticket {
             cx.notify();
         });
         let ticket = Self {
-            open: [false; 2],
+            open: [false; 1],
             adding: false,
             input,
             suggestions: Vec::new(),
             show_suggestions: false,
             search: 0,
-            reminders: None,
-            requesting: false,
-            trouble: false,
         };
         (ticket, subscription)
     }
@@ -134,22 +74,6 @@ impl Ticket {
 }
 
 impl PreferencesView {
-    /// Refreshes Reminders access when the page opens.
-    pub(super) fn load_ticket(&mut self, cx: &mut Context<Self>) {
-        let reminders = reminders(cx);
-        let status = cx
-            .background_executor()
-            .spawn(async move { reminders.status() });
-        cx.spawn(async move |this, cx| {
-            let status = status.await;
-            let _ = this.update(cx, |this, cx| {
-                this.ticket.reminders = Some(status);
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     fn select_repository(&mut self, repository: String, cx: &mut Context<Self>) {
         self.set(REPOSITORY, Value::String(repository), cx);
         self.close_repository_input(cx);
@@ -198,30 +122,9 @@ impl PreferencesView {
         .detach();
     }
 
-    fn request_reminders(&mut self, cx: &mut Context<Self>) {
-        if self.ticket.requesting {
-            return;
-        }
-        self.ticket.requesting = true;
-        let reminders = reminders(cx);
-        let status = cx
-            .background_executor()
-            .spawn(async move { reminders.request() });
-        cx.spawn(async move |this, cx| {
-            let status = status.await;
-            let _ = this.update(cx, |this, cx| {
-                this.ticket.requesting = false;
-                this.ticket.reminders = Some(status);
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
-    }
-
     pub(super) fn ticket(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = theme(window);
-        let mut providers = vec![(
+        let providers = [(
             "GitHub",
             // Drawn as a mask in the text colour, so the mark reads in Paper and Night.
             gpui::svg()
@@ -231,15 +134,6 @@ impl PreferencesView {
                 .into_any_element(),
             self.github(&colors, cx).into_any_element(),
         )];
-        if cfg!(target_os = "macos") {
-            providers.push((
-                "Apple Reminders",
-                img("product/brands/apple-reminders.png")
-                    .size(px(20.))
-                    .into_any_element(),
-                self.apple_reminders(&colors, cx).into_any_element(),
-            ));
-        }
         let count = providers.len();
         let accent = colors.accent;
         let title = crate::i18n::t_resolved("Ticket", cx);
@@ -509,126 +403,6 @@ impl PreferencesView {
                 ),
             )
     }
-
-    /// The permission row until Reminders is authorized, then the troubleshooting links.
-    fn apple_reminders(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
-        let authorized = self.ticket.reminders == Some(Access::Authorized);
-        let trouble = self.troubleshooting(colors, cx);
-        if authorized {
-            return div().child(trouble);
-        }
-        let red = colors.destructive;
-        let status = self.ticket.reminders;
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_4()
-            .py_2()
-            .child(
-                div()
-                    .flex_1()
-                    .child(
-                        div()
-                            .mb_1()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .text_color(red)
-                            .child(icon("product/AlertCircleIcon.svg", 16., red))
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(MEDIUM)
-                                    .child(crate::i18n::t("Reminders", cx)),
-                            ),
-                    )
-                    .child(trouble),
-            )
-            .child(
-                div()
-                    .id("ticket-reminders-action")
-                    .size(px(32.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(radius::CONTROL)
-                    .bg(colors.primary)
-                    .when(self.ticket.requesting, |button| button.opacity(0.5))
-                    .when(!self.ticket.requesting, |button| {
-                        button.cursor_pointer().on_click(cx.listener(
-                            move |this, _: &ClickEvent, _, cx| match status {
-                                Some(Access::Denied) => open_reminders_settings(cx),
-                                _ => this.request_reminders(cx),
-                            },
-                        ))
-                    })
-                    .child(icon(
-                        "product/ArrowRight02Icon.svg",
-                        20.,
-                        colors.primary_foreground,
-                    )),
-            )
-    }
-
-    /// The troubleshooting links; the native permission service has no reset.
-    fn troubleshooting(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
-        let foreground = colors.foreground;
-        let link = |id: &'static str, label: &'static str| {
-            div()
-                .id(id)
-                .underline()
-                .cursor_pointer()
-                .hover(move |style| style.text_color(foreground))
-                .child(label)
-        };
-        let row = div()
-            .text_xs()
-            .line_height(px(16.))
-            .text_color(colors.muted_foreground);
-        if !self.ticket.trouble {
-            return row.flex().child(
-                link(
-                    "ticket-reminders-trouble",
-                    crate::i18n::t("Having trouble?", cx),
-                )
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.ticket.trouble = true;
-                    cx.notify();
-                })),
-            );
-        }
-        row.flex()
-            .flex_wrap()
-            .gap_1()
-            .child(crate::i18n::t("You can", cx))
-            .child(
-                link("ticket-reminders-request", crate::i18n::t("Request", cx))
-                    .when(self.ticket.requesting, |link| link.opacity(0.5))
-                    .on_click(
-                        cx.listener(|this, _: &ClickEvent, _, cx| this.request_reminders(cx)),
-                    ),
-            )
-            .child("or")
-            .child(
-                link("ticket-reminders-open", crate::i18n::t("Open", cx))
-                    .on_click(|_: &ClickEvent, _, cx| open_reminders_settings(cx)),
-            )
-            .child(crate::i18n::t("permission panel.", cx))
-            .child(
-                link("ticket-reminders-back", crate::i18n::t("Back", cx)).on_click(cx.listener(
-                    |this, _: &ClickEvent, _, cx| {
-                        this.ticket.trouble = false;
-                        cx.notify();
-                    },
-                )),
-            )
-    }
-}
-
-fn open_reminders_settings(cx: &mut App) {
-    cx.open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_Reminders");
 }
 
 #[cfg(test)]

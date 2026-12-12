@@ -490,9 +490,6 @@ impl PreferencesView {
         if section == "privacy" {
             self.lock_available = crate::platform::device_auth::available(cx);
         }
-        if section == "todo" {
-            self.load_ticket(cx);
-        }
         if matches!(section, "meetings" | "dictation") && self.section != section {
             self.load_microphones(cx);
         }

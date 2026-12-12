@@ -10,8 +10,6 @@
     <string>Takeaway uses your contacts to match calendar attendees with names and email addresses saved on your Mac.</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
     <string>This app requires access to your calendar to read events.</string>
-    <key>NSRemindersFullAccessUsageDescription</key>
-    <string>This app requires access to your reminders to sync and manage tasks.</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>This app requires access to your local network to function properly.</string>
     <key>CFBundleIconName</key>

@@ -1456,9 +1456,6 @@ msgstr "Regenerate message"
 msgid "Reinstall"
 msgstr "Reinstall"
 
-msgid "Reminders"
-msgstr "Reminders"
-
 msgid "Remove"
 msgstr "Remove"
 
