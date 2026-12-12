@@ -704,6 +704,9 @@ impl AdapterKind {
             // Muse caps requests at 10 minutes / 32 MB. Segments are re-encoded to
             // 16 kHz mono s16 WAV (~19 MB per 590 s), so only the duration binds.
             Self::Meta => (u64::MAX, Duration::from_secs(590)),
+            // The hosted API caps uploads at 95 MiB, just under Cloudflare's 100 MB body limit.
+            // An hour of the recorder's stereo MP3 is ~55 MiB; an hour of mono segment ~28 MiB.
+            Self::Takeaway => (95 * 1024 * 1024, Duration::from_secs(60 * 60)),
             _ => return None,
         };
 

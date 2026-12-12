@@ -595,6 +595,15 @@ fn openai_diarize_batch_limit_stays_under_api_duration_cap() {
 }
 
 #[test]
+fn takeaway_splits_uploads_past_the_hosted_cap() {
+    let limit = AdapterKind::Takeaway
+        .batch_upload_limit(None)
+        .expect("takeaway has a batch upload limit");
+    assert_eq!(limit.max_bytes, 95 * 1024 * 1024);
+    assert_eq!(limit.max_duration, Duration::from_secs(60 * 60));
+}
+
+#[test]
 fn openai_compatible_providers_keep_shared_duration_cap() {
     for kind in [AdapterKind::Groq, AdapterKind::Together, AdapterKind::Xai] {
         let limit = kind

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::{Router, extract::State, http::StatusCode};
-use speech_client::BatchSttAdapter;
+use speech_client::{AdapterKind, BatchSttAdapter};
 use speech_interface::batch::Response;
 use tokio::sync::Notify;
 
@@ -255,6 +255,22 @@ fn segments_only_when_a_provider_limit_is_exceeded() {
 }
 
 #[test]
+fn a_long_takeaway_recording_is_split_instead_of_refused() {
+    let source = tempfile::Builder::new().suffix(".mp3").tempfile().unwrap();
+    write_test_wav_samples(source.path(), TARGET_SAMPLE_RATE as usize);
+    let path = source.path().to_str().unwrap();
+    let limit = AdapterKind::Takeaway.batch_upload_limit(None);
+    assert_eq!(
+        segment_plan(path, Some(Duration::from_secs(30 * 60)), limit),
+        None
+    );
+    assert_eq!(
+        segment_plan(path, Some(Duration::from_secs(2 * 60 * 60)), limit),
+        Some(Duration::from_secs(60 * 60))
+    );
+}
+
+#[test]
 fn openai_diarize_splits_below_the_shared_openai_duration_cap() {
     let source = tempfile::Builder::new().suffix(".wav").tempfile().unwrap();
     write_test_wav_samples(source.path(), TARGET_SAMPLE_RATE as usize);
@@ -415,36 +431,6 @@ async fn oversized_audio_is_uploaded_one_segment_at_a_time() {
     assert_eq!(alternative.words[0].start, 0.25);
     assert_eq!(alternative.words[2].start, 2.25);
     assert!(source.path().exists());
-}
-
-#[tokio::test]
-async fn compresses_oversized_wav_before_takeaway_upload() {
-    let source = tempfile::Builder::new().suffix(".wav").tempfile().unwrap();
-    write_test_wav_samples(source.path(), TARGET_SAMPLE_RATE as usize);
-    let source_size = std::fs::metadata(source.path()).unwrap().len();
-    let max_bytes = source_size / 2;
-
-    let upload = prepare_takeaway_batch_upload(source.path().to_str().unwrap(), max_bytes)
-        .await
-        .unwrap();
-
-    assert_eq!(upload.path().extension().unwrap(), "mp3");
-    assert!(std::fs::metadata(upload.path()).unwrap().len() <= max_bytes);
-    assert!(source.path().exists());
-}
-
-#[tokio::test]
-async fn keeps_takeaway_uploads_that_fit_without_reencoding() {
-    let source = tempfile::Builder::new().suffix(".wav").tempfile().unwrap();
-    write_test_wav(source.path());
-    let source_path = source.path().to_path_buf();
-    let max_bytes = std::fs::metadata(&source_path).unwrap().len();
-
-    let upload = prepare_takeaway_batch_upload(source_path.to_str().unwrap(), max_bytes)
-        .await
-        .unwrap();
-
-    assert_eq!(upload.path(), source_path);
 }
 
 #[tokio::test]
