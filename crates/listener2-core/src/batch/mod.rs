@@ -317,7 +317,9 @@ fn build_listen_params(
         min_speakers: params.min_speakers,
         max_speakers: params.max_speakers,
         mic_num_speakers: None,
-        custom_query: None,
+        // Lets the hosted API count each meeting once, however many chunks it arrives in.
+        custom_query: matches!(params.provider, BatchProvider::Takeaway)
+            .then(|| [("meeting_id".to_string(), params.session_id.clone())].into()),
     }
 }
 
@@ -433,6 +435,15 @@ mod tests {
         assert_eq!(listen_params.channels, 2);
         assert_eq!(listen_params.sample_rate, 48_000);
         assert!(listen_params.custom_query.is_none());
+    }
+
+    #[test]
+    fn hosted_uploads_name_their_meeting() {
+        let params = batch_params(BatchProvider::Takeaway, "https://api.takeaway.invalid");
+        let query = build_listen_params(&params, 1, 16_000)
+            .custom_query
+            .unwrap();
+        assert_eq!(query.get("meeting_id"), Some(&params.session_id));
     }
 
     #[test]
