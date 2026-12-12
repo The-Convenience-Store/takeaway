@@ -1,5 +1,18 @@
 use super::*;
 
+#[test]
+fn every_migration_file_is_registered() {
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let mut files: Vec<String> = std::fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter_map(|name| name.strip_suffix(".sql").map(str::to_owned))
+        .collect();
+    files.sort();
+    let registered: Vec<&str> = APP_MIGRATION_STEPS.iter().map(|step| step.id).collect();
+    assert_eq!(files, registered);
+}
+
 #[tokio::test]
 async fn migrations_apply_cleanly() {
     let db = test_db().await;
@@ -74,6 +87,11 @@ async fn migrations_apply_cleanly() {
         .unwrap();
     assert_eq!(
         applied,
-        vec![20261206000000, 20261206000100, 20261212000000]
+        vec![
+            20261206000000,
+            20261206000100,
+            20261212000000,
+            20261212000100
+        ]
     );
 }

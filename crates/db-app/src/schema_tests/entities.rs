@@ -298,7 +298,7 @@ async fn migrations_seed_default_templates_without_overwriting_existing_rows() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(seeded_row.title, "Sales Discovery Call");
+    assert_eq!(seeded_row.title, "Sales discovery call");
     assert_eq!(
         seeded_row.targets_json.as_deref(),
         Some("[\"Account Executive\",\"Sales Rep\",\"BDR\"]")

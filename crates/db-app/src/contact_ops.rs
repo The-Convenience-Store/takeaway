@@ -527,26 +527,25 @@ pub async fn insert_organization_by_name_if_missing(
     name: &str,
     now: &str,
 ) -> Result<u64, sqlx::Error> {
-    let sql = format!(
+    let result = sqlx::query(
         "INSERT INTO organizations (
             id, owner_user_id, name, memo, pinned, pin_order,
             metadata_json, created_at, updated_at, deleted_at
           )
-          SELECT ?, ?, ?, '', 0, NULL, '{{}}', ?, ?, NULL
+          SELECT ?, ?, ?, '', 0, NULL, '{}', ?, ?, NULL
           WHERE NOT EXISTS (
             SELECT 1
             FROM organizations
             WHERE lower(name) = lower(?) AND deleted_at IS NULL
-          )"
-    );
-    let result = sqlx::query(sqlx::AssertSqlSafe(sql))
-        .bind(id)
-        .bind(owner_user_id)
-        .bind(name)
-        .bind(now)
-        .bind(now)
-        .bind(name)
-        .execute(&mut *conn)
-        .await?;
+          )",
+    )
+    .bind(id)
+    .bind(owner_user_id)
+    .bind(name)
+    .bind(now)
+    .bind(now)
+    .bind(name)
+    .execute(&mut *conn)
+    .await?;
     Ok(result.rows_affected())
 }
