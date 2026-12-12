@@ -37,20 +37,4 @@ pub const AUDIO_PART6_48000HZ_PATH: &str = concat!(
     "/src/english_1/audio_part6_48000hz.wav"
 );
 
-pub const TRANSCRIPTION_JSON: &str = include_str!("./transcription.json");
-
-pub const TRANSCRIPTION_PATH: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/src/english_1/transcription.json"
-);
-
 pub const DIARIZATION_JSON: &str = include_str!("./diarization.json");
-
-pub const DIARIZATION_PATH: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/src/english_1/diarization.json"
-);
-
-pub const DEEPGRAM_JSON: &str = include_str!("./deepgram.json");
-
-pub const SONIOX_JSON: &str = include_str!("./soniox.json");
