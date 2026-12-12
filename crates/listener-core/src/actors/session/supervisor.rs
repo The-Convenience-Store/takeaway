@@ -267,14 +267,6 @@ fn emit_storage_error(ctx: &SessionContext, error: &str) {
         });
 }
 
-pub async fn spawn_session_supervisor(
-    ctx: SessionContext,
-) -> Result<(ActorCell, tokio::task::JoinHandle<()>), ActorProcessingErr> {
-    let supervisor_name = session_supervisor_name(&ctx.params.session_id);
-    let (actor_ref, handle) = Actor::spawn(Some(supervisor_name), SessionActor, ctx).await?;
-    Ok((actor_ref.get_cell(), handle))
-}
-
 pub(crate) async fn spawn_linked_session_supervisor(
     ctx: SessionContext,
     supervisor: ActorCell,

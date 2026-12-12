@@ -132,15 +132,6 @@ pub struct ElevenLabsAdapter {
 }
 
 impl ElevenLabsAdapter {
-    pub fn for_live_model(model: Option<&str>) -> Self {
-        let resolved = Self::resolve_live_model(model);
-        Self {
-            diarize_enabled: Arc::new(AtomicBool::new(Self::supports_live_diarization(resolved))),
-            speaker_merges: Arc::new(Mutex::new(HashMap::new())),
-            pending_segments: Arc::new(Mutex::new(PendingSegmentTracker::default())),
-        }
-    }
-
     pub(super) fn diarize_enabled(&self) -> bool {
         self.diarize_enabled.load(Ordering::Relaxed)
     }

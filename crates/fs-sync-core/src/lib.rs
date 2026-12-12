@@ -139,54 +139,6 @@ impl FsSyncCore {
         Ok(RenameFolderResult { updates })
     }
 
-    pub fn delete_folder(&self, folder_path: &str) -> Result<()> {
-        let folder_path = normalize_folder_path(folder_path)?;
-        if folder_path.is_empty() {
-            return Err(Error::Path("folder_delete_root_not_allowed".into()));
-        }
-        let folder = self.sessions_dir.join(folder_path);
-
-        if !folder.exists() {
-            return Ok(());
-        }
-
-        if self.folder_contains_sessions(&folder)? {
-            return Err(Error::Path(
-                "Cannot delete folder containing sessions. Move or delete sessions first."
-                    .to_string(),
-            ));
-        }
-
-        std::fs::remove_dir_all(&folder)?;
-        tracing::info!("Deleted folder: {:?}", folder);
-        Ok(())
-    }
-
-    fn folder_contains_sessions(&self, folder: &PathBuf) -> Result<bool> {
-        let entries = std::fs::read_dir(folder)?;
-
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if !path.is_dir() {
-                continue;
-            }
-
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-
-            if is_uuid(name) && path.join("_meta.json").exists() {
-                return Ok(true);
-            }
-
-            if !is_uuid(name) && self.folder_contains_sessions(&path)? {
-                return Ok(true);
-            }
-        }
-
-        Ok(false)
-    }
-
     pub fn attachment_save(
         &self,
         session_id: &str,
@@ -214,14 +166,6 @@ impl FsSyncCore {
         list_named_files(&attachments_dir)
     }
 
-    pub fn attachment_read(&self, session_id: &str, attachment_id: &str) -> Result<Vec<u8>> {
-        let session_dir = self.resolve_session_dir(session_id)?;
-        let attachments_dir = session_dir.join("attachments");
-        let safe_attachment_id = sanitize_filename(attachment_id)?;
-
-        Ok(std::fs::read(attachments_dir.join(safe_attachment_id))?)
-    }
-
     pub fn attachment_remove(&self, session_id: &str, attachment_id: &str) -> Result<()> {
         let session_dir = self.resolve_session_dir(session_id)?;
         let attachments_dir = session_dir.join("attachments");
@@ -244,11 +188,6 @@ impl FsSyncCore {
             path: file_path.to_string_lossy().to_string(),
             attachment_id: final_filename,
         })
-    }
-
-    pub fn folder_attachment_list(&self, folder_path: &str) -> Result<Vec<AttachmentInfo>> {
-        let materials_dir = self.resolve_folder_materials_dir(folder_path)?;
-        list_named_files(&materials_dir)
     }
 
     pub fn folder_attachment_read(
@@ -615,30 +554,6 @@ mod tests {
     }
 
     #[test]
-    fn delete_folder_with_sessions_errors() {
-        let temp = TempDir::new().unwrap();
-        temp.child("sessions")
-            .child("work")
-            .child(UUID_1)
-            .create_dir_all()
-            .unwrap();
-        temp.child("sessions")
-            .child("work")
-            .child(UUID_1)
-            .child("_meta.json")
-            .write_str("{}")
-            .unwrap();
-
-        let core = FsSyncCore::new(temp.path().to_path_buf());
-        let result = core.delete_folder("work");
-
-        assert!(result.is_err());
-        temp.child("sessions")
-            .child("work")
-            .assert(predicates::path::exists());
-    }
-
-    #[test]
     fn create_folder_rejects_traversal() {
         let temp = TempDir::new().unwrap();
         temp.child("sessions").create_dir_all().unwrap();
@@ -650,35 +565,6 @@ mod tests {
             matches!(result, Err(Error::Path(message)) if message == "folder_path_traversal_not_allowed")
         );
         temp.child("outside").assert(predicates::path::missing());
-    }
-
-    #[test]
-    fn delete_folder_rejects_traversal() {
-        let temp = TempDir::new().unwrap();
-        temp.child("sessions").create_dir_all().unwrap();
-        temp.child("outside").create_dir_all().unwrap();
-        let core = FsSyncCore::new(temp.path().to_path_buf());
-
-        let result = core.delete_folder("../outside");
-
-        assert!(
-            matches!(result, Err(Error::Path(message)) if message == "folder_path_traversal_not_allowed")
-        );
-        temp.child("outside").assert(predicates::path::exists());
-    }
-
-    #[test]
-    fn delete_folder_rejects_root() {
-        let temp = TempDir::new().unwrap();
-        temp.child("sessions").create_dir_all().unwrap();
-        let core = FsSyncCore::new(temp.path().to_path_buf());
-
-        let result = core.delete_folder("");
-
-        assert!(
-            matches!(result, Err(Error::Path(message)) if message == "folder_delete_root_not_allowed")
-        );
-        temp.child("sessions").assert(predicates::path::exists());
     }
 
     #[test]
@@ -731,22 +617,6 @@ mod tests {
         assert!(!attachments_dir.join("file.txt").exists());
         let saved = write_unique_file(&attachments_dir, "file.txt", b"complete").unwrap();
         assert_eq!(saved.1, "file.txt");
-    }
-
-    #[test]
-    fn attachment_read_returns_saved_bytes() {
-        let temp = TempDir::new().unwrap();
-        temp.child("sessions")
-            .child(UUID_1)
-            .create_dir_all()
-            .unwrap();
-
-        let core = FsSyncCore::new(temp.path().to_path_buf());
-        core.attachment_save(UUID_1, b"hello", "image.png").unwrap();
-
-        let bytes = core.attachment_read(UUID_1, "image.png").unwrap();
-
-        assert_eq!(bytes, b"hello");
     }
 
     #[test]
@@ -819,10 +689,6 @@ mod tests {
             .folder_attachment_read("CS 101", "syllabus.txt")
             .unwrap();
         assert_eq!(bytes, b"syllabus");
-
-        let listed = core.folder_attachment_list("CS 101").unwrap();
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].attachment_id, "syllabus.txt");
     }
 
     #[test]
@@ -871,15 +737,5 @@ mod tests {
             .child("materials")
             .child("syllabus.txt")
             .assert(predicates::path::missing());
-    }
-
-    #[test]
-    fn folder_attachment_list_missing_dir_is_empty() {
-        let temp = TempDir::new().unwrap();
-        temp.child("sessions").create_dir_all().unwrap();
-        let core = FsSyncCore::new(temp.path().to_path_buf());
-
-        let listed = core.folder_attachment_list("CS 101").unwrap();
-        assert!(listed.is_empty());
     }
 }

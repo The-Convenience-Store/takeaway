@@ -75,7 +75,6 @@ struct Active {
     /// Epoch ms of this capture's transcript start, which evidence times are relative to.
     transcript_started_at_ms: Option<i64>,
     evidence: Option<MeetingSpeakerEvidence>,
-    connected: bool,
     link: Option<LinkToken>,
     extension_actions: bool,
     /// The extension start whose reservation this capture took.
@@ -139,7 +138,6 @@ impl State {
             origin_wall_ms: None,
             transcript_started_at_ms: None,
             evidence: None,
-            connected: false,
             link: None,
             extension_actions: false,
             extension_request,
@@ -652,25 +650,6 @@ impl MeetingRuntime {
         let active = state.current_mut(capture)?;
         if let Some(evidence) = &mut active.evidence {
             evidence.apply(event);
-        }
-        Ok(())
-    }
-
-    /// The live transcription stream connected. Every connection after the first restarts the
-    /// provider's voice indices.
-    pub fn transcription_connected(&self, capture: &CaptureIdentity) -> Result<(), MeetingError> {
-        let mut state = self.state();
-        let active = state.current_mut(capture)?;
-        let Some(origin) = active.origin_wall_ms else {
-            return Ok(());
-        };
-        if std::mem::replace(&mut active.connected, true)
-            && let Some(evidence) = &mut active.evidence
-        {
-            evidence.provider_restarted(
-                CaptureInstant::from_millis((now_ms() - origin).max(0) as f64)
-                    .unwrap_or(CaptureInstant(0)),
-            );
         }
         Ok(())
     }

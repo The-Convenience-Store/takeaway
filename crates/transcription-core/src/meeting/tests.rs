@@ -260,8 +260,6 @@ fn speaker_evidence_follows_its_capture_and_closes_on_every_end() {
         "no evidence before the engine opened"
     );
     runtime.confirm(&capture, meet_call(), native()).unwrap();
-    runtime.transcription_connected(&capture).unwrap();
-    runtime.transcription_connected(&capture).unwrap();
     runtime
         .observe(observation(&capture, ObservationSource::Accessibility))
         .unwrap();
@@ -270,11 +268,6 @@ fn speaker_evidence_follows_its_capture_and_closes_on_every_end() {
     assert_eq!(open.capture_id, capture.capture_id);
     assert_eq!(open.started_at_ms, 1_000);
     assert_eq!(open.ended_at_ms, None);
-    assert_eq!(
-        open.provider_restarts_ms.len(),
-        1,
-        "the first connection is not a restart"
-    );
 
     runtime.finish(&capture, CaptureEndReason::CaptureFailed);
     assert!(runtime.evidence(&capture).unwrap().ended_at_ms.is_some());

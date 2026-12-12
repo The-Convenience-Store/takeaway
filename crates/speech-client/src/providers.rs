@@ -40,33 +40,6 @@ impl Auth {
             Auth::FirstMessage { .. } | Auth::SessionInit { .. } => None,
         }
     }
-
-    pub fn build_session_init_header(&self, api_key: &str) -> Option<(&'static str, String)> {
-        match self {
-            Auth::SessionInit { header_name } => Some((header_name, api_key.to_string())),
-            _ => None,
-        }
-    }
-
-    pub fn transform_first_message(&self, payload: String, api_key: &str) -> String {
-        match self {
-            Auth::FirstMessage { field_name } => {
-                match serde_json::from_str::<serde_json::Value>(&payload) {
-                    Ok(mut json) => {
-                        if let Some(obj) = json.as_object_mut() {
-                            obj.insert(
-                                (*field_name).to_string(),
-                                serde_json::Value::String(api_key.to_string()),
-                            );
-                        }
-                        serde_json::to_string(&json).unwrap_or(payload)
-                    }
-                    Err(_) => payload,
-                }
-            }
-            Auth::Header { .. } | Auth::SessionInit { .. } => payload,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::EnumString, strum::Display)]
@@ -559,30 +532,6 @@ impl Provider {
         }
     }
 
-    pub fn default_query_params(&self) -> &'static [(&'static str, &'static str)] {
-        match self {
-            // Opt out of Deepgram's model-improvement program (training on user audio).
-            Self::Deepgram => &[("model", "nova-3-general"), ("mip_opt_out", "true")],
-            Self::OpenAI | Self::Nari => &[("intent", "transcription")],
-            Self::AquaVoice
-            | Self::DashScope
-            | Self::Mistral
-            | Self::Meta
-            | Self::Pyannote
-            | Self::Cohere
-            | Self::AwsTranscribe
-            | Self::AzureSpeech
-            | Self::GoogleCloud
-            | Self::Groq
-            | Self::RevAi
-            | Self::Speechmatics
-            | Self::Together
-            | Self::Xai
-            | Self::SmallestAI => &[],
-            _ => &[],
-        }
-    }
-
     pub fn supports_native_multichannel(&self) -> bool {
         match self {
             Self::Deepgram | Self::Gladia | Self::Xai => true,
@@ -608,129 +557,6 @@ impl Provider {
             | Self::Together
             | Self::Nari
             | Self::SmallestAI => false,
-        }
-    }
-
-    pub fn preserves_batch_channel_identity(&self) -> bool {
-        matches!(self, Self::Deepgram | Self::AssemblyAI | Self::GoogleCloud)
-    }
-
-    pub fn control_message_types(&self) -> &'static [&'static str] {
-        match self {
-            Self::AquaVoice => &[],
-            Self::Cartesia => &[],
-            Self::Deepgram => &["KeepAlive", "CloseStream", "Finalize"],
-            Self::AssemblyAI => &["Terminate"],
-            Self::Soniox => &["keepalive", "finalize"],
-            Self::Fireworks => &[],
-            Self::OpenAI => &[],
-            Self::Gladia => &[],
-            Self::ElevenLabs => &["commit"],
-            Self::Nari => &["input_audio_buffer.commit"],
-            Self::SmallestAI => &["finalize", "close_stream"],
-            Self::Meta => &["endStream"],
-            Self::DashScope
-            | Self::Mistral
-            | Self::Pyannote
-            | Self::Cohere
-            | Self::AwsTranscribe
-            | Self::AzureSpeech
-            | Self::GoogleCloud
-            | Self::GoogleGenerativeAi
-            | Self::Groq
-            | Self::RevAi
-            | Self::Speechmatics
-            | Self::Together
-            | Self::Xai => &[],
-        }
-    }
-
-    pub fn session_init_config(&self, sample_rate: u32, channels: u8) -> Option<serde_json::Value> {
-        match self {
-            Self::Gladia => Some(serde_json::json!({
-                "encoding": "wav/pcm",
-                "sample_rate": sample_rate,
-                "bit_depth": 16,
-                "channels": channels,
-                "messages_config": {
-                    "receive_partial_transcripts": true,
-                    "receive_final_transcripts": true
-                },
-                "realtime_processing": {
-                    "words_accurate_timestamps": true
-                }
-            })),
-            Self::AquaVoice
-            | Self::Cartesia
-            | Self::Mistral
-            | Self::Meta
-            | Self::Pyannote
-            | Self::Cohere
-            | Self::AwsTranscribe
-            | Self::AzureSpeech
-            | Self::GoogleCloud
-            | Self::Groq
-            | Self::RevAi
-            | Self::Speechmatics
-            | Self::Together
-            | Self::Xai
-            | Self::Nari
-            | Self::SmallestAI => None,
-            _ => None,
-        }
-    }
-
-    pub fn translate_control_message(
-        &self,
-        msg: &speech_interface::ControlMessage,
-    ) -> Option<String> {
-        use crate::adapter::RealtimeSttAdapter;
-        use speech_interface::ControlMessage;
-        use takeaway_ws_client::client::Message;
-
-        fn extract_text(msg: Message) -> Option<String> {
-            match msg {
-                Message::Text(t) => Some(t.to_string()),
-                _ => None,
-            }
-        }
-
-        fn from_adapter(adapter: &impl RealtimeSttAdapter, msg: &ControlMessage) -> Option<String> {
-            match msg {
-                ControlMessage::KeepAlive => adapter.keep_alive_message().and_then(extract_text),
-                ControlMessage::Finalize => extract_text(adapter.finalize_message()),
-                ControlMessage::CloseStream => None,
-            }
-        }
-
-        match self {
-            Self::Deepgram => from_adapter(&crate::adapter::DeepgramAdapter, msg),
-            Self::AssemblyAI => from_adapter(&crate::adapter::AssemblyAIAdapter, msg),
-            Self::Soniox => from_adapter(&crate::adapter::SonioxAdapter, msg),
-            Self::Fireworks => from_adapter(&crate::adapter::FireworksAdapter, msg),
-            Self::Gladia => from_adapter(&crate::adapter::GladiaAdapter, msg),
-            Self::ElevenLabs => from_adapter(&crate::adapter::ElevenLabsAdapter::default(), msg),
-            Self::DashScope => from_adapter(&crate::adapter::DashScopeAdapter, msg),
-            Self::Mistral => from_adapter(&crate::adapter::MistralAdapter::default(), msg),
-            Self::Meta => from_adapter(&crate::adapter::MetaAdapter::default(), msg),
-            Self::AquaVoice => None,
-            Self::Cartesia => from_adapter(&crate::adapter::CartesiaAdapter, msg),
-            Self::OpenAI => from_adapter(&crate::adapter::OpenAIAdapter::default(), msg),
-            Self::Pyannote => None,
-            Self::Cohere => None,
-            Self::Xai => from_adapter(&crate::adapter::XaiAdapter::default(), msg),
-            Self::Nari => from_adapter(&crate::adapter::NariAdapter::default(), msg),
-            Self::SmallestAI => from_adapter(&crate::adapter::SmallestAIAdapter, msg),
-            Self::GoogleGenerativeAi => {
-                from_adapter(&crate::adapter::GoogleGenerativeAiAdapter, msg)
-            }
-            Self::AwsTranscribe
-            | Self::AzureSpeech
-            | Self::GoogleCloud
-            | Self::Groq
-            | Self::RevAi
-            | Self::Speechmatics
-            | Self::Together => None,
         }
     }
 
@@ -762,9 +588,5 @@ impl Provider {
             | Self::Nari
             | Self::SmallestAI => None,
         }
-    }
-
-    pub fn detect_any_error(data: &[u8]) -> Option<ProviderError> {
-        Self::ALL.iter().find_map(|p| p.detect_error(data))
     }
 }

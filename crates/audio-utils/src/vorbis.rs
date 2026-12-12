@@ -3,7 +3,7 @@ use std::io::BufReader;
 use std::num::{NonZeroU8, NonZeroU32};
 use std::path::Path;
 
-use hound::{SampleFormat, WavReader, WavSpec, WavWriter};
+use hound::{SampleFormat, WavSpec, WavWriter};
 use vorbis_rs::{VorbisBitrateManagementStrategy, VorbisDecoder, VorbisEncoderBuilder};
 
 use crate::{Error, deinterleave};
@@ -98,14 +98,6 @@ pub fn encode_vorbis_from_interleaved(
     let channels = deinterleave(samples, channel_count.get() as usize);
     let channel_refs: Vec<&[f32]> = channels.iter().map(Vec::as_slice).collect();
     encode_vorbis_from_channels(&channel_refs, sample_rate, settings)
-}
-
-pub fn encode_vorbis_mono(
-    samples: &[f32],
-    sample_rate: NonZeroU32,
-    settings: VorbisEncodeSettings,
-) -> Result<Vec<u8>, Error> {
-    encode_vorbis_from_channels(&[samples], sample_rate, settings)
 }
 
 #[derive(Clone, Copy)]
@@ -218,85 +210,4 @@ fn decode_vorbis_to_wav_file_with_mode(
     writer.flush()?;
     writer.finalize()?;
     Ok(())
-}
-
-#[derive(Clone, Copy)]
-enum EncodeWavMode {
-    SourceChannels,
-    MonoAsStereo,
-}
-
-pub fn encode_wav_to_vorbis_file(
-    wav_path: impl AsRef<Path>,
-    ogg_path: impl AsRef<Path>,
-    settings: VorbisEncodeSettings,
-) -> Result<(), Error> {
-    encode_wav_to_vorbis_file_with_mode(wav_path, ogg_path, settings, EncodeWavMode::SourceChannels)
-}
-
-pub fn encode_wav_to_vorbis_file_mono_as_stereo(
-    wav_path: impl AsRef<Path>,
-    ogg_path: impl AsRef<Path>,
-    settings: VorbisEncodeSettings,
-) -> Result<(), Error> {
-    encode_wav_to_vorbis_file_with_mode(wav_path, ogg_path, settings, EncodeWavMode::MonoAsStereo)
-}
-
-fn encode_wav_to_vorbis_file_with_mode(
-    wav_path: impl AsRef<Path>,
-    ogg_path: impl AsRef<Path>,
-    settings: VorbisEncodeSettings,
-    mode: EncodeWavMode,
-) -> Result<(), Error> {
-    let mut reader = WavReader::open(wav_path)?;
-    let spec = reader.spec();
-
-    let sample_rate = non_zero_sample_rate(spec.sample_rate)?;
-    let samples: Vec<f32> = reader.samples::<f32>().collect::<Result<_, _>>()?;
-
-    let (channel_count, samples) = match mode {
-        EncodeWavMode::SourceChannels => (non_zero_channel_count(spec.channels)?, samples),
-        EncodeWavMode::MonoAsStereo => {
-            if spec.channels == 1 {
-                let mut stereo_samples = Vec::with_capacity(samples.len().saturating_mul(2));
-                for sample in samples {
-                    stereo_samples.push(sample);
-                    stereo_samples.push(sample);
-                }
-                (NonZeroU8::new(2).unwrap(), stereo_samples)
-            } else {
-                (non_zero_channel_count(spec.channels)?, samples)
-            }
-        }
-    };
-
-    let encoded = encode_vorbis_from_interleaved(&samples, channel_count, sample_rate, settings)?;
-
-    std::fs::write(ogg_path, encoded)?;
-
-    Ok(())
-}
-
-fn non_zero_sample_rate(sample_rate: u32) -> Result<NonZeroU32, Error> {
-    NonZeroU32::new(sample_rate).ok_or(Error::InvalidSampleRate(sample_rate))
-}
-
-fn non_zero_channel_count(channels: u16) -> Result<NonZeroU8, Error> {
-    let channel_count_u8 =
-        u8::try_from(channels).map_err(|_| Error::UnsupportedChannelCount { count: channels })?;
-    NonZeroU8::new(channel_count_u8).ok_or(Error::UnsupportedChannelCount { count: channels })
-}
-
-pub fn mix_down_to_mono(samples: &[f32], channels: NonZeroU8) -> Vec<f32> {
-    let channel_count = channels.get() as usize;
-    if channel_count <= 1 {
-        return samples.to_vec();
-    }
-
-    let mut mono = Vec::with_capacity(samples.len() / channel_count);
-    for frame in samples.chunks(channel_count) {
-        let sum: f32 = frame.iter().copied().sum();
-        mono.push(sum / frame.len() as f32);
-    }
-    mono
 }

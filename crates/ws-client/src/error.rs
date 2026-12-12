@@ -102,20 +102,6 @@ impl Error {
         }
     }
 
-    pub fn is_auth_error(&self) -> bool {
-        if let Error::ConnectFailed { is_auth, .. } = self {
-            return *is_auth;
-        }
-
-        if let Error::Connection(tungstenite_error) = self
-            && let tokio_tungstenite::tungstenite::Error::Http(response) = tungstenite_error
-        {
-            let status = response.status().as_u16();
-            return status == 401 || status == 403;
-        }
-        false
-    }
-
     pub fn is_retryable_connect_error(&self) -> bool {
         match self {
             Error::InvalidRequest { .. } => false,

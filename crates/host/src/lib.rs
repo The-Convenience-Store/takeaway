@@ -53,28 +53,6 @@ pub enum ProcessMatcher {
     Sidecar,
 }
 
-pub fn kill_processes_by_matcher(matcher: ProcessMatcher) -> u16 {
-    let targets = match matcher {
-        ProcessMatcher::Name(name) => vec![name],
-        ProcessMatcher::Sidecar => vec!["takeaway-sidecar".to_string()],
-    };
-
-    let mut sys = sysinfo::System::new();
-    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-
-    let mut killed_count = 0;
-
-    for process in sys.processes().values() {
-        let process_name = process.name().to_string_lossy();
-
-        if targets.iter().any(|t| process_name.contains(t)) && process.kill() {
-            killed_count += 1;
-        }
-    }
-
-    killed_count
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

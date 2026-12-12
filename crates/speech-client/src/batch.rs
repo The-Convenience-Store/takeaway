@@ -145,18 +145,7 @@ impl<A: BatchSttAdapter> BatchClient<A> {
     }
 }
 
-impl<A: crate::RealtimeSttAdapter + BatchSttAdapter> ListenClientBuilder<A> {
-    pub fn build_batch(self) -> BatchClient<A> {
-        let params = self.normalized_params();
-        let api_base = self.api_base.expect("api_base is required");
-        BatchClient::new_with_headers(
-            api_base,
-            self.api_key.unwrap_or_default(),
-            params,
-            self.extra_headers,
-        )
-    }
-}
+impl<A: crate::RealtimeSttAdapter + BatchSttAdapter> ListenClientBuilder<A> {}
 
 #[cfg(test)]
 mod tests {

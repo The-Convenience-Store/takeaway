@@ -53,23 +53,6 @@ impl NotificationKey {
             event_id: event_id.into(),
         }
     }
-
-    pub fn to_dedup_key(&self) -> String {
-        match self {
-            Self::MicStarted { apps } => {
-                let sorted: Vec<_> = apps.iter().cloned().collect();
-                format!("mic-started:{}", sorted.join(","))
-            }
-            Self::MicStopped { apps } => {
-                let sorted: Vec<_> = apps.iter().cloned().collect();
-                format!("mic-stopped:{}", sorted.join(","))
-            }
-            Self::CalendarEvent { event_id } => {
-                format!("event:{event_id}")
-            }
-            Self::Custom(s) => s.clone(),
-        }
-    }
 }
 
 impl From<String> for NotificationKey {

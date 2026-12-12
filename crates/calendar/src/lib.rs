@@ -40,22 +40,6 @@ pub fn available_providers() -> Vec<CalendarProviderType> {
     }
 }
 
-/// The calendars this computer can read. An empty list means the provider is available but
-/// not authorized.
-pub fn list_connection_ids(apple_authorized: bool) -> Vec<ProviderConnectionIds> {
-    available_providers()
-        .into_iter()
-        .map(|provider| ProviderConnectionIds {
-            provider,
-            connection_ids: if apple_authorized {
-                vec!["apple".to_string()]
-            } else {
-                Vec::new()
-            },
-        })
-        .collect()
-}
-
 pub fn list_calendars(provider: CalendarProviderType) -> Result<Vec<CalendarListItem>, Error> {
     match provider {
         CalendarProviderType::Apple => {

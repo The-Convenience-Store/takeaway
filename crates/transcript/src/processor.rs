@@ -1,18 +1,15 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
-use speech_interface::{
-    batch::Response as BatchResponse,
-    stream::{
-        PENDING_COMMIT_EXTRA_KEY, PENDING_COMMIT_ID_EXTRA_KEY, PROVISIONAL_PARTIALS_EXTRA_KEY,
-        SEGMENT_INDEX_EXTRA_KEY, StreamResponse, Word,
-    },
+use speech_interface::stream::{
+    PENDING_COMMIT_EXTRA_KEY, PENDING_COMMIT_ID_EXTRA_KEY, PROVISIONAL_PARTIALS_EXTRA_KEY,
+    SEGMENT_INDEX_EXTRA_KEY, StreamResponse, Word,
 };
 
 use super::channel_state::ChannelState;
 #[cfg(test)]
 use super::channel_state::{MAX_PARTIAL_TEXT_BYTES, MAX_PARTIAL_WORDS};
 use super::types::{FinalizedWord, PartialWord, TranscriptDelta, WordState};
-use super::words::{assemble, assemble_batch, finalize_words};
+use super::words::assemble;
 
 /// Stateful processor that converts raw `StreamResponse`s into
 /// `TranscriptDelta`s and manages correction jobs from any source.
@@ -312,29 +309,6 @@ impl TranscriptProcessor {
         let delta = self.checkpoint();
         self.channels.clear();
         delta
-    }
-
-    /// Convert a complete batch response into a `TranscriptDelta`.
-    pub fn process_batch_response(response: &BatchResponse) -> TranscriptDelta {
-        let mut new_words = Vec::new();
-
-        for channel in &response.results.channels {
-            let Some(alt) = channel.alternatives.first() else {
-                continue;
-            };
-            if alt.words.is_empty() {
-                continue;
-            }
-
-            let raw = assemble_batch(&alt.words, &alt.transcript);
-            new_words.extend(finalize_words(raw, WordState::Final));
-        }
-
-        TranscriptDelta {
-            new_words,
-            replaced_ids: vec![],
-            partials: vec![],
-        }
     }
 
     // ── Internal ────────────────────────────────────────────────────────────

@@ -880,16 +880,6 @@ impl AdapterKind {
             _ => None,
         }
     }
-
-    pub fn recommended_model_batch(
-        &self,
-        languages: &[takeaway_language::Language],
-    ) -> Option<&'static str> {
-        match self {
-            Self::Deepgram => DeepgramAdapter::recommended_model_live(languages),
-            _ => None,
-        }
-    }
 }
 
 impl From<crate::providers::Provider> for AdapterKind {

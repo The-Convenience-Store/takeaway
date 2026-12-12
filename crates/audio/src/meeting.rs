@@ -125,11 +125,6 @@ impl CaptureProvenance {
             mic: MicProcessing::Raw,
         }
     }
-
-    /// Whether Takeaway's own echo cancellation may run on this microphone.
-    pub fn allows_aec(&self) -> bool {
-        self.mic == MicProcessing::Raw
-    }
 }
 
 /// Capture-relative monotonic time in `NATIVE_SAMPLE_RATE` frames since the capture's first frame.

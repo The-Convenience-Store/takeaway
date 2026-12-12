@@ -776,42 +776,6 @@ impl IndexState {
         Ok(())
     }
 
-    pub async fn update_documents(
-        &self,
-        collection: Option<String>,
-        documents: Vec<SearchDocument>,
-    ) -> crate::Result<()> {
-        let collection_name = resolve_collection_name(collection);
-        let mut guard = self.inner.write().await;
-
-        let collection_index = guard
-            .collections
-            .get_mut(&collection_name)
-            .ok_or_else(|| crate::Error::CollectionNotFound(collection_name.clone()))?;
-
-        let fields = get_fields(&collection_index.schema);
-        let count = documents.len();
-
-        for document in documents {
-            let id_term = Term::from_field_text(fields.id, &document.id);
-            collection_index.writer.delete_term(id_term);
-
-            let doc = build_tantivy_document(&fields, &document);
-            collection_index.writer.add_document(doc)?;
-        }
-
-        collection_index.writer.commit()?;
-        collection_index.reader.reload()?;
-
-        tracing::debug!(
-            "Updated {} documents in collection '{}'",
-            count,
-            collection_name
-        );
-
-        Ok(())
-    }
-
     pub async fn apply_document_batch(
         &self,
         collection: Option<String>,

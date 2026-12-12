@@ -1,4 +1,3 @@
-use crate::proc::*;
 use std::path::Path;
 
 #[derive(Debug, Clone)]
@@ -43,22 +42,4 @@ pub fn bundle_id_for_pid(pid: i32) -> Option<String> {
     let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)?;
     let bundle_id = app.bundleIdentifier()?;
     Some(bundle_id.to_string())
-}
-
-pub fn get_ancestor_bundle_id() -> Option<String> {
-    let mut pid = std::process::id();
-
-    for _ in 0..32 {
-        if let Some(bundle_id) = bundle_id_for_pid(pid as i32) {
-            return Some(bundle_id);
-        }
-
-        let parent = parent_pid_for_pid(pid)?;
-        if parent <= 1 || parent == pid {
-            return None;
-        }
-        pid = parent;
-    }
-
-    None
 }
