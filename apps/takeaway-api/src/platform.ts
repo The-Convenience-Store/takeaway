@@ -171,10 +171,40 @@ export interface AppApiRpc {
     accessToken: string,
     work: Work & { limit: string },
   ): Promise<{ ok: true; allowance: Allowance } | Refused>;
+  /**
+   * A model reply in Messages API format. Platform picks the model, holds the limits and writes
+   * the ledger, so the app reports no usage for it. A refusal is an answer, never a throw.
+   */
+  generate(
+    accessToken: string,
+    work: Work & Generate,
+  ): Promise<Generated | Refused>;
+}
+
+/** Takeaway's model features. */
+export type AiFeature =
+  "meeting_summary" | "note_title" | "note_chat" | "clean_copy";
+
+/** The Messages API request, minus the model. maxTokens is clamped to 16,000..64,000. */
+export interface Generate {
+  messages: unknown[];
+  system?: unknown;
+  maxTokens: number;
+  tools?: unknown[];
+  toolChoice?: unknown;
+  stream?: boolean;
+}
+
+export interface Generated {
+  ok: true;
+  provider: string;
+  model: string;
+  /** With stream: true, Messages API server-sent events. Otherwise the Messages API response. */
+  body: unknown | ReadableStream<Uint8Array>;
 }
 
 export interface Work {
-  /** Takeaway's: "recorded_transcript". It goes on the ledger entry. */
+  /** Takeaway's: "recorded_transcript", or an AiFeature for generate. It goes on the ledger entry. */
   feature: string;
   /** True when a person is looking at the screen for this result. */
   waiting: boolean;
@@ -228,9 +258,7 @@ export type LedgerMessage =
       app: "takeaway";
       userId: string;
       metric:
-        | "transcribe_live_seconds"
-        | "transcribe_batch_seconds"
-        | "ai_tokens";
+        "transcribe_live_seconds" | "transcribe_batch_seconds" | "ai_tokens";
       quantity: number;
       at: string;
       ref?: string;

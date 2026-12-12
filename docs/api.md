@@ -50,9 +50,21 @@ Starts deleting the account across every app. Asks the account service to confir
 Hosted summaries and chat. Send a Messages API body and read the reply as a server-sent event stream.
 
 - **Scope:** `takeaway:write`
-- **Model:** the one set in the deployment's `LLM_MODEL`. The API replaces `model` with it and offers no provider-run tools.
+- **Header:** `x-takeaway-feature` says what the request is for, one of `meeting_summary`, `note_title`, `note_chat` or `clean_copy`. Without it, `x-takeaway-task: enhance` counts as `meeting_summary` and anything else as `note_chat`.
+- **Model:** on the hosted service the account service picks it and keeps the usage record. A deployment without it uses its own `LLM_MODEL` and key. Either way the API replaces `model`, sets the reply budget and offers no provider-run tools.
 - **Metering:** input and output tokens count against `ai_tokens`.
-- **Response:** the stream, or 402 when no AI tokens are left.
+- **Response:** the stream, or:
+
+  | Status | When                                                                                       |
+  | ------ | ------------------------------------------------------------------------------------------ |
+  | 400    | The body isn't a Messages API body                                                         |
+  | 401    | The person signed out                                                                      |
+  | 402    | No plan, or no AI tokens left this period or today. The body says which, as for `/listen`  |
+  | 411    | No `Content-Length`                                                                        |
+  | 413    | The body is over 4 MB                                                                      |
+  | 503    | Hosted AI is paused until the next UTC day, or the model is unavailable. See `Retry-After` |
+
+  When the account service can't answer and the deployment has its own `LLM_API_KEY`, the API answers on that key instead.
 
 ## POST /listen and POST /stt/listen
 

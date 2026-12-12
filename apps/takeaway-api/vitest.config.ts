@@ -15,13 +15,18 @@ const { kty, crv, x, y, d } = await crypto.subtle.exportKey(
 // Stands in for platform-metering: AppApi with per-user limits the tests set (userId:ai for AI
 // tokens) less what the ledger has received, and the ledger queue's consumer, which keeps what
 // arrives so the tests can read it. admitWork answers what a test set for the user, or ok, and keeps
-// what it was asked. OldAppApi is a platform from before admitWork.
+// what it was asked. OldAppApi is a platform from before admitWork. GenAppApi adds generate, which
+// streams a fixed reply or answers what a test set, and keeps what it was asked.
 const fakePlatform = `
 import { WorkerEntrypoint } from 'cloudflare:workers';
 const limits = new Map();
 const received = [];
 const admits = new Map();
 const asked = [];
+const generates = new Map();
+const generated = [];
+const SSE = 'event: message_start\\ndata: {"type":"message_start","message":{"usage":{"input_tokens":5,"output_tokens":1}}}\\n\\n' +
+  'event: content_block_delta\\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Routed"}}\\n\\n';
 const allowance = (userId) => {
   const limit = limits.get(userId) ?? 7200;
   const aiLimit = limits.get(userId + ':ai') ?? 200000;
@@ -53,6 +58,16 @@ export class AppApi extends OldAppApi {
   }
   async setAdmit(userId, answer) { admits.set(userId, answer); }
   async asked(userId) { return asked.filter((a) => a.userId === userId).map((a) => a.work); }
+  async setGenerate(userId, answer) { generates.set(userId, answer); }
+  async generated(userId) { return generated.filter((g) => g.userId === userId).map((g) => g.work); }
+}
+export class GenAppApi extends AppApi {
+  async generate(token, work) {
+    proof(token);
+    const userId = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub;
+    generated.push({ userId, work });
+    return generates.get(userId) ?? { ok: true, provider: 'openrouter', model: 'anthropic/claude-haiku-5.5', body: new Response(SSE).body };
+  }
 }
 export default {
   fetch() { return new Response('ok'); },
@@ -76,6 +91,7 @@ export default defineConfig({
         },
         serviceBindings: {
           OLD_PLATFORM: { name: "platform-metering", entrypoint: "OldAppApi" },
+          GEN_PLATFORM: { name: "platform-metering", entrypoint: "GenAppApi" },
         },
         workers: [
           {

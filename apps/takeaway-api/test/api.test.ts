@@ -24,6 +24,8 @@ const platform = env.PLATFORM as unknown as {
   setLimit(userId: string, seconds: number): Promise<void>;
   setAdmit(userId: string, answer: object): Promise<void>;
   asked(userId: string): Promise<object[]>;
+  setGenerate(userId: string, answer: object): Promise<void>;
+  generated(userId: string): Promise<Record<string, unknown>[]>;
   received(userId: string): Promise<
     {
       kind: string;
@@ -552,8 +554,7 @@ describe("routes", () => {
 
   it("send a bearer token to a provider other than Anthropic", async () => {
     let sent:
-      | { url: string; auth: string | null; key: string | null }
-      | undefined;
+      { url: string; auth: string | null; key: string | null } | undefined;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const headers = new Headers(init?.headers);
       sent = {
@@ -1035,6 +1036,177 @@ describe("admitWork", () => {
       await waitOnExecutionContext(ctx);
       expect(soniox.auth).toBe("Bearer sx_test");
       expect(await ledger(userId, 2)).toHaveLength(2);
+      vi.restoreAllMocks();
+    }
+  });
+});
+
+describe("generate", () => {
+  /** A chat request through a Platform with generate, or `PLATFORM` when given. */
+  async function ask(
+    userId: string,
+    headers: Record<string, string> = {},
+    overrides: Partial<Env> = {},
+  ) {
+    const body = JSON.stringify({
+      system: "Be brief.",
+      messages: [{ role: "user", content: "Summarise" }],
+      tools: [
+        { name: "search_notes", input_schema: { type: "object" } },
+        { type: "web_search_20260209", name: "web_search" },
+      ],
+      tool_choice: { type: "auto" },
+    });
+    const ctx = createExecutionContext();
+    const res = await worker.fetch(
+      new Request(`${ORIGIN}/llm/messages`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${await token({ sub: userId, scope: "takeaway:write" })}`,
+          "content-length": String(enc.encode(body).length),
+          ...headers,
+        },
+        body,
+      }),
+      { ...env, PLATFORM: env.GEN_PLATFORM, ...overrides } as Env,
+      ctx,
+    );
+    const text = await res.text();
+    await waitOnExecutionContext(ctx);
+    return { res, text };
+  }
+
+  it("streams Platform's reply for the app's feature, and reports nothing itself", async () => {
+    const upstream = vi.spyOn(globalThis, "fetch");
+    const send = vi.spyOn(env.PLATFORM_LEDGER, "send");
+    const { res, text } = await ask("usr_gen", {
+      "x-takeaway-feature": "note_title",
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("text/event-stream");
+    expect(text).toContain('"text":"Routed"');
+    expect(await platform.generated("usr_gen")).toEqual([
+      {
+        feature: "note_title",
+        waiting: true,
+        messages: [{ role: "user", content: "Summarise" }],
+        system: `${SCOPE}\n\nBe brief.`,
+        maxTokens: 16000,
+        tools: [{ name: "search_notes", input_schema: { type: "object" } }],
+        toolChoice: { type: "auto" },
+        stream: true,
+      },
+    ]);
+    expect(upstream).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("reads the feature from older builds' task header, and defaults to chat", async () => {
+    for (const [userId, headers, feature] of [
+      ["usr_gen_enhance", { "x-takeaway-task": "enhance" }, "meeting_summary"],
+      ["usr_gen_chat", { "x-takeaway-task": "chat" }, "note_chat"],
+      ["usr_gen_none", {}, "note_chat"],
+      ["usr_gen_odd", { "x-takeaway-feature": "poetry" }, "note_chat"],
+    ] as const) {
+      expect((await ask(userId, headers)).res.status).toBe(200);
+      expect((await platform.generated(userId))[0].feature, userId).toBe(
+        feature,
+      );
+    }
+  });
+
+  it("answer each refusal the way the apps already understand, never on the operator's key", async () => {
+    const upstream = vi.spyOn(globalThis, "fetch");
+    const resetsAt = "2027-01-01T00:00:00Z";
+    const checkoutUrl =
+      "https://issuer.example.com/billing/checkout?app=takeaway";
+    const cases: [string, object, number][] = [
+      ["signed_out", {}, 401],
+      [
+        "limit",
+        {
+          allowance: { plan: "light" },
+          ranOut: "ai_tokens",
+          resetsAt,
+          checkoutUrl,
+        },
+        402,
+      ],
+      [
+        "daily_limit",
+        { allowance: { plan: "light" }, resetsAt, checkoutUrl },
+        402,
+      ],
+      ["no_plan", { checkoutUrl }, 402],
+      ["paused", {}, 503],
+      ["unavailable", {}, 503],
+    ];
+    for (const [reason, rest, status] of cases) {
+      const userId = `usr_gen_refused_${reason}`;
+      await platform.setGenerate(userId, { ok: false, reason, ...rest });
+      // Unavailable falls back only on a deployment with its own key, so this one has none.
+      const { res, text } = await ask(
+        userId,
+        {},
+        reason === "unavailable" ? { LLM_API_KEY: "" } : {},
+      );
+      expect(res.status, reason).toBe(status);
+      if (status === 402)
+        expect(JSON.parse(text)).toEqual({
+          error: "limit_reached",
+          reason,
+          plan: reason === "no_plan" ? "none" : "light",
+          ranOut: "ai_tokens",
+          ...(reason === "no_plan" ? {} : { resetsAt }),
+          checkoutUrl,
+        });
+      if (reason === "paused") {
+        const wait = Number(res.headers.get("Retry-After"));
+        expect(wait).toBeGreaterThan(0);
+        expect(wait).toBeLessThanOrEqual(86400);
+      }
+      if (reason === "unavailable")
+        expect(res.headers.get("Retry-After")).toBe("60");
+    }
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it("answer on the deployment's own key when Platform is unavailable, and report it once", async () => {
+    await platform.setGenerate("usr_gen_fallback", {
+      ok: false,
+      reason: "unavailable",
+    });
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () =>
+        new Response(
+          'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":30,"output_tokens":0}}}\n\n' +
+            'event: message_delta\ndata: {"type":"message_delta","usage":{"output_tokens":12}}\n\n',
+          { headers: { "content-type": "text/event-stream" } },
+        ),
+    );
+    const { res } = await ask("usr_gen_fallback");
+    expect(res.status).toBe(200);
+    expect(await platform.generated("usr_gen_fallback")).toHaveLength(1);
+    expect(await ledger("usr_gen_fallback", 1)).toEqual([
+      ["usage", "ai_tokens", 42],
+    ]);
+  });
+
+  it("answer on the operator's key with no Platform or one from before generate", async () => {
+    for (const [userId, PLATFORM] of [
+      ["usr_gen_self_none", undefined],
+      ["usr_gen_self_old", env.PLATFORM],
+    ] as const) {
+      vi.spyOn(globalThis, "fetch").mockImplementation(
+        async () =>
+          new Response(
+            'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":7,"output_tokens":3}}}\n\n',
+            { headers: { "content-type": "text/event-stream" } },
+          ),
+      );
+      const { res } = await ask(userId, {}, { PLATFORM } as Partial<Env>);
+      expect(res.status, userId).toBe(200);
+      expect(await ledger(userId, 1)).toEqual([["usage", "ai_tokens", 10]]);
       vi.restoreAllMocks();
     }
   });
