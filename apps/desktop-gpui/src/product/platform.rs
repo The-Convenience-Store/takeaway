@@ -370,7 +370,7 @@ impl Platform {
         {
             // A refresh still in flight for the old sign-in must not overwrite this one.
             let _refreshing = self.refreshing.lock().await;
-            self.keep(Some(tokens)).await?;
+            self.keep(Some(tokens)).await;
         }
         self.refresh_account().await
     }
@@ -402,19 +402,23 @@ impl Platform {
         })
     }
 
-    async fn keep(&self, tokens: Option<Tokens>) -> Result<()> {
-        match &tokens {
-            Some(tokens) => {
-                let saved = serde_json::to_string(tokens)
-                    .map_err(|_| failure("Takeaway couldn't save your sign-in."))?;
+    async fn keep(&self, tokens: Option<Tokens>) {
+        // Memory first: a refresh has already spent the old refresh token, so a failed Keychain
+        // write must not lose the new one.
+        let saved = tokens.as_ref().map(serde_json::to_string);
+        *self.tokens.lock().await = tokens;
+        let result = match saved {
+            Some(Ok(saved)) => {
                 self.store
                     .write(TOKENS_KEY.into(), Zeroizing::new(saved))
-                    .await?;
+                    .await
             }
-            None => self.store.remove(TOKENS_KEY.into()).await?,
+            Some(Err(_)) => Err(failure("Takeaway couldn't save your sign-in.")),
+            None => self.store.remove(TOKENS_KEY.into()).await,
+        };
+        if let Err(error) = result {
+            tracing::warn!(%error, "sign-in was not saved to the Keychain");
         }
-        *self.tokens.lock().await = tokens;
-        Ok(())
     }
 
     /// A token that is good for at least a minute, refreshed when it is about to run out.
@@ -454,7 +458,7 @@ impl Platform {
                     renewed.refresh_token = current.refresh_token;
                 }
                 let token = renewed.access_token.clone();
-                self.keep(Some(renewed)).await?;
+                self.keep(Some(renewed)).await;
                 Ok(token)
             }
             Err(error) => {
@@ -470,7 +474,7 @@ impl Platform {
     async fn forget(&self) {
         *self.google.lock().await = None;
         *self.outlook.lock().await = None;
-        let _ = self.keep(None).await;
+        self.keep(None).await;
         self.account.send_replace(Account::default());
     }
 
@@ -775,7 +779,10 @@ mod tests {
     use super::*;
 
     #[derive(Default)]
-    struct MemoryStore(std::sync::Mutex<Option<String>>);
+    struct MemoryStore(
+        std::sync::Mutex<Option<String>>,
+        std::sync::atomic::AtomicBool,
+    );
 
     impl SecureStore for MemoryStore {
         fn read(&self, _: String) -> BoxFuture<'static, Result<Option<Zeroizing<String>>>> {
@@ -783,6 +790,9 @@ mod tests {
             Box::pin(async move { Ok(value) })
         }
         fn write(&self, _: String, value: Zeroizing<String>) -> BoxFuture<'static, Result<()>> {
+            if self.1.load(Ordering::SeqCst) {
+                return Box::pin(async { Err(failure("locked")) });
+            }
             *self.0.lock().unwrap() = Some(value.to_string());
             Box::pin(async { Ok(()) })
         }
@@ -1058,6 +1068,38 @@ mod tests {
             "the sign-in is forgotten"
         );
         assert!(!platform.account().signed_in());
+    }
+
+    #[tokio::test]
+    async fn a_refresh_whose_keychain_write_fails_keeps_the_new_tokens() {
+        let server = MockServer::start().await;
+        let store = Arc::new(MemoryStore::default());
+        *store.0.lock().unwrap() = Some(
+            serde_json::json!({ "access_token": "old", "refresh_token": "refresh-1", "expires_at": 1 })
+                .to_string(),
+        );
+        store.1.store(true, Ordering::SeqCst);
+        Mock::given(method("POST"))
+            .and(path("/oauth/token"))
+            .and(body_string_contains("refresh_token=refresh-1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "access_token": "new", "refresh_token": "refresh-2", "expires_in": 1
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/oauth/token"))
+            .and(body_string_contains("refresh_token=refresh-2"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "access_token": "newer", "refresh_token": "refresh-3", "expires_in": 600
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let platform = platform(&server, store.clone()).await;
+        assert_eq!(platform.access_token().await.unwrap(), "new");
+        assert_eq!(platform.access_token().await.unwrap(), "newer");
     }
 
     #[tokio::test]
