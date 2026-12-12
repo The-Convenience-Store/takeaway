@@ -4,7 +4,6 @@ use crate::common_derives;
 // https://developers.deepgram.com/reference/speech-to-text-api/listen-streaming#receive.receiveTranscription
 
 common_derives! {
-    #[cfg_attr(feature = "openapi", schema(as = StreamWord))]
     pub struct Word {
         pub word: String,
         pub start: f64,
@@ -17,7 +16,6 @@ common_derives! {
 }
 
 common_derives! {
-    #[cfg_attr(feature = "openapi", schema(as = StreamAlternatives))]
     pub struct Alternatives {
         pub transcript: String,
         pub words: Vec<Word>,
@@ -28,14 +26,12 @@ common_derives! {
 }
 
 common_derives! {
-    #[cfg_attr(feature = "openapi", schema(as = StreamChannel))]
     pub struct Channel {
         pub alternatives: Vec<Alternatives>,
     }
 }
 
 common_derives! {
-    #[cfg_attr(feature = "openapi", schema(as = StreamModelInfo))]
     pub struct ModelInfo {
         pub name: String,
         pub version: String,
@@ -44,13 +40,11 @@ common_derives! {
 }
 
 common_derives! {
-    #[cfg_attr(feature = "openapi", schema(as = StreamMetadata))]
     pub struct Metadata {
         pub request_id: String,
         pub model_info: ModelInfo,
         pub model_uuid: String,
         #[serde(default)]
-        #[cfg_attr(feature = "openapi", schema(value_type = Option<Object>))]
         pub extra: Option<std::collections::HashMap<String, serde_json::Value>>,
     }
 }
@@ -189,26 +183,6 @@ impl StreamResponse {
                 *last_word_end += offset_secs;
             }
             _ => {}
-        }
-    }
-
-    pub fn set_extra(&mut self, extra: &Extra) {
-        if let StreamResponse::TranscriptResponse { metadata, .. } = self {
-            let incoming: std::collections::HashMap<String, serde_json::Value> =
-                extra.clone().into();
-            match &mut metadata.extra {
-                Some(existing) => existing.extend(incoming),
-                slot => *slot = Some(incoming),
-            }
-        }
-    }
-
-    pub fn remap_channel_index(&mut self, from: i32, to: i32) {
-        if let StreamResponse::TranscriptResponse { channel_index, .. } = self
-            && !channel_index.is_empty()
-            && channel_index[0] == from
-        {
-            channel_index[0] = to;
         }
     }
 

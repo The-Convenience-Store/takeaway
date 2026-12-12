@@ -22,9 +22,6 @@ chrono = { workspace = true, features = ["serde"] }
 itertools = { workspace = true }
 thiserror = { workspace = true }
 
-[dev-dependencies]
-tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
-
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = { workspace = true }
 objc2 = { workspace = true, features = ["exception"] }

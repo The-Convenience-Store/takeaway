@@ -5,8 +5,4 @@ edition = "2024"
 license.workspace = true
 publish = false
 
-[build-dependencies]
-serde = { workspace = true, features = ["derive"] }
-speech-interface = { workspace = true }
-
 [dependencies]

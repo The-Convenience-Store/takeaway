@@ -7,7 +7,6 @@ publish = false
 
 [features]
 default = []
-cuda = ["ort/cuda"]
 coreml = ["ort/coreml"]
 directml = ["ort/directml"]
 

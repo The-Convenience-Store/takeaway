@@ -45,9 +45,7 @@ takeaway-db-core = { path = "crates/db-core", package = "db-core" }
 takeaway-db-execute = { path = "crates/db-execute", package = "db-execute" }
 takeaway-db-migrate = { path = "crates/db-migrate", package = "db-migrate" }
 takeaway-device-monitor = { path = "crates/device-monitor", package = "device-monitor" }
-takeaway-download-interface = { path = "crates/download-interface", package = "download-interface" }
 takeaway-embedding = { path = "crates/embedding", package = "embedding" }
-takeaway-file = { path = "crates/file", package = "file" }
 takeaway-frontmatter = { path = "crates/frontmatter", package = "frontmatter" }
 takeaway-fs-format = { path = "crates/fs-format", package = "fs-format" }
 takeaway-host = { path = "crates/host", package = "host" }
@@ -55,8 +53,6 @@ takeaway-http = { path = "crates/http", package = "takeaway-http-utils" }
 takeaway-language = { path = "crates/language", package = "language" }
 takeaway-listener-core = { path = "crates/listener-core", package = "listener-core" }
 takeaway-listener2-core = { path = "crates/listener2-core", package = "listener2-core" }
-takeaway-local-model = { path = "crates/local-model", package = "local-model" }
-takeaway-model-downloader = { path = "crates/model-downloader", package = "model-downloader" }
 takeaway-mp3 = { path = "crates/mp3", package = "mp3" }
 takeaway-notification-interface = { path = "crates/notification-interface", package = "notification-interface" }
 takeaway-observability = { path = "crates/observability", package = "observability" }
@@ -69,7 +65,6 @@ takeaway-storage = { path = "crates/storage", package = "storage" }
 takeaway-template-app = { path = "crates/template-app", package = "template-app" }
 takeaway-template-eval = { path = "crates/template-eval", package = "template-eval" }
 takeaway-tiptap = { path = "crates/tiptap", package = "tiptap" }
-takeaway-transcribe-core = { path = "crates/transcribe-core", package = "transcribe-core" }
 takeaway-transcribe-soniqo = { path = "crates/transcribe-soniqo", package = "transcribe-soniqo" }
 takeaway-transcribe-speechanalyzer = { path = "crates/transcribe-speechanalyzer", package = "transcribe-speechanalyzer" }
 takeaway-transcript = { path = "crates/transcript", package = "transcript" }
@@ -78,9 +73,7 @@ takeaway-vad = { path = "crates/vad", package = "vad" }
 takeaway-vad-masking = { path = "crates/vad-masking", package = "vad-masking" }
 takeaway-voiceprint = { path = "crates/voiceprint", package = "voiceprint" }
 takeaway-whisper = { path = "crates/whisper", package = "whisper" }
-takeaway-whisper-local-model = { path = "crates/whisper-local-model", package = "whisper-local-model" }
 takeaway-ws-client = { path = "crates/ws-client", package = "ws-client" }
-takeaway-zoom = { path = "crates/zoom", package = "zoom" }
 
 openai-transcription = { path = "crates/openai-transcription", package = "openai-transcription" }
 soniox = { path = "crates/soniox", package = "soniox" }
@@ -153,7 +146,6 @@ opentelemetry_sdk = "0.32"
 tracing = "0.1"
 tracing-opentelemetry = "0.33"
 tracing-subscriber = "0.3"
-
 
 cidre = { version = "0.15", default-features = false, features = ["app", "async", "av", "ax", "blocks", "cm", "core_audio", "dispatch", "io_kit", "io_pm", "macos_15_0"] }
 cpal = "0.17"

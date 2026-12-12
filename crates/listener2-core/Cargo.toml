@@ -18,7 +18,6 @@ takeaway-host = { workspace = true }
 takeaway-language = { workspace = true }
 takeaway-mp3 = { workspace = true }
 takeaway-pyannote-local = { workspace = true }
-takeaway-transcribe-core = { workspace = true }
 takeaway-transcribe-soniqo = { workspace = true }
 takeaway-transcribe-speechanalyzer = { workspace = true }
 takeaway-user-error = { workspace = true }
@@ -47,6 +46,5 @@ aspasia = "0.2.1"
 [dev-dependencies]
 axum = { workspace = true }
 reqwest-middleware = { workspace = true }
-rodio = { workspace = true }
 takeaway-data = { workspace = true }
 tokio = { workspace = true, features = ["net", "test-util", "time"] }

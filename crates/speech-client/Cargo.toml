@@ -43,7 +43,6 @@ uuid = { workspace = true, features = ["v4"] }
 takeaway-audio-utils = { workspace = true }
 takeaway-data = { workspace = true }
 
-deepgram = { workspace = true, features = ["listen"] }
 rodio = { workspace = true }
 tokio = { workspace = true }
 tokio-stream = { workspace = true }
