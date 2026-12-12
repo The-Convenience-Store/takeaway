@@ -32,11 +32,13 @@ pub fn coming_up(
     now: DateTime<Utc>,
     timezone: Option<Tz>,
 ) -> Vec<Day<'_>> {
-    let mut days: Vec<Day> = Vec::new();
-    for event in events
+    let mut upcoming: Vec<&TimelineEvent> = events
         .iter()
         .filter(|event| !event.all_day && event.end.unwrap_or(event.start) > now)
-    {
+        .collect();
+    upcoming.sort_by_key(|event| event.start);
+    let mut days: Vec<Day> = Vec::new();
+    for event in upcoming {
         let date = local_time(event.start, timezone).date_naive();
         if let Some(day) = days.last_mut().filter(|day| day.date == date) {
             day.events.push(event);
@@ -507,6 +509,24 @@ mod tests {
                 vec!["in-six-days", "in-six-days-again"],
             ]
         );
+    }
+
+    #[test]
+    fn coming_up_orders_mixed_offsets_by_real_time() {
+        let at = |text: &str| DateTime::parse_from_rfc3339(text).unwrap().to_utc();
+        let now = at("2026-12-13T09:00:00Z");
+        // Text order, as the database returns them: the Pacific event is really 14 Dec 04:00 UTC.
+        let events = [
+            event("pacific", at("2026-12-13T20:00:00-08:00"), 30),
+            event("utc", at("2026-12-13T21:00:00+00:00"), 30),
+            event("next-day", at("2026-12-14T09:00:00+00:00"), 30),
+        ];
+        let days = coming_up(&events, now, Some(chrono_tz::UTC));
+        let ids: Vec<Vec<&str>> = days
+            .iter()
+            .map(|day| day.events.iter().map(|event| &*event.id).collect())
+            .collect();
+        assert_eq!(ids, [vec!["utc"], vec!["pacific", "next-day"]]);
     }
 
     #[test]

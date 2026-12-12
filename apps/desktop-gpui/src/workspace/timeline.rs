@@ -43,7 +43,7 @@ const EVENT_QUERY: &str = concat!(
             AND CASE WHEN json_valid(s.event_json) THEN json_extract(s.event_json,'$.tracking_id') END = e.tracking_id_event)))
     AND julianday(COALESCE(NULLIF(e.ended_at,''), e.started_at)) > julianday('now','-1 day')
     AND julianday(e.started_at) < julianday('now','+7 days')
-    ORDER BY e.started_at, e.id LIMIT 200"
+    ORDER BY julianday(e.started_at), e.id LIMIT 200"
 );
 
 const LATER_QUERY: &str = concat!(
