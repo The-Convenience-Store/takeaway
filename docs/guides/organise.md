@@ -1,16 +1,16 @@
 ---
 title: Finding and organising notes
 order: 50
-summary: Search your notes by title, group them into folders, and export a note as a file.
+summary: Search your notes and transcripts, group them into folders, and export a note as a file.
 ---
 
 ## Search for a note
 
 1. Click **Search** at the top of the sidebar, or press Command K.
-2. Type part of the note's title in the **Search notes and pages...** box.
+2. Type a word or phrase in the **Search notes and pages...** box.
 3. Use the arrow keys to pick a result, then press Return to open it.
 
-Search matches note titles. Before you type, the list starts with up to five notes you opened most recently, under **Recent**. The same box also finds pages of the app under **Go to**, such as **Folders** and **Settings**.
+Search matches note titles under **All notes**, and the text of your notes and transcripts under **In meetings**, with the matching line. Before you type, the list starts with up to five notes you opened most recently, under **Recent**. The same box also finds pages of the app under **Go to**, such as **Folders** and **Settings**.
 
 ## Sort the sidebar
 

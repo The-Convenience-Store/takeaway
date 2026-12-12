@@ -69,3 +69,18 @@ A suggested edit does not change the meeting. It waits as a pending edit until y
 1. Open the meeting in Takeaway. A banner shows the number of pending edits.
 2. Select **Review clean notes** or **Review memo**.
 3. Choose **Apply to summary**, **Apply to memo** or **Decline**.
+
+## Verify webhooks
+
+In **Developers**, under **Webhooks**, add a URL to get a POST when a meeting is done (`meeting.completed`) or its notes are written (`note.enhanced`). **Test** sends `webhook.test`.
+
+Each request carries these headers.
+
+- `x-takeaway-event` is the event name.
+- `x-takeaway-delivery` is a unique delivery ID.
+- `x-takeaway-timestamp` is the send time in Unix seconds.
+- `x-takeaway-signature` is `sha256=` followed by a hex HMAC-SHA256.
+
+The signature covers the timestamp, a dot and the raw body, so `{timestamp}.{body}`, keyed with the signing secret Takeaway shows once when you add the webhook. To check a request, compute that HMAC over the exact bytes you received and compare it with the header in constant time. Refuse requests whose timestamp is more than a few minutes old.
+
+Builds before 11 December 2026 signed the body alone. Update a receiver that checks only the body.

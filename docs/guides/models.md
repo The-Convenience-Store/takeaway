@@ -37,7 +37,7 @@ For summaries on your Mac, choose Apple Intelligence, Ollama or LM Studio in **I
 
 ## Providers in the list
 
-In **Transcription**, **Configure providers** lists Deepgram, AssemblyAI, OpenAI, OpenRouter, Alibaba Cloud Model Studio, Z.AI, SiliconFlow, Google Gemini, Google Cloud Speech-to-Text, Amazon Transcribe, Azure AI Speech, ElevenLabs, Soniox, Meta Muse, Speechmatics, Groq, Mistral, Rev AI, Gladia, Cartesia, Cloudflare Workers AI, Together AI, xAI, Smallest AI, Wispr Flow, Inworld, Gradium, Modulate, Alebex, NVIDIA Speech NIM, Amazon Bedrock, Nari Labs, pyannoteAI, Cohere, AquaVoice and Custom.
+In **Transcription**, **Configure providers** lists Deepgram, AssemblyAI, OpenAI, OpenRouter, Z.AI, SiliconFlow, Google Gemini, Google Cloud Speech-to-Text, Amazon Transcribe, Azure AI Speech, ElevenLabs, Soniox, Meta Muse, Speechmatics, Groq, Mistral, Rev AI, Gladia, Cartesia, Cloudflare Workers AI, Together AI, xAI, Smallest AI, Wispr Flow, Amazon Bedrock, pyannoteAI, Cohere, AquaVoice and Custom.
 
 In **Intelligence**, it lists OpenAI, Anthropic, Google Gemini, OpenRouter, Venice, Moonshot AI, Z.AI, DeepSeek, Alibaba Cloud Model Studio, SiliconFlow, Amazon Bedrock, Azure OpenAI, Google Vertex AI, Azure AI Foundry, Groq, Ollama, xAI, Mistral, Meta Muse, Together AI, Cohere, Fireworks AI, Cloudflare Workers AI, Cerebras, LM Studio, Unsloth and Custom.
 
