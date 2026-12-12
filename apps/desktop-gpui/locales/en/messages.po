@@ -255,9 +255,6 @@ msgstr "Base URL"
 msgid "Based on captured conversations, including imported transcripts. Each conversation is counted once, on its first capture day in the selected period, using your calendar timezone. Deleted conversations are excluded."
 msgstr "Based on captured conversations, including imported transcripts. Each conversation is counted once, on its first capture day in the selected period, using your calendar timezone. Deleted conversations are excluded."
 
-msgid "Based on the conversation so far, suggest a few questions I could ask next."
-msgstr "Based on the conversation so far, suggest a few questions I could ask next."
-
 msgid "Beta"
 msgstr "Beta"
 
@@ -1005,9 +1002,6 @@ msgstr "Light"
 msgid "LinkedIn"
 msgstr "LinkedIn"
 
-msgid "List action items so far"
-msgstr "List action items so far"
-
 msgid "List action items"
 msgstr "List action items"
 
@@ -1426,12 +1420,6 @@ msgstr "Reasoning effort"
 msgid "Reasoning models think through the transcript before writing."
 msgstr "Reasoning models think through the transcript before writing."
 
-msgid "Recap the last 5 minutes"
-msgstr "Recap the last 5 minutes"
-
-msgid "Recap what was discussed in the last 5 minutes of this meeting. Use the transcript timestamps, where the latest one is now."
-msgstr "Recap what was discussed in the last 5 minutes of this meeting. Use the transcript timestamps, where the latest one is now."
-
 msgid "Recent"
 msgstr "Recent"
 
@@ -1467,9 +1455,6 @@ msgstr "Regenerate message"
 
 msgid "Reinstall"
 msgstr "Reinstall"
-
-msgid "Remember speakers"
-msgstr "Remember speakers"
 
 msgid "Reminders"
 msgstr "Reminders"
@@ -1819,9 +1804,6 @@ msgstr "Success"
 msgid "Suggest a feature"
 msgstr "Suggest a feature"
 
-msgid "Suggest what to ask next"
-msgstr "Suggest what to ask next"
-
 msgid "Suggested templates"
 msgstr "Suggested templates"
 
@@ -1860,9 +1842,6 @@ msgstr "System"
 
 msgid "System audio"
 msgstr "System audio"
-
-msgid "Tags"
-msgstr "Tags"
 
 msgid "Takeaway CLI"
 msgstr "Takeaway CLI"
@@ -2077,9 +2056,6 @@ msgstr "Weekly streak {0}"
 
 msgid "Welcome to Takeaway"
 msgstr "Welcome to Takeaway"
-
-msgid "What action items have come up so far in this meeting?"
-msgstr "What action items have come up so far in this meeting?"
 
 msgid "What are my action items from this meeting?"
 msgstr "What are my action items from this meeting?"

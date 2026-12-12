@@ -850,26 +850,11 @@ impl ChatView {
                 let context = self.context.is_some()
                     || !self.dropped.is_empty()
                     || !self.composer.read(cx).context_refs().is_empty();
+                // The transcript trails a recording, so prompts about it wait until it ends.
                 let suggestions: Vec<(&'static str, &'static str, &'static str)> = if self
                     .live_meeting(cx)
                 {
-                    vec![
-                        (
-                            "Recap the last 5 minutes",
-                            "chat/HistoryIcon.svg",
-                            "Recap what was discussed in the last 5 minutes of this meeting. Use the transcript timestamps, where the latest one is now.",
-                        ),
-                        (
-                            "Suggest what to ask next",
-                            "chat/LightbulbIcon.svg",
-                            "Based on the conversation so far, suggest a few questions I could ask next.",
-                        ),
-                        (
-                            "List action items so far",
-                            "chat/ListChecksIcon.svg",
-                            "What action items have come up so far in this meeting?",
-                        ),
-                    ]
+                    Vec::new()
                 } else {
                     let mut suggestions = Vec::new();
                     if self.summary_shown(cx) {

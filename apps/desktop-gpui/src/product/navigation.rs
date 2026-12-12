@@ -82,7 +82,6 @@ pub const PAGES: &[Page] = &[
             "App icon",
             "Notes list",
             "Folder",
-            "Tags",
         ],
     ),
     page_entry(
@@ -156,7 +155,6 @@ pub const PAGES: &[Page] = &[
             "Microphone",
             "Audio file retention",
             "Choose how long recordings stay on this device.",
-            "Remember speakers",
         ],
     ),
     page_entry(

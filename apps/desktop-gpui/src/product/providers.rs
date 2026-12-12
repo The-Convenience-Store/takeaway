@@ -887,7 +887,6 @@ impl ProviderView {
                 Some(_) => Some("Requires macOS 26 or later.".into()),
                 None => Some("Checking on-device availability…".into()),
             },
-            (ProviderKind::Stt, "local_file") => Some("Not available in this version.".into()),
             (ProviderKind::Llm, "apple_foundation") => match &self.on_device {
                 Some(status) => status.apple_foundation_unavailable.clone(),
                 None => Some("Checking Apple Intelligence availability…".into()),
@@ -1651,8 +1650,12 @@ impl ProviderView {
                     )),
             );
         }
-        let allow_manual =
-            self.kind == ProviderKind::Llm && !matches!(provider, "takeaway" | "apple_foundation");
+        // The hosted service picks its own model, so there is nothing to choose.
+        if provider == "takeaway" {
+            return field
+                .child(pill(colors).child(div().min_w_0().truncate().child("Takeaway (hosted)")));
+        }
+        let allow_manual = self.kind == ProviderKind::Llm && provider != "apple_foundation";
         if models.is_empty() || (allow_manual && self.manual_model) {
             return field.child(
                 pill(colors)
@@ -1700,8 +1703,6 @@ impl ProviderView {
                 })
             });
         let muted = colors.muted_foreground;
-        // Takeaway's cloud model is headed by its "latest" category.
-        let recommended = self.kind == ProviderKind::Stt && provider == "takeaway";
         let menu = self.model_menu.then(|| {
             controls::menu_panel(colors).child(
                 div()
@@ -1710,18 +1711,6 @@ impl ProviderView {
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
-                    .when(recommended, |view| {
-                        view.child(
-                            div()
-                                .px_2()
-                                .pt_2()
-                                .pb_1()
-                                .text_size(px(11.))
-                                .font_weight(crate::ui::theme::MEDIUM)
-                                .text_color(muted)
-                                .child("RECOMMENDED"),
-                        )
-                    })
                     .children(models.into_iter().map(|(model, label, disabled_reason)| {
                         let offered = disabled_reason.is_none();
                         let is_selected =

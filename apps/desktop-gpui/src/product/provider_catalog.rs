@@ -48,15 +48,6 @@ pub const STT: &[ProviderInfo] = &[
         built_in: true,
     },
     ProviderInfo {
-        id: "local_file",
-        name: "Your own model",
-        badge: Some("On device"),
-        base_url: "",
-        needs_base_url: false,
-        needs_api_key: false,
-        built_in: true,
-    },
-    ProviderInfo {
         id: "deepgram",
         name: "Deepgram",
         badge: None,

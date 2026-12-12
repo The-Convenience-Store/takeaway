@@ -858,14 +858,6 @@ impl PreferencesView {
                         true,
                         &colors,
                         cx,
-                    ))
-                    .child(self.switch_row(
-                        "sidebar_show_tags",
-                        i18n::t_resolved("Tags", cx),
-                        None,
-                        true,
-                        &colors,
-                        cx,
                     )),
             )
             .into_any_element()
@@ -1533,14 +1525,6 @@ impl PreferencesView {
                                     cx,
                                 ),
                                 &colors,
-                            ))
-                            .child(self.switch_row(
-                                "remember_speakers",
-                                i18n::t_resolved("Remember speakers", cx),
-                                None,
-                                true,
-                                &colors,
-                                cx,
                             )),
                     ),
             )
