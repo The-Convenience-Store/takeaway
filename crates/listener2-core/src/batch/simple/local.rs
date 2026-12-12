@@ -9,9 +9,9 @@ use futures_util::{Stream, StreamExt};
 use speech_interface::batch_stream::BatchStreamEvent;
 use tracing::Instrument;
 
+use crate::batch::TARGET_SAMPLE_RATE;
 use takeaway_audio_chunking::{AudioChunk, SpeechChunkExt, SpeechChunkingConfig};
 use takeaway_audio_utils::Source;
-use takeaway_transcribe_core::TARGET_SAMPLE_RATE;
 
 use super::super::{
     BatchParams, BatchRunMode, BatchRunOutput, format_user_friendly_error, log_batch_failure,

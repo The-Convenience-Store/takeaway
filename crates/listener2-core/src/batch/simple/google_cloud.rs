@@ -1,10 +1,10 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::batch::TARGET_SAMPLE_RATE;
 use speech_client::GoogleCloudAdapter;
 use speech_interface::{ListenParams, batch::Response};
 use takeaway_audio_utils::Source;
-use takeaway_transcribe_core::TARGET_SAMPLE_RATE;
 
 use super::super::{BatchParams, BatchRunMode, BatchRunOutput};
 use super::direct::{

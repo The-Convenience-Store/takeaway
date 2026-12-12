@@ -1,4 +1,4 @@
-use takeaway_transcribe_core::TARGET_SAMPLE_RATE;
+use crate::batch::TARGET_SAMPLE_RATE;
 
 use super::{BatchParams, BatchProvider};
 use crate::BatchRuntime;

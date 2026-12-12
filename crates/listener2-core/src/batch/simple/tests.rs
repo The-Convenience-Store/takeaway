@@ -9,7 +9,7 @@ use speech_client::{AdapterKind, BatchSttAdapter};
 use speech_interface::batch::Response;
 use tokio::sync::Notify;
 
-use takeaway_transcribe_core::TARGET_SAMPLE_RATE;
+use crate::batch::TARGET_SAMPLE_RATE;
 
 use super::super::BatchParams;
 use super::*;

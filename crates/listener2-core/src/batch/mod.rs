@@ -14,6 +14,8 @@ use speech_client::{AdapterKind, OpenAIAdapter};
 
 use crate::{BatchEvent, BatchRuntime};
 
+pub(crate) const TARGET_SAMPLE_RATE: u32 = 16_000;
+
 use bleed::suppress_cross_channel_bleed;
 use consolidate::consolidate_hosted_speakers;
 pub use diarize::KnownSpeaker;
