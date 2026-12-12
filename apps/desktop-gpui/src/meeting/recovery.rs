@@ -7,9 +7,9 @@ use desktop_runtime::{CancellationToken, Result, RuntimeHandle, ServiceError, Se
 use futures::future::BoxFuture;
 use serde_json::json;
 use takeaway_listener_core::actors::recorder::{
-    DELETE_ON_STOP, RecoveryAudioChunk, acknowledge_recovery_chunk,
+    DELETE_ON_STOP, RecoveryAudioChunk, Speech, acknowledge_recovery_chunk,
     delete_transcribed_capture_audio_with, list_recovery_chunks_after,
-    recover_interrupted_captures_protected, write_gap_audio,
+    recover_interrupted_captures_protected, trim_silence, write_gap_audio,
 };
 use takeaway_listener2_core::{BatchEvent, BatchParams, BatchRuntime, run_batch};
 use tokio::sync::Mutex;
@@ -2137,49 +2137,63 @@ impl Recovery {
             chunk.capture_started_at as i64 - snapshot.started_at + chunk.audio_start_ms as i64;
         let before = snapshot.words;
         let source = PathBuf::from(&chunk.path);
-        // A gap stands for audio only the main recording holds; transcribe a copy of that stretch,
-        // kept inside the recovery folder so deleting the audio deletes it too.
-        let gap_copy = if chunk.id.ends_with(".gap") {
-            let gap = source.clone();
-            let copy =
-                tokio::task::spawn_blocking(move || -> std::io::Result<tempfile::TempDir> {
-                    let directory = gap
-                        .parent()
-                        .ok_or_else(|| std::io::Error::other("Invalid recovery gap"))?;
-                    let copy = tempfile::Builder::new()
-                        .prefix(".gap-")
-                        .tempdir_in(directory)?;
-                    write_gap_audio(&gap, &copy.path().join("audio.mp3"))?;
-                    Ok(copy)
-                })
-                .await
-                .map_err(failure)?
-                .map_err(failure)?;
-            Some(copy)
-        } else {
+        // A gap stands for audio only the main recording holds; transcribe a copy of that stretch.
+        // Copies, and the speech-only copy below, stay inside the recovery folder so deleting the
+        // audio deletes them too.
+        let gap = chunk.id.ends_with(".gap");
+        let expected_ms = chunk.end_ms.saturating_sub(chunk.audio_start_ms);
+        let staged = source.clone();
+        let (copy, path, speech) = tokio::task::spawn_blocking(
+            move || -> std::io::Result<(tempfile::TempDir, PathBuf, Speech)> {
+                let directory = staged
+                    .parent()
+                    .ok_or_else(|| std::io::Error::other("Invalid recovery chunk"))?;
+                let copy = tempfile::Builder::new()
+                    .prefix(".upload-")
+                    .tempdir_in(directory)?;
+                let mut path = staged.clone();
+                if gap {
+                    path = copy.path().join("audio.mp3");
+                    write_gap_audio(&staged, &path)?;
+                }
+                let trimmed = copy.path().join("speech.mp3");
+                // Unreadable audio is sent whole: the provider may still hear words in it.
+                let speech = trim_silence(&path, &trimmed, expected_ms).unwrap_or_else(|error| {
+                    tracing::warn!(%error, "speech detection failed; sending the whole chunk");
+                    Speech::Unchanged
+                });
+                if matches!(speech, Speech::Trimmed(_)) {
+                    path = trimmed;
+                }
+                Ok((copy, path, speech))
+            },
+        )
+        .await
+        .map_err(failure)?
+        .map_err(failure)?;
+        let output = if matches!(speech, Speech::Silent) {
             None
-        };
-        let path = gap_copy
-            .as_ref()
-            .map_or_else(|| source.clone(), |copy| copy.path().join("audio.mp3"));
-        let params = tokio::select! {
-            _ = self.cancellation.cancelled() => return Err(ServiceError::Cancelled),
-            result = resolver(session.clone(), path.clone()) => result?,
-        };
-        if params.session_id != session.0.as_ref()
-            || std::path::Path::new(&params.file_path) != path
-        {
-            return Err(ServiceError::Conflict);
-        }
-        let output = tokio::select! {
-            _ = self.cancellation.cancelled() => return Err(ServiceError::Cancelled),
-            result = run_batch(Arc::new(BatchAdapter(self.cancellation.clone())), params) => result.map_err(failure)?,
+        } else {
+            let params = tokio::select! {
+                _ = self.cancellation.cancelled() => return Err(ServiceError::Cancelled),
+                result = resolver(session.clone(), path.clone()) => result?,
+            };
+            if params.session_id != session.0.as_ref()
+                || std::path::Path::new(&params.file_path) != path
+            {
+                return Err(ServiceError::Conflict);
+            }
+            Some(tokio::select! {
+                _ = self.cancellation.cancelled() => return Err(ServiceError::Cancelled),
+                result = run_batch(Arc::new(BatchAdapter(self.cancellation.clone())), params) => result.map_err(failure)?,
+            })
         };
         self.check(generation)?;
         let mut words = Vec::new();
         let mut hints = Vec::new();
         let mut text_bytes = 0;
-        for channel in output.response.results.channels {
+        let channels = output.map(|output| output.response.results.channels);
+        for channel in channels.into_iter().flatten() {
             let Some(alternative) = channel.alternatives.into_iter().next() else {
                 continue;
             };
@@ -2206,24 +2220,32 @@ impl Recovery {
                         "value": json!({"channel": word.channel, "speaker_index": speaker}).to_string(),
                     }));
                 }
+                let (start, end) = match &speech {
+                    Speech::Trimmed(map) => (
+                        map.original_seconds(word.start),
+                        map.original_seconds(word.end),
+                    ),
+                    _ => (word.start, word.end),
+                };
                 words.push(Word {
                     id,
                     text,
-                    start_ms: (word.start * 1000.) as i64 + offset,
-                    end_ms: (word.end * 1000.) as i64 + offset,
+                    start_ms: (start * 1000.) as i64 + offset,
+                    end_ms: (end * 1000.) as i64 + offset,
                     channel: word.channel,
                     extra: BTreeMap::new(),
                 });
             }
         }
-        // No words from a successful call means silence: the chunk is done, not failed.
+        // No words, from a successful call or a chunk nobody spoke in, means silence: the chunk is
+        // done, not failed.
         self.check(generation)?;
         store
             .repair(transcript, before, words, hints, gaps)?
             .receive()
             .await?;
         self.check(generation)?;
-        drop(gap_copy);
+        drop(copy);
         let directory = source
             .parent()
             .and_then(|path| path.parent())

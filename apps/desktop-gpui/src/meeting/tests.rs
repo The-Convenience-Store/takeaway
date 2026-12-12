@@ -3853,6 +3853,57 @@ async fn startup_recovery_transcribes_a_gap_from_the_main_recording() {
 }
 
 #[tokio::test]
+async fn a_chunk_nobody_spoke_in_is_released_without_an_upload() {
+    let fixture = Fixture::new().await;
+    let directory =
+        super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
+    let chunks = directory.join("audio-recovery");
+    std::fs::create_dir_all(&chunks).unwrap();
+    // A full second of silence, as long as its name says.
+    let chunk = chunks.join("1000-0-1000-0.mp3");
+    let spec = hound::WavSpec {
+        channels: 2,
+        sample_rate: 16_000,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut writer = hound::WavWriter::create(&chunk, spec).unwrap();
+    for _ in 0..32_000 {
+        writer.write_sample(0i16).unwrap();
+    }
+    writer.finalize().unwrap();
+    let marker = json!({"version":1, "sessionId":fixture.session, "transcriptId":fixture.transcript, "retainAudio":true, "startedAt":1000});
+    fixture
+        .setting(
+            &format!("capture_lifecycle_pending:{}", fixture.session.0),
+            marker,
+        )
+        .await;
+    let uploads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = uploads.clone();
+    let resolver: super::recovery::RecoveryResolver = Arc::new(move |_, _| {
+        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Box::pin(async { Err(super::model::failure("Provider is offline.")) })
+    });
+    let reports = super::recovery::recover_startup(
+        &fixture.runtime,
+        fixture.directory.clone(),
+        Activities::default(),
+        resolver,
+    )
+    .await
+    .unwrap();
+    assert!(reports.iter().all(|report| report.result.is_ok()));
+    assert_eq!(uploads.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert!(!chunk.exists(), "the silent chunk is released");
+    assert_eq!(
+        std::fs::read_dir(&chunks).map_or(0, |entries| entries.count()),
+        0
+    );
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn startup_recovery_releases_silent_chunk_and_skips_failed_chunk() {
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
 
