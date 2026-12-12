@@ -39,7 +39,7 @@ Meeting content leaves the Mac only for the providers the person chose. The app 
 2. The Worker checks the token and asks the account service how much transcription time is left. It sends the recording to Soniox with speaker labels, the meeting's languages and its own words.
 3. The Worker deletes the file and the job at Soniox before it answers, and puts a usage message for the recording's length on the account service's queue.
 4. The Worker stores no audio and no transcript. The words go back to the app, which saves them locally.
-5. For clean notes and for chat, the app posts to `/llm/messages`. The Worker sets the model, relays the request with the operator's key and counts the tokens.
+5. For clean notes and for chat, the app posts to `/llm/messages`. The Worker hands the request to the account service, which picks the model, checks the plan and spending limits, and counts the tokens. A self-run Worker without the account service relays it with the operator's key and counts the tokens itself.
 
 **Sign-in.** OAuth 2.1 authorization code with PKCE. The app opens the browser at the account service, the person signs in and presses Allow, and the browser returns a one-time code to a listener on `127.0.0.1`. The app swaps the code for tokens.
 
