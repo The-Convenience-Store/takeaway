@@ -157,6 +157,8 @@ pub struct Request {
     pub session: SessionId,
     pub messages: Vec<Message>,
     pub tools_allowed: bool,
+    /// What the request is for, so hosted usage is counted per feature.
+    pub feature: &'static str,
     /// Asks for one JSON object instead of prose.
     pub structured: Option<Structured>,
     pub cancellation: CancellationToken,
@@ -349,6 +351,7 @@ impl AiServices {
                 },
             ],
             tools_allowed: false,
+            feature: "meeting_summary",
             structured: None,
             cancellation: cancellation.clone(),
         };
@@ -437,6 +440,7 @@ impl AiServices {
                 },
             ],
             tools_allowed: false,
+            feature: "meeting_summary",
             structured,
             cancellation: cancellation.clone(),
         };
@@ -633,6 +637,7 @@ impl ChatSession {
                 session: self.session.clone(),
                 messages: history.clone(),
                 tools_allowed: step < 5,
+                feature: "note_chat",
                 structured: None,
                 cancellation: cancellation.clone(),
             };

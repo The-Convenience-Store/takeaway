@@ -219,6 +219,7 @@ impl ProviderAdapter for HttpProvider {
                     "enhance"
                 },
             );
+            builder = builder.header("x-takeaway-feature", request.feature);
             if !self.connection.device_fingerprint.is_empty() {
                 builder =
                     builder.header("x-device-fingerprint", &self.connection.device_fingerprint);
@@ -1122,6 +1123,7 @@ mod tests {
                     parts: vec![Part::Text { text: "hi".into() }],
                 }],
                 tools_allowed: false,
+                feature: "meeting_summary",
                 structured: None,
                 cancellation: CancellationToken::new(),
             })
@@ -1227,6 +1229,7 @@ mod tests {
                     parts: vec![Part::Text { text: "hi".into() }],
                 }],
                 tools_allowed: false,
+                feature: "meeting_summary",
                 structured: None,
                 cancellation: CancellationToken::new(),
             })
@@ -1378,6 +1381,7 @@ mod tests {
                 }],
             }],
             tools_allowed: false,
+            feature: "meeting_summary",
             structured: None,
             cancellation: CancellationToken::new(),
         };

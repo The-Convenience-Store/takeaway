@@ -7330,6 +7330,7 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
                     }],
                 }],
                 tools_allowed: false,
+                feature: "meeting_summary",
                 structured: None,
                 cancellation: CancellationToken::new(),
             })
@@ -7712,6 +7713,7 @@ async fn http_provider_sends_device_fingerprint_only_to_takeaway() {
             session: SessionId("s-takeaway".into()),
             messages: Vec::new(),
             tools_allowed: false,
+            feature: "meeting_summary",
             structured: None,
             cancellation: CancellationToken::new(),
         })
@@ -7733,6 +7735,7 @@ async fn http_provider_sends_device_fingerprint_only_to_takeaway() {
             session: SessionId("s-openai".into()),
             messages: Vec::new(),
             tools_allowed: false,
+            feature: "meeting_summary",
             structured: None,
             cancellation: CancellationToken::new(),
         })
@@ -7749,6 +7752,14 @@ async fn http_provider_sends_device_fingerprint_only_to_takeaway() {
             .and_then(|value| value.to_str().ok()),
         Some("dev-fp-123")
     );
+    assert_eq!(
+        requests[0]
+            .headers
+            .get("x-takeaway-feature")
+            .and_then(|value| value.to_str().ok()),
+        Some("meeting_summary")
+    );
+    assert!(!requests[1].headers.contains_key("x-takeaway-feature"));
     assert!(
         !requests[1].headers.contains_key("x-device-fingerprint"),
         "non-takeaway LLM provider must not receive x-device-fingerprint"
