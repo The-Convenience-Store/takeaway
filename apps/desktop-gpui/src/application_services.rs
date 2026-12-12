@@ -21,11 +21,8 @@ use crate::{
     product::{
         host::NativeHost,
         local::{
-            HostEffects, LocalServices,
-            calendar::CalendarService,
-            developers::DeveloperTools,
-            failure,
-            models::{EngineResources, ModelService},
+            HostEffects, LocalServices, calendar::CalendarService, developers::DeveloperTools,
+            failure, models::ModelService,
         },
         platform::{self, Platform},
         secure_store::{ChannelStore, KeyringStore, SecureStore},
@@ -127,8 +124,6 @@ impl HostEffects for Effects {
             let (kind, provider) = match &model {
                 takeaway_local_model::LocalModel::Soniqo(_) => ("stt", "soniqo"),
                 takeaway_local_model::LocalModel::AppleSpeech(_) => ("stt", "apple_speech"),
-                takeaway_local_model::LocalModel::GgufLlm(_) => ("llm", "local"),
-                _ => ("stt", "takeaway"),
             };
             runtime.submit(move |services| async move {
                 let statements = [
@@ -392,13 +387,7 @@ impl NativeServices {
             .ok_or_else(|| failure("No home directory configured"))?;
         let capture_effects = Arc::downgrade(&effects);
         let models = Arc::new(
-            ModelService::new(
-                profile.join("models"),
-                EngineResources {
-                    llama_server: executable("llama-server"),
-                },
-            )
-            .with_capture_active(Arc::new(move || {
+            ModelService::default().with_capture_active(Arc::new(move || {
                 capture_effects
                     .upgrade()
                     .is_some_and(|effects| effects.is_capturing())
@@ -430,7 +419,7 @@ impl NativeServices {
                 let runtime = model_runtime.clone();
                 Box::pin(async move {
                     runtime
-                        .service(move |services| async move {
+                        .service(move |_| async move {
                             if let Some(path) = request.file {
                                 if !path.is_file() {
                                     return Err(failure(
@@ -439,13 +428,7 @@ impl NativeServices {
                                 }
                                 return Ok(path.to_string_lossy().into_owned());
                             }
-                            let model = ModelService::resolve(&request.model)?;
-                            let cancel = services.shutdown_requested.clone();
-                            if request.batch {
-                                models.batch(model, cancel).await
-                            } else {
-                                models.start(model, cancel).await
-                            }
+                            models.start(ModelService::resolve(&request.model)?).await
                         })?
                         .receive()
                         .await
@@ -459,7 +442,7 @@ impl NativeServices {
                         runtime
                             .service(move |_| async move {
                                 let soniqo_available =
-                                    takeaway_local_model::SoniqoModel::ParakeetStreaming
+                                    takeaway_local_model::SoniqoModel::ParakeetBatch
                                         .is_available_on_current_platform();
                                 let apple_speech_available = tokio::task::spawn_blocking(|| {
                                     takeaway_transcribe_speechanalyzer::AppleSpeechModel::Default
@@ -505,14 +488,6 @@ impl NativeServices {
             secret: crate::meeting::config::keyring_secrets(identifier.into()),
             secret_write: crate::meeting::config::keyring_writer(identifier.into()),
         };
-        let stop_models = models.clone();
-        runtime
-            .register_shutdown(
-                desktop_runtime::ShutdownPhase::StopServices,
-                Box::new(move || Box::pin(async move { stop_models.stop().await })),
-            )?
-            .receive()
-            .await?;
         let local = Arc::new(LocalServices {
             runtime,
             account: match &platform_account {

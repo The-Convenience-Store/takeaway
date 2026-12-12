@@ -7456,25 +7456,13 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
     has_secret.store(false, Ordering::SeqCst);
 
     // 9. Real ModelService local resolver validates availability/install without opening a sidecar slot
-    let models_dir = tempfile::tempdir().unwrap();
-    let engines_dir = tempfile::tempdir().unwrap();
-    let model_service = Arc::new(crate::product::local::models::ModelService::new(
-        models_dir.path().to_owned(),
-        crate::product::local::models::EngineResources {
-            llama_server: engines_dir.path().join("llama-server"),
-        },
-    ));
+    let model_service = Arc::new(crate::product::local::models::ModelService::default());
     let real_models = model_service.clone();
     services.local = Arc::new(move |request| {
         let models = real_models.clone();
         Box::pin(async move {
             let model = crate::product::local::models::ModelService::resolve(&request.model)?;
-            let cancel = CancellationToken::new();
-            if request.batch {
-                models.batch(model, cancel).await
-            } else {
-                models.start(model, cancel).await
-            }
+            models.start(model).await
         })
     });
     for (provider, model_id, expected_url) in [
@@ -7509,10 +7497,7 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
                 .unwrap();
             assert_eq!(params.base_url, expected_url);
         } else {
-            let Err(expected_error) = model_service
-                .batch(model.clone(), desktop_runtime::CancellationToken::new())
-                .await
-            else {
+            let Err(expected_error) = model_service.start(model.clone()).await else {
                 panic!("expected model service rejection for uninstalled {model_id}");
             };
             let expected_error = expected_error.to_string();
@@ -7528,7 +7513,6 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
             };
             assert_eq!(batch_error.to_string(), expected_error);
         }
-        assert!(!model_service.state(model).await.unwrap().running);
     }
     fixture.close().await;
 }

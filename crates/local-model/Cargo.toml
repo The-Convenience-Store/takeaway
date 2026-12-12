@@ -6,13 +6,5 @@ license.workspace = true
 publish = false
 
 [dependencies]
-takeaway-file = { workspace = true }
-takeaway-model-downloader = { workspace = true }
 takeaway-transcribe-soniqo = { workspace = true }
 takeaway-transcribe-speechanalyzer = { workspace = true }
-takeaway-whisper-local-model = { workspace = true }
-
-serde = { workspace = true }
-
-[dev-dependencies]
-serde_json = { workspace = true }

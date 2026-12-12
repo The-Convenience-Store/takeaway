@@ -1,83 +1,48 @@
 use std::{
     collections::HashMap,
-    path::PathBuf,
-    process::Stdio,
     sync::{Arc, Mutex},
-    time::Duration,
 };
 
-use desktop_runtime::{CancellationToken, Result, ServiceError};
-use takeaway_local_model::{AppleSpeechModel, GgufLlmModel, LocalModel, SoniqoModel};
-use takeaway_model_downloader::{DownloadStatus, ModelDownloadManager, ModelDownloaderRuntime};
-use tokio::process::{Child, Command};
+use desktop_runtime::Result;
+use takeaway_local_model::{AppleSpeechModel, LocalModel, SoniqoModel};
 
 use super::failure;
 
-/// The executable GGUF models run in. Packages do not include it (Soniqo and Apple Speech
-/// run on device, in process), so packaged builds offer GGUF models as not available.
-pub struct EngineResources {
-    pub llama_server: PathBuf,
-}
-
 pub const UNAVAILABLE_ON_PLATFORM: &str = "Unavailable on this platform";
-pub const NOT_IN_BUILD: &str = "Not available in this version";
 
-struct DownloadRuntime {
-    directory: PathBuf,
-    progress: Mutex<HashMap<LocalModel, DownloadStatus>>,
-}
-
-impl ModelDownloaderRuntime<LocalModel> for DownloadRuntime {
-    fn models_base(&self) -> std::result::Result<PathBuf, takeaway_model_downloader::Error> {
-        Ok(self.directory.clone())
-    }
-    fn emit_progress(&self, model: &LocalModel, status: DownloadStatus) {
-        if let Ok(mut progress) = self.progress.lock() {
-            progress.insert(model.clone(), status);
-        }
-    }
+#[derive(Clone, Debug, PartialEq)]
+pub enum DownloadStatus {
+    Downloading(u8),
+    Completed,
+    Failed(String),
 }
 
 pub struct ModelService {
-    downloader: ModelDownloadManager<LocalModel>,
-    runtime: Arc<DownloadRuntime>,
-    resources: EngineResources,
-    running: tokio::sync::Mutex<[Option<RunningModel>; 2]>,
+    /// Download progress seen by the last `state` read, for the app toast.
+    progress: Mutex<HashMap<LocalModel, DownloadStatus>>,
     capture_active: Arc<dyn Fn() -> bool + Send + Sync>,
-}
-
-struct RunningModel {
-    model: LocalModel,
-    url: String,
-    child: Option<Child>,
 }
 
 #[derive(Clone, Debug)]
 pub struct ModelState {
     pub model: LocalModel,
     pub installed: bool,
-    pub running: bool,
     pub in_use: bool,
     pub progress: Option<DownloadStatus>,
     /// Why this model can't be downloaded or started here, if it can't.
     pub unavailable: Option<&'static str>,
 }
 
-impl ModelService {
-    pub fn new(directory: PathBuf, resources: EngineResources) -> Self {
-        let runtime = Arc::new(DownloadRuntime {
-            directory,
-            progress: Mutex::new(HashMap::new()),
-        });
+impl Default for ModelService {
+    fn default() -> Self {
         Self {
-            downloader: ModelDownloadManager::new(runtime.clone()),
-            runtime,
-            resources,
-            running: tokio::sync::Mutex::new([None, None]),
+            progress: Mutex::new(HashMap::new()),
             capture_active: Arc::new(|| false),
         }
     }
+}
 
+impl ModelService {
     pub fn with_capture_active(
         mut self,
         capture_active: Arc<dyn Fn() -> bool + Send + Sync>,
@@ -86,25 +51,20 @@ impl ModelService {
         self
     }
 
-    pub fn is_in_process_busy(&self, model: &LocalModel) -> bool {
-        matches!(model, LocalModel::Soniqo(_) | LocalModel::AppleSpeech(_))
-            && (self.capture_active)()
+    pub fn is_in_process_busy(&self, _model: &LocalModel) -> bool {
+        (self.capture_active)()
     }
 
     pub fn registry() -> Vec<LocalModel> {
         vec![
-            LocalModel::Soniqo(SoniqoModel::ParakeetStreaming),
             LocalModel::Soniqo(SoniqoModel::ParakeetBatch),
             LocalModel::AppleSpeech(AppleSpeechModel::Default),
-            #[cfg(target_arch = "aarch64")]
-            LocalModel::GgufLlm(GgufLlmModel::Llama3p2_3bQ4),
         ]
     }
 
-    /// Models the download manager is fetching, with their percentage, for the app toast.
+    /// Models downloading, with their percentage, for the app toast.
     pub fn active_downloads(&self) -> Vec<(String, u8)> {
         let mut downloads = self
-            .runtime
             .progress
             .lock()
             .map(|progress| {
@@ -124,63 +84,56 @@ impl ModelService {
     }
 
     pub fn resolve(key: &str) -> Result<LocalModel> {
+        // Older builds offered the streaming model; batch runs always used the batch one.
+        let key = if key == SoniqoModel::ParakeetStreaming.as_str() {
+            SoniqoModel::ParakeetBatch.as_str()
+        } else {
+            key
+        };
         Self::registry()
             .into_iter()
             .find(|m| m.cli_name() == key)
             .ok_or_else(|| failure("Unknown or unsupported model"))
     }
 
-    /// Why `model` can't run here: the platform, or an engine this build doesn't include.
     pub fn unavailable(&self, model: &LocalModel) -> Option<&'static str> {
-        if !model.is_available_on_current_platform() {
-            return Some(UNAVAILABLE_ON_PLATFORM);
-        }
-        let engine = match model {
-            LocalModel::GgufLlm(_) => &self.resources.llama_server,
-            _ => return None,
-        };
-        (!engine.is_file()).then_some(NOT_IN_BUILD)
+        (!model.is_available_on_current_platform()).then_some(UNAVAILABLE_ON_PLATFORM)
     }
 
     fn ensure_available(&self, model: &LocalModel) -> Result<()> {
         match self.unavailable(model) {
-            Some(UNAVAILABLE_ON_PLATFORM) => Err(failure(
+            Some(_) => Err(failure(
                 "This model requires Apple Silicon; choose a cloud transcription provider on this platform",
             )),
-            Some(_) => Err(failure(format!(
-                "{} is not available in this build of Takeaway; choose another model or provider",
-                model.display_name()
-            ))),
             None => Ok(()),
         }
     }
 
     pub async fn state(&self, model: LocalModel) -> Result<ModelState> {
         let unavailable = self.unavailable(&model);
-        if unavailable == Some(UNAVAILABLE_ON_PLATFORM) {
+        if unavailable.is_some() {
             return Ok(ModelState {
                 model,
                 installed: false,
-                running: false,
                 in_use: false,
                 progress: None,
                 unavailable,
             });
         }
-        let mut native_progress = None;
-        let installed = match model.clone() {
-            LocalModel::Soniqo(native) if model.is_available_on_current_platform() => {
+        let (installed, progress) = match model.clone() {
+            LocalModel::Soniqo(native) => {
                 let state = tokio::task::spawn_blocking(move || {
                     takeaway_transcribe_soniqo::model_download_state(native)
                 })
                 .await
                 .map_err(failure)?
                 .map_err(failure)?;
-                native_progress =
-                    download_status(&state.status, state.progress_percent, state.error);
-                state.status == "ready"
+                (
+                    state.status == "ready",
+                    download_status(&state.status, state.progress_percent, state.error),
+                )
             }
-            LocalModel::AppleSpeech(_) if model.is_available_on_current_platform() => {
+            LocalModel::AppleSpeech(_) => {
                 match tokio::task::spawn_blocking(|| {
                     takeaway_transcribe_speechanalyzer::settings_locale().and_then(|locale| {
                         takeaway_transcribe_speechanalyzer::model_download_state(&locale)
@@ -189,45 +142,27 @@ impl ModelService {
                 .await
                 .map_err(failure)?
                 {
-                    Ok(state) => {
-                        native_progress =
-                            download_status(&state.status, state.progress_percent, state.error);
-                        state.status == "ready"
-                    }
+                    Ok(state) => (
+                        state.status == "ready",
+                        download_status(&state.status, state.progress_percent, state.error),
+                    ),
                     Err(
                         error
                         @ takeaway_transcribe_speechanalyzer::Error::NoSupportedSystemLanguage,
-                    ) => {
-                        native_progress = Some(DownloadStatus::Failed(error.to_string()));
-                        false
-                    }
+                    ) => (false, Some(DownloadStatus::Failed(error.to_string()))),
                     Err(error) => return Err(failure(error)),
                 }
             }
-            _ => self
-                .downloader
-                .is_downloaded(&model)
-                .await
-                .map_err(failure)?,
         };
-        let mut running = self.running.lock().await;
-        let running = &mut running[model_slot(&model)];
-        if let Some(current) = running.as_mut()
-            && let Some(child) = current.child.as_mut()
-            && child.try_wait().map_err(failure)?.is_some()
-        {
-            *running = None;
+        if let Ok(mut seen) = self.progress.lock() {
+            match &progress {
+                Some(status) => seen.insert(model.clone(), status.clone()),
+                None => seen.remove(&model),
+            };
         }
         Ok(ModelState {
-            running: running.as_ref().is_some_and(|r| r.model == model),
             in_use: self.is_in_process_busy(&model),
-            progress: native_progress.or(self
-                .runtime
-                .progress
-                .lock()
-                .map_err(|_| failure("Model state lock poisoned"))?
-                .get(&model)
-                .cloned()),
+            progress,
             model,
             installed,
             unavailable,
@@ -251,7 +186,6 @@ impl ModelService {
             .await
             .map_err(failure)?
             .map_err(failure),
-            _ => self.downloader.download(&model).await.map_err(failure),
         }
     }
 
@@ -275,12 +209,6 @@ impl ModelService {
             .await
             .map_err(failure)?
             .map_err(failure),
-            _ => self
-                .downloader
-                .cancel_download(&model)
-                .await
-                .map(|_| ())
-                .map_err(failure),
         }
     }
 
@@ -289,12 +217,6 @@ impl ModelService {
             return Err(failure(
                 "Finish the active recording before deleting this model",
             ));
-        }
-        if self.running.lock().await[model_slot(&model)]
-            .as_ref()
-            .is_some_and(|r| r.model == model)
-        {
-            return Err(failure("Stop this model before deleting it"));
         }
         self.cancel(model.clone()).await?;
         match model {
@@ -305,156 +227,24 @@ impl ModelService {
             .map_err(failure)?
             .map_err(failure),
             LocalModel::AppleSpeech(_) => Ok(()),
-            _ => self.downloader.delete(&model).await.map_err(failure),
         }
     }
 
-    /// Soniqo and Apple Speech transcribe in process, so a batch run needs no realtime session
-    /// (which batch-only models cannot open); this checks
+    /// Soniqo and Apple Speech transcribe in process, so starting one only checks
     /// availability and download state and returns the local pseudo-URL.
-    pub async fn batch(&self, model: LocalModel, cancel: CancellationToken) -> Result<String> {
-        match &model {
-            LocalModel::Soniqo(_) => {
-                self.ensure_available(&model)?;
-                if !self.state(model).await?.installed {
-                    return Err(failure(
-                        "Download the model in Manage local models before starting it",
-                    ));
-                }
-                Ok(takeaway_transcribe_soniqo::LOCAL_BASE_URL.into())
-            }
-            LocalModel::AppleSpeech(_) => {
-                self.ensure_available(&model)?;
-                if !self.state(model).await?.installed {
-                    return Err(failure(
-                        "Download the model in Manage local models before starting it",
-                    ));
-                }
-                Ok(takeaway_transcribe_speechanalyzer::LOCAL_BASE_URL.into())
-            }
-            _ => self.start(model, cancel).await,
-        }
-    }
-
-    pub async fn start(&self, model: LocalModel, cancel: CancellationToken) -> Result<String> {
+    pub async fn start(&self, model: LocalModel) -> Result<String> {
         self.ensure_available(&model)?;
         if !self.state(model.clone()).await?.installed {
             return Err(failure(
                 "Download the model in Manage local models before starting it",
             ));
         }
-        let mut running = self.running.lock().await;
-        let running = &mut running[model_slot(&model)];
-        match &model {
-            LocalModel::Soniqo(_) => {
-                stop_running(running).await?;
-                return Ok(takeaway_transcribe_soniqo::LOCAL_BASE_URL.into());
-            }
-            LocalModel::AppleSpeech(_) => {
-                stop_running(running).await?;
-                return Ok(takeaway_transcribe_speechanalyzer::LOCAL_BASE_URL.into());
-            }
-            _ => {}
+        Ok(match model {
+            LocalModel::Soniqo(_) => takeaway_transcribe_soniqo::LOCAL_BASE_URL,
+            LocalModel::AppleSpeech(_) => takeaway_transcribe_speechanalyzer::LOCAL_BASE_URL,
         }
-        if let Some(current) = running.as_ref() {
-            if current.model == model {
-                return Ok(current.url.clone());
-            }
-            return Err(failure("Stop the active model before starting another"));
-        }
-        let (url, child) = match &model {
-            LocalModel::Soniqo(_) | LocalModel::AppleSpeech(_) => {
-                unreachable!("in-process engines return before child startup")
-            }
-            LocalModel::GgufLlm(_) => {
-                let port = free_port()?;
-                let mut child = Command::new(&self.resources.llama_server)
-                    .arg("--model")
-                    .arg(model.install_path(&self.runtime.directory))
-                    .args(["--host", "127.0.0.1", "--port", &port.to_string()])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .kill_on_drop(true)
-                    .spawn()
-                    .map_err(failure)?;
-                let base = format!("http://127.0.0.1:{port}");
-                let client = reqwest::Client::builder()
-                    .timeout(Duration::from_secs(2))
-                    .build()
-                    .map_err(failure)?;
-                let mut ready = false;
-                for _ in 0..120 {
-                    if cancel.is_cancelled() {
-                        return Err(ServiceError::Cancelled);
-                    }
-                    if child.try_wait().map_err(failure)?.is_some() {
-                        return Err(failure("LLM engine exited during startup"));
-                    }
-                    if let Ok(response) = client.get(format!("{base}/health")).send().await
-                        && response.status().is_success()
-                    {
-                        ready = true;
-                        break;
-                    }
-                    tokio::time::sleep(Duration::from_millis(500)).await;
-                }
-                if !ready {
-                    return Err(failure("LLM engine did not become ready"));
-                }
-                (format!("{base}/v1"), Some(child))
-            }
-            LocalModel::Whisper(_) => {
-                return Err(failure(
-                    "The selectable registry does not include Whisper CPP",
-                ));
-            }
-        };
-        if cancel.is_cancelled() {
-            return Err(ServiceError::Cancelled);
-        }
-        *running = Some(RunningModel {
-            model,
-            url: url.clone(),
-            child,
-        });
-        Ok(url)
+        .into())
     }
-
-    pub async fn stop(&self) -> Result<()> {
-        let mut running = self.running.lock().await;
-        let mut errors = Vec::new();
-        for current in running.iter_mut() {
-            if let Err(error) = stop_running(current).await {
-                errors.push(error.to_string());
-            }
-        }
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(failure(errors.join("; ")))
-        }
-    }
-
-    pub async fn stop_kind(&self, model: &LocalModel) -> Result<()> {
-        stop_running(&mut self.running.lock().await[model_slot(model)]).await
-    }
-}
-
-fn model_slot(model: &LocalModel) -> usize {
-    usize::from(matches!(model, LocalModel::GgufLlm(_)))
-}
-
-async fn stop_running(running: &mut Option<RunningModel>) -> Result<()> {
-    if let Some(current) = running.as_mut()
-        && let Some(child) = current.child.as_mut()
-        && child.try_wait().map_err(failure)?.is_none()
-    {
-        child.kill().await.map_err(failure)?;
-        child.wait().await.map_err(failure)?;
-    }
-    *running = None;
-    Ok(())
 }
 
 fn download_status(
@@ -469,72 +259,15 @@ fn download_status(
     }
 }
 
-fn free_port() -> Result<u16> {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .and_then(|socket| socket.local_addr())
-        .map(|address| address.port())
-        .map_err(failure)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn models_whose_engine_is_not_in_the_build_are_unavailable() {
-        let directory = tempfile::tempdir().unwrap();
-        let engines = tempfile::tempdir().unwrap();
-        let service = ModelService::new(
-            directory.path().to_owned(),
-            EngineResources {
-                llama_server: engines.path().join("llama-server"),
-            },
-        );
-        // x86_64 builds support no GGUF model, so this also covers the platform refusal there.
-        let gguf = LocalModel::GgufLlm(takeaway_local_model::GgufLlmModel::Llama3p2_3bQ4);
-        for model in [gguf.clone()] {
-            if !model.is_available_on_current_platform() {
-                assert_eq!(
-                    service.state(model).await.unwrap().unavailable,
-                    Some(UNAVAILABLE_ON_PLATFORM)
-                );
-                continue;
-            }
-            assert_eq!(
-                service.state(model.clone()).await.unwrap().unavailable,
-                Some(NOT_IN_BUILD)
-            );
-            let download = service.download(model.clone()).await.unwrap_err();
-            let start = service
-                .start(model.clone(), CancellationToken::new())
-                .await
-                .unwrap_err();
-            for error in [download, start] {
-                assert!(
-                    error.to_string().contains("not available in this build"),
-                    "{error}"
-                );
-            }
-        }
-
-        std::fs::write(engines.path().join("llama-server"), b"").unwrap();
-        if gguf.is_available_on_current_platform() {
-            assert_eq!(service.state(gguf).await.unwrap().unavailable, None);
-        }
-    }
-
-    #[tokio::test]
     async fn soniqo_batch_start_checks_availability_without_opening_live_session() {
-        let directory = tempfile::tempdir().unwrap();
-        let engines = tempfile::tempdir().unwrap();
-        let service = ModelService::new(
-            directory.path().to_owned(),
-            EngineResources {
-                llama_server: engines.path().join("llama-server"),
-            },
-        );
+        let service = ModelService::default();
         let batch = LocalModel::Soniqo(takeaway_local_model::SoniqoModel::ParakeetBatch);
-        match service.start(batch.clone(), CancellationToken::new()).await {
+        match service.start(batch.clone()).await {
             Ok(url) => assert_eq!(url, takeaway_transcribe_soniqo::LOCAL_BASE_URL),
             Err(error) => {
                 let message = error.to_string();
@@ -561,19 +294,12 @@ mod tests {
     async fn in_process_model_delete_and_cancel_reject_while_capture_is_active() {
         use std::sync::atomic::{AtomicBool, Ordering};
 
-        let directory = tempfile::tempdir().unwrap();
-        let engines = tempfile::tempdir().unwrap();
         let capturing = Arc::new(AtomicBool::new(true));
         let capture_flag = capturing.clone();
-        let service = ModelService::new(
-            directory.path().to_owned(),
-            EngineResources {
-                llama_server: engines.path().join("llama-server"),
-            },
-        )
-        .with_capture_active(Arc::new(move || capture_flag.load(Ordering::SeqCst)));
+        let service = ModelService::default()
+            .with_capture_active(Arc::new(move || capture_flag.load(Ordering::SeqCst)));
 
-        let soniqo = LocalModel::Soniqo(takeaway_local_model::SoniqoModel::ParakeetStreaming);
+        let soniqo = LocalModel::Soniqo(takeaway_local_model::SoniqoModel::ParakeetBatch);
         let apple_speech = LocalModel::AppleSpeech(takeaway_local_model::AppleSpeechModel::Default);
         for model in [soniqo.clone(), apple_speech.clone()] {
             let delete_err = service.delete(model.clone()).await.unwrap_err().to_string();

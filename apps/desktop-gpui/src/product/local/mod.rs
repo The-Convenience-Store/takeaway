@@ -196,19 +196,9 @@ impl LocalServices {
                 let prefs = crate::meeting::config::preferences(&self.runtime).await?;
                 let stt_provider = prefs.text("current_stt_provider");
                 let stt_model = prefs.text("current_stt_model");
-                let llm_provider = prefs.text("current_llm_provider");
-                let llm_model = prefs.text("current_llm_model");
                 for model in models::ModelService::registry() {
                     let state = self.models.state(model.clone()).await?;
-                    if state.unavailable == Some(models::NOT_IN_BUILD) && !state.installed {
-                        continue;
-                    }
                     let id = model.cli_name();
-                    let in_process = matches!(
-                        &model,
-                        takeaway_local_model::LocalModel::Soniqo(_)
-                            | takeaway_local_model::LocalModel::AppleSpeech(_)
-                    );
                     let selected = match &model {
                         takeaway_local_model::LocalModel::Soniqo(_) => {
                             matches!(stt_provider.as_str(), "soniqo" | "takeaway")
@@ -220,16 +210,12 @@ impl LocalServices {
                                 "apple_speech" | "apple-speech" | "takeaway"
                             ) && stt_model == id
                         }
-                        takeaway_local_model::LocalModel::GgufLlm(_) => {
-                            llm_provider == "local" && llm_model == id
-                        }
-                        _ => false,
                     };
                     let progress = match &state.progress {
-                        Some(takeaway_model_downloader::DownloadStatus::Downloading(percent)) => {
+                        Some(models::DownloadStatus::Downloading(percent)) => {
                             format!(" · Downloading {percent}%")
                         }
-                        Some(takeaway_model_downloader::DownloadStatus::Failed(error)) => {
+                        Some(models::DownloadStatus::Failed(error)) => {
                             format!(" · {error}")
                         }
                         _ => String::new(),
@@ -247,58 +233,30 @@ impl LocalServices {
                             } else {
                                 "Not downloaded"
                             },
-                            if in_process && state.in_use {
+                            if state.in_use {
                                 " · In use"
-                            } else if in_process && state.installed && selected {
+                            } else if state.installed && selected {
                                 " · Active"
-                            } else if state.running {
-                                " · Running"
                             } else {
                                 ""
                             },
                             progress
                         ),
                     ));
-                    let terms = match &model {
-                        takeaway_local_model::LocalModel::GgufLlm(llm) => Some(llm.licence_terms()),
-                        _ => None,
-                    };
                     let mut available = Vec::new();
-                    if state.running {
-                        available.push(("stop", "Stop", Action::StopModel));
-                    } else if state.installed {
-                        if !in_process || !selected {
-                            available.push((
-                                if in_process { "use" } else { "start" },
-                                if in_process { "Use" } else { "Start" },
-                                Action::StartModel,
-                            ));
+                    if state.installed {
+                        if !selected {
+                            available.push(("use", "Use", Action::StartModel));
                         }
                         available.push(("delete", "Delete", Action::DeleteModel));
                     } else {
-                        available.push((
-                            "download",
-                            if terms.is_some() {
-                                "Agree and download"
-                            } else {
-                                "Download"
-                            },
-                            Action::DownloadModel,
-                        ));
-                        if matches!(
-                            state.progress,
-                            Some(takeaway_model_downloader::DownloadStatus::Downloading(_))
-                        ) {
+                        available.push(("download", "Download", Action::DownloadModel));
+                        if matches!(state.progress, Some(models::DownloadStatus::Downloading(_))) {
                             available.push(("cancel", "Cancel download", Action::CancelDownload));
                         }
                     }
                     for (suffix, label, action) in available {
                         let mut op = operation(&format!("{id}:{suffix}"), label, action, Some(id));
-                        if op.action == Action::DownloadModel
-                            && let Some(terms) = terms
-                        {
-                            op.confirmation = Some(terms.into());
-                        }
                         if let Some(reason) = state.unavailable
                             && op.action != Action::DeleteModel
                         {
@@ -576,14 +534,9 @@ impl LocalServices {
                     Action::CancelDownload => self.models.cancel(model).await?,
                     Action::DeleteModel => self.models.delete(model).await?,
                     Action::StartModel => {
-                        self.models.stop_kind(&model).await?;
-                        let endpoint = self.models.start(model.clone(), request.cancel).await?;
-                        if let Err(error) = self.host.use_model(model.clone(), endpoint).await {
-                            self.models.stop_kind(&model).await?;
-                            return Err(error);
-                        }
+                        let endpoint = self.models.start(model.clone()).await?;
+                        self.host.use_model(model, endpoint).await?;
                     }
-                    Action::StopModel => self.models.stop_kind(&model).await?,
                     _ => return Err(ServiceError::Conflict),
                 }
             }
