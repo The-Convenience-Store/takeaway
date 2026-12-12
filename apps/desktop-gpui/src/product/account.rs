@@ -26,15 +26,28 @@ pub const DAILY_LIMIT: &str = "You've used today's hours. They come back tomorro
 pub const DAILY_AI_LIMIT: &str =
     "You've reached today's limit for notes and questions. It resets tomorrow.";
 
-/// Turns the hosted API's `limit_reached` refusal into a sentence a person can act on.
+/// Shown when the account service pauses hosted transcription for the rest of the day.
+pub const PAUSED: &str = "Hosted transcription is paused for today. It's back tomorrow.";
+/// Shown when the hosted service is briefly unavailable or busy.
+pub const UNAVAILABLE: &str = "Takeaway is busy right now. Try again shortly.";
+
+/// Turns the hosted API's `limit_reached` refusal, or its 503 pause, into a sentence a person
+/// can act on.
 pub fn limit_message(error: &str) -> Option<&'static str> {
-    if error == PLAN_LIMIT || error == DAILY_LIMIT || error == DAILY_AI_LIMIT {
+    if [PLAN_LIMIT, DAILY_LIMIT, DAILY_AI_LIMIT, PAUSED, UNAVAILABLE].contains(&error) {
         return None;
     }
-    error.contains("\"limit_reached\"").then(|| {
-        if error.contains("\"daily_limit\"") && error.contains("\"ai_tokens\"") {
+    if error.contains("paused until tomorrow") {
+        return Some(PAUSED);
+    }
+    if error.contains("503") && (error.contains("unavailable") || error.contains("busy")) {
+        return Some(UNAVAILABLE);
+    }
+    // Unquoted: the batch path hands over the error's Debug form, where quotes are escaped.
+    error.contains("limit_reached").then(|| {
+        if error.contains("daily_limit") && error.contains("ai_tokens") {
             DAILY_AI_LIMIT
-        } else if error.contains("\"daily_limit\"") {
+        } else if error.contains("daily_limit") {
             DAILY_LIMIT
         } else {
             PLAN_LIMIT
@@ -243,6 +256,24 @@ mod tests {
         );
         assert_eq!(limit_message("timed out"), None);
         assert_eq!(limit_message(PLAN_LIMIT), None);
+        assert_eq!(limit_message(&format!("{body:?}")), Some(PLAN_LIMIT));
+    }
+
+    #[test]
+    fn a_hosted_pause_or_outage_reads_as_a_sentence() {
+        use super::{PAUSED, UNAVAILABLE, limit_message};
+        let paused = r#"UnexpectedStatus { status: 503, body: "hosted transcription is paused until tomorrow, or use your own key" }"#;
+        assert_eq!(limit_message(paused), Some(PAUSED));
+        let down =
+            r#"UnexpectedStatus { status: 503, body: "transcription is unavailable, try again" }"#;
+        assert_eq!(limit_message(down), Some(UNAVAILABLE));
+        assert_eq!(
+            limit_message(
+                "unexpected response status 503 Service Unavailable: the model is busy, try again shortly"
+            ),
+            Some(UNAVAILABLE)
+        );
+        assert_eq!(limit_message(PAUSED), None);
     }
 
     use super::*;

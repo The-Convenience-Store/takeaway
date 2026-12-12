@@ -87,6 +87,7 @@ impl Phase {
             crate::product::account::PLAN_LIMIT,
             crate::product::account::DAILY_LIMIT,
             crate::product::account::DAILY_AI_LIMIT,
+            crate::product::account::UNAVAILABLE,
         ];
         if plain.contains(&raw.as_str()) {
             return Self::Failed(raw);
