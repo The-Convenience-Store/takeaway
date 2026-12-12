@@ -36,8 +36,6 @@ importers:
         specifier: 4.171.0
         version: 4.171.0(@cloudflare/workers-types@5.20261203.1)(@types/node@22.19.17)(vitest@4.1.12(@types/node@22.19.17)(vite@8.1.6(@types/node@22.19.17)(esbuild@0.28.2)))
 
-  packages/design-system: {}
-
 packages:
 
   '@cloudflare/kv-asset-handler@0.5.1':

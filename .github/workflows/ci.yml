@@ -1,4 +1,4 @@
-# Checks for Takeaway's API.
+# Checks for Takeaway's API, the shared Rust crates and the Mac app.
 name: CI
 
 on:
@@ -14,6 +14,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+
 jobs:
   takeaway-api:
     runs-on: ubuntu-latest
@@ -25,3 +29,65 @@ jobs:
       - uses: ./.github/actions/pnpm_install
       - run: pnpm -F @takeaway/api typecheck
       - run: pnpm -F @takeaway/api test
+
+  # The shared crates link Apple frameworks and Swift bridges, so they are checked on macOS.
+  # The compiled dependencies are cached per lockfile and toolchain, saved only from pushes so
+  # pull requests don't fill the cache the staging deploy relies on.
+  rust-crates:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ci-crates-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: ci-crates-${{ runner.os }}-
+      - run: xcodebuild -downloadComponent MetalToolchain
+      - run: cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
+      - run: cargo test --locked --workspace
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  mac-app:
+    runs-on: macos-26
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: apps/desktop-gpui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/desktop-gpui/target
+          key: ci-app-${{ runner.os }}-${{ hashFiles('apps/desktop-gpui/Cargo.lock', 'apps/desktop-gpui/rust-toolchain.toml') }}
+          restore-keys: ci-app-${{ runner.os }}-
+      - run: xcodebuild -downloadComponent MetalToolchain
+      - run: cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
+      - run: cargo test --locked --workspace
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/desktop-gpui/target
+          key: ${{ steps.cache.outputs.cache-primary-key }}

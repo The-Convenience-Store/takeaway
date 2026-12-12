@@ -30,10 +30,42 @@ const existing = existsSync(OUT)
   : [];
 const root = git(['rev-parse', '--show-toplevel']);
 const flatten = (v: unknown): string[] => (typeof v === 'string' ? [v] : v && typeof v === 'object' ? Object.values(v).flatMap(flatten) : []);
+// The ignored local files are JSON or wrangler's JSONC (comments, trailing commas).
+const parseJsonc = (text: string): unknown => {
+  let out = '';
+  for (let i = 0; i < text.length; i++) {
+    const quoted = text[i] === '"' ? /^"(?:[^"\\]|\\.)*"/.exec(text.slice(i)) : null;
+    if (quoted) {
+      out += quoted[0];
+      i += quoted[0].length - 1;
+    } else if (text.startsWith('//', i)) {
+      const end = text.indexOf('\n', i);
+      i = (end === -1 ? text.length : end) - 1;
+    } else if (text.startsWith('/*', i)) {
+      const end = text.indexOf('*/', i + 2);
+      i = end === -1 ? text.length : end + 1;
+    } else {
+      out += text[i];
+    }
+  }
+  return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'));
+};
+// A wrangler *.local.jsonc is a whole config. Only what its committed *.example.jsonc lacks is
+// an account value, less the public token audience, model choice and endpoint.
+const PUBLIC_KEYS = new Set(['AUDIENCE', 'LLM_MODEL', 'LLM_BASE_URL']);
+const accountValues = (path: string): string[] => {
+  const walk = (v: unknown, key = ''): string[] =>
+    typeof v === 'string' ? (PUBLIC_KEYS.has(key) ? [] : [v]) : v && typeof v === 'object' ? Object.entries(v).flatMap(([k, x]) => walk(x, k)) : [];
+  const text = readFileSync(path, 'utf8');
+  if (!path.endsWith('.jsonc')) return flatten(JSON.parse(text));
+  const example = path.replace(/\.local\.jsonc$/, '.example.jsonc');
+  const known = existsSync(example) ? readFileSync(example, 'utf8') : '';
+  return walk(parseJsonc(text)).filter((v) => !known.includes(JSON.stringify(v)));
+};
 const localValues = git(['ls-files', '--others', '--ignored', '--exclude-standard', '--directory'], root) // relative to the root; ignored folders fold to one line
   .split('\n')
-  .filter((f) => f.endsWith('.local.json') && !f.includes('node_modules/'))
-  .flatMap((f) => flatten(JSON.parse(readFileSync(`${root}/${f}`, 'utf8'))))
+  .filter((f) => /\.local\.jsonc?$/.test(f) && !f.includes('node_modules/'))
+  .flatMap((f) => accountValues(`${root}/${f}`))
   .filter((v) => v.length >= 8);
 const email = git(['config', '--global', 'user.email']);
 const words = [...new Set([...existing, ...fromStdin, ...localValues, homedir(), ...(email ? [email] : [])])];
