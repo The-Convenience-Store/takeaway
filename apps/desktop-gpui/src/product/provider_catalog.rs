@@ -581,7 +581,7 @@ pub const APPLE_FOUNDATION_MODEL: &str = "System Language Model";
 pub fn stt_models(provider: &str) -> &'static [&'static str] {
     match provider {
         "takeaway" => &["cloud"],
-        "soniqo" => &["soniqo-parakeet-streaming", "soniqo-parakeet-batch"],
+        "soniqo" => &["soniqo-parakeet-batch"],
         "apple_speech" => &["apple-speech"],
         "deepgram" => &[
             "flux-general-multi",
@@ -765,7 +765,7 @@ pub fn stt_model_label(model: &str) -> &str {
 /// starts with.
 pub fn default_stt_model(provider: &str) -> Option<&'static str> {
     Some(match provider {
-        "soniqo" => "soniqo-parakeet-streaming",
+        "soniqo" => "soniqo-parakeet-batch",
         "apple_speech" => "apple-speech",
         "local_file" => "local-file",
         "deepgram" => "nova-3-general",

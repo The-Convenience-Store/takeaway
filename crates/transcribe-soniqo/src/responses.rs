@@ -5,37 +5,6 @@ use crate::{DiarizationSegment, FileTranscript, FileTranscriptChunk, SoniqoModel
 pub(crate) const SYNTHETIC_BATCH_WORD_SECONDS: f64 = 0.4;
 const MIN_SYNTHETIC_DURATION_SECONDS: f64 = 0.05;
 
-pub fn stream_response_from_text(
-    model: SoniqoModel,
-    text: String,
-    start: f64,
-    duration: f64,
-    is_final: bool,
-    channel_index: &[i32],
-) -> stream::StreamResponse {
-    let text = normalize_transcript_text(&text);
-    let duration = duration.max(MIN_SYNTHETIC_DURATION_SECONDS);
-    let words = stream_words_from_text(&text, start, duration);
-
-    stream::StreamResponse::TranscriptResponse {
-        start,
-        duration,
-        is_final,
-        speech_final: is_final,
-        from_finalize: false,
-        channel: stream::Channel {
-            alternatives: vec![stream::Alternatives {
-                transcript: text,
-                words,
-                confidence: 1.0,
-                languages: vec![],
-            }],
-        },
-        metadata: metadata(model),
-        channel_index: channel_index.to_vec(),
-    }
-}
-
 pub fn batch_response_from_text(
     model: SoniqoModel,
     text: String,
@@ -175,38 +144,6 @@ fn metadata_json(
         );
     }
     value
-}
-
-fn stream_words_from_text(text: &str, start: f64, duration: f64) -> Vec<stream::Word> {
-    let word_strs = split_words(text);
-    let count = word_strs.len();
-
-    if count == 0 {
-        return Vec::new();
-    }
-
-    word_strs
-        .into_iter()
-        .enumerate()
-        .map(|(index, word)| {
-            let word_start = start + (index as f64 / count as f64) * duration;
-            let word_end = if index + 1 == count {
-                (start + duration - 0.05).max(word_start + 0.05)
-            } else {
-                start + ((index + 1) as f64 / count as f64) * duration
-            };
-
-            stream::Word {
-                word: word.to_string(),
-                start: word_start,
-                end: word_end,
-                confidence: 1.0,
-                speaker: None,
-                punctuated_word: Some(word.to_string()),
-                language: None,
-            }
-        })
-        .collect()
 }
 
 fn batch_words_from_chunks(

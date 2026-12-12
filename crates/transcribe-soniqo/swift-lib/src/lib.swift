@@ -64,10 +64,6 @@ private enum SpeechModelKind: String, CaseIterable {
     }
   }
 
-  var isStreamingCapable: Bool {
-    self == .parakeetStreaming
-  }
-
   var fileTranscriptionChunkSeconds: Double? {
     switch self {
     case .parakeetStreaming, .qwen3Small, .qwen3Large:
@@ -141,7 +137,7 @@ private enum SpeechModelKind: String, CaseIterable {
     switch self {
     case .parakeetStreaming:
       // speech-swift's streaming loader always contacts HuggingFace unless
-      // offlineMode is set; live start must keep working from the local cache.
+      // offlineMode is set; loading must keep working from the local cache.
       return .streaming(
         try await ParakeetStreamingASRModel.fromPretrained(
           modelId: repo,
@@ -335,15 +331,6 @@ private enum LoadedSpeechModel {
   case parakeetBatch(ParakeetASRModel, Community1DiarizationPipeline)
   case omnilingual(OmnilingualASRModel)
 
-  func asStreamingModel() throws -> ParakeetStreamingASRModel {
-    guard case .streaming(let model) = self else {
-      throw SoniqoBridgeError.message(
-        "The selected Soniqo model does not support realtime transcription.")
-    }
-
-    return model
-  }
-
   func asDiarizationPipeline() throws -> Community1DiarizationPipeline {
     guard case .parakeetBatch(_, let pipeline) = self else {
       throw SoniqoBridgeError.message(
@@ -368,22 +355,11 @@ private enum LoadedSpeechModel {
   }
 }
 
-private enum TranscriptSource: String, Codable, CaseIterable {
-  case microphone
-  case system
-}
-
 private struct ModelDownloadPayload: Codable {
   var status: String
   var currentFile: String?
   var progressPercent: Int?
   var localPath: String
-  var error: String?
-}
-
-private struct StatusPayload: Codable {
-  var running: Bool
-  var sessionToken: String?
   var error: String?
 }
 
@@ -421,28 +397,6 @@ private func encodeFileTranscriptionJSON(
   var payload: [String: Any] = [
     "text": text,
     "durationSeconds": durationSeconds,
-  ]
-  if let error {
-    payload["error"] = error
-  } else {
-    payload["error"] = NSNull()
-  }
-  return encodeJSONObject(payload)
-}
-
-private func encodeLiveAppendJSON(
-  partials: [ParakeetStreamingASRModel.PartialTranscript],
-  source: String,
-  error: String? = nil
-) -> String {
-  var payload: [String: Any] = [
-    "partials": partials.map { partial in
-      [
-        "source": source,
-        "text": partial.text,
-        "isFinal": partial.isFinal,
-      ] as [String: Any]
-    }
   ]
   if let error {
     payload["error"] = error
@@ -519,10 +473,6 @@ private actor SoniqoBridge {
   private var nextModelLoadGeneration: UInt64 = 0
   private var nextModelEvictionGeneration: UInt64 = 0
   private var downloadStates: [SpeechModelKind: ModelDownloadPayload] = [:]
-  private var activeStreamingSessions: [TranscriptSource: StreamingSession] = [:]
-  private var activeStreamingModel: SpeechModelKind?
-  private var pendingStreamingModel: SpeechModelKind?
-  private var liveSessionIdentity = LiveSessionIdentity()
 
   func cacheDirectory(modelId: String) -> String {
     guard let kind = SpeechModelKind.resolve(modelId) else {
@@ -652,12 +602,6 @@ private actor SoniqoBridge {
       return true
     }
     resettingModels.insert(kind)
-    if activeStreamingModel == kind || pendingStreamingModel == kind {
-      liveSessionIdentity.invalidate()
-      activeStreamingSessions = [:]
-      activeStreamingModel = nil
-      pendingStreamingModel = nil
-    }
     cancelModelEviction(for: kind)
     let load = modelTasks.removeValue(forKey: kind)
     load?.task.cancel()
@@ -686,160 +630,6 @@ private actor SoniqoBridge {
       waiter.resume()
     }
     return true
-  }
-
-  func startLiveJSON(modelId: String) async -> String {
-    let request = liveSessionIdentity.beginStart()
-
-    let previousKind = activeStreamingModel
-    activeStreamingSessions = [:]
-    activeStreamingModel = nil
-    pendingStreamingModel = nil
-    if let previousKind {
-      markModelIdle(previousKind)
-    }
-
-    do {
-      guard let kind = SpeechModelKind.resolve(modelId) else {
-        throw SoniqoBridgeError.message("Unsupported Soniqo model: \(modelId)")
-      }
-      guard kind.isStreamingCapable else {
-        throw SoniqoBridgeError.message("\(kind.label) does not support realtime transcription.")
-      }
-
-      pendingStreamingModel = kind
-      let model = try await ensureModelLoaded(kind).asStreamingModel()
-      guard liveSessionIdentity.isCurrent(generation: request.generation) else {
-        if activeStreamingModel != kind && pendingStreamingModel != kind {
-          markModelIdle(kind)
-        }
-        return encodeJSON(
-          StatusPayload(
-            running: false,
-            sessionToken: nil,
-            error: "Soniqo live session start was superseded."
-          )
-        )
-      }
-
-      let sessions: [TranscriptSource: StreamingSession] = [
-        .microphone: try model.createSession(),
-        .system: try model.createSession(),
-      ]
-      guard
-        liveSessionIdentity.activate(
-          generation: request.generation,
-          token: request.token
-        )
-      else {
-        return encodeJSON(
-          StatusPayload(
-            running: false,
-            sessionToken: nil,
-            error: "Soniqo live session start was superseded."
-          )
-        )
-      }
-
-      activeStreamingSessions = sessions
-      activeStreamingModel = kind
-      pendingStreamingModel = nil
-      cancelModelEviction(for: kind)
-      return encodeJSON(StatusPayload(running: true, sessionToken: request.token, error: nil))
-    } catch {
-      guard liveSessionIdentity.isCurrent(generation: request.generation) else {
-        return encodeJSON(
-          StatusPayload(
-            running: false,
-            sessionToken: nil,
-            error: "Soniqo live session start was superseded."
-          )
-        )
-      }
-
-      let kind = pendingStreamingModel
-      activeStreamingSessions = [:]
-      activeStreamingModel = nil
-      pendingStreamingModel = nil
-      if let kind {
-        markModelIdle(kind)
-      }
-      let cached = kind.map { $0.filesReady() } ?? false
-      return encodeJSON(
-        StatusPayload(
-          running: false,
-          sessionToken: nil,
-          error: "\(error.localizedDescription) (model_cached=\(cached))"
-        )
-      )
-    }
-  }
-
-  func stopLiveJSON(sessionToken: String) -> String {
-    guard liveSessionIdentity.deactivate(token: sessionToken) else {
-      return encodeJSON(
-        StatusPayload(
-          running: liveSessionIdentity.isActive,
-          sessionToken: nil,
-          error: "Soniqo live session is no longer active."
-        )
-      )
-    }
-
-    let kind = activeStreamingModel
-    activeStreamingSessions = [:]
-    activeStreamingModel = nil
-    if let kind {
-      markModelIdle(kind)
-    }
-    return encodeJSON(StatusPayload(running: false, sessionToken: nil, error: nil))
-  }
-
-  func appendLiveJSON(sessionToken: String, source: String, samplesData: Data) -> String {
-    do {
-      guard liveSessionIdentity.matches(token: sessionToken) else {
-        throw SoniqoBridgeError.message("Soniqo live session is no longer active.")
-      }
-      guard let transcriptSource = TranscriptSource(rawValue: source) else {
-        throw SoniqoBridgeError.message("Unsupported Soniqo transcript source: \(source)")
-      }
-      guard let session = activeStreamingSessions[transcriptSource] else {
-        throw SoniqoBridgeError.message("No active Soniqo transcription session.")
-      }
-
-      let samples = try decodeFloatSamples(from: samplesData)
-      let partials = try session.pushAudio(samples)
-      return encodeLiveAppendJSON(partials: partials, source: transcriptSource.rawValue)
-    } catch {
-      return encodeLiveAppendJSON(
-        partials: [],
-        source: source,
-        error: error.localizedDescription
-      )
-    }
-  }
-
-  func finalizeLiveJSON(sessionToken: String, source: String) -> String {
-    do {
-      guard liveSessionIdentity.matches(token: sessionToken) else {
-        throw SoniqoBridgeError.message("Soniqo live session is no longer active.")
-      }
-      guard let transcriptSource = TranscriptSource(rawValue: source) else {
-        throw SoniqoBridgeError.message("Unsupported Soniqo transcript source: \(source)")
-      }
-      guard let session = activeStreamingSessions[transcriptSource] else {
-        throw SoniqoBridgeError.message("No active Soniqo transcription session.")
-      }
-
-      let partials = try session.finalize()
-      return encodeLiveAppendJSON(partials: partials, source: transcriptSource.rawValue)
-    } catch {
-      return encodeLiveAppendJSON(
-        partials: [],
-        source: source,
-        error: error.localizedDescription
-      )
-    }
   }
 
   func diarizeAudioJSON(modelId: String, samplesData: Data, exactSpeakers: String) async -> String {
@@ -1166,19 +956,19 @@ private actor SoniqoBridge {
     loadedModels[kind] = model
 
     for cachedKind in Array(loadedModels.keys)
-    where cachedKind != kind && cachedKind != activeStreamingModel {
+    where cachedKind != kind {
       cancelModelEviction(for: cachedKind)
       loadedModels[cachedKind] = nil
     }
   }
 
   private func markModelIdle(_ kind: SpeechModelKind) {
-    guard activeStreamingModel != kind, loadedModels[kind] != nil else {
+    guard loadedModels[kind] != nil else {
       return
     }
 
     for cachedKind in Array(loadedModels.keys)
-    where cachedKind != kind && cachedKind != activeStreamingModel {
+    where cachedKind != kind {
       cancelModelEviction(for: cachedKind)
       loadedModels[cachedKind] = nil
     }
@@ -1203,7 +993,7 @@ private actor SoniqoBridge {
   }
 
   private func evictIdleModel(kind: SpeechModelKind, generation: UInt64) {
-    guard modelEvictionGenerations[kind] == generation, activeStreamingModel != kind else {
+    guard modelEvictionGenerations[kind] == generation else {
       return
     }
 
@@ -1231,10 +1021,8 @@ private actor SoniqoBridge {
       state.currentFile = nil
       state.progressPercent = nil
       state.error = nil
-      if activeStreamingModel != kind {
-        cancelModelEviction(for: kind)
-        loadedModels[kind] = nil
-      }
+      cancelModelEviction(for: kind)
+      loadedModels[kind] = nil
     } else if state.localPath.isEmpty {
       state.status = "idle"
     }
@@ -1324,48 +1112,5 @@ public func _soniqo_diarize_audio(
         samplesData: Data(samples.toArray()),
         exactSpeakers: exactSpeakers.toString()
       )
-    })
-}
-
-@_cdecl("_soniqo_live_start")
-public func _soniqo_live_start(modelId: SRString) -> SRString {
-  SRString(
-    waitForValue {
-      await SoniqoBridge.shared.startLiveJSON(modelId: modelId.toString())
-    })
-}
-
-@_cdecl("_soniqo_live_append")
-public func _soniqo_live_append(
-  sessionToken: SRString,
-  source: SRString,
-  samples: SRData
-) -> SRString {
-  SRString(
-    waitForValue {
-      await SoniqoBridge.shared.appendLiveJSON(
-        sessionToken: sessionToken.toString(),
-        source: source.toString(),
-        samplesData: Data(samples.toArray())
-      )
-    })
-}
-
-@_cdecl("_soniqo_live_finalize")
-public func _soniqo_live_finalize(sessionToken: SRString, source: SRString) -> SRString {
-  SRString(
-    waitForValue {
-      await SoniqoBridge.shared.finalizeLiveJSON(
-        sessionToken: sessionToken.toString(),
-        source: source.toString()
-      )
-    })
-}
-
-@_cdecl("_soniqo_live_stop")
-public func _soniqo_live_stop(sessionToken: SRString) -> SRString {
-  SRString(
-    waitForValue {
-      await SoniqoBridge.shared.stopLiveJSON(sessionToken: sessionToken.toString())
     })
 }

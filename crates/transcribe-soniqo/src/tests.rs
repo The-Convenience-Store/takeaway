@@ -1,5 +1,3 @@
-use speech_interface::stream;
-
 use super::*;
 use crate::responses::SYNTHETIC_BATCH_WORD_SECONDS;
 
@@ -51,15 +49,6 @@ fn language_support_per_model() {
     assert!(SoniqoModel::Omnilingual.supports_language(&french));
     assert!(SoniqoModel::Qwen3Small.supports_language(&french));
     assert!(SoniqoModel::Qwen3Large.supports_language(&french));
-}
-
-#[test]
-fn live_support_is_gated_by_platform() {
-    assert_eq!(
-        SoniqoModel::ParakeetStreaming.supports_live_on_current_platform(),
-        cfg!(all(target_os = "macos", target_arch = "aarch64")),
-    );
-    assert!(!SoniqoModel::ParakeetBatch.supports_live_on_current_platform());
 }
 
 #[test]
@@ -311,20 +300,4 @@ fn batch_response_aligns_words_to_diarized_speech() {
     assert!(words[3].start >= 6.0);
     assert_eq!(response.metadata["timing_source"], "diarized_speech");
     assert!(response.metadata.get("synthetic_chunks").is_none());
-}
-
-#[test]
-fn live_response_keeps_source_channel() {
-    let partial = LivePartial {
-        source: "system".to_string(),
-        text: "hello".to_string(),
-        is_final: true,
-    };
-
-    let response = partial.into_stream_response(SoniqoModel::ParakeetStreaming, 0.0, 0.5);
-    let stream::StreamResponse::TranscriptResponse { channel_index, .. } = response else {
-        panic!("expected transcript response");
-    };
-
-    assert_eq!(channel_index, vec![1, 2]);
 }

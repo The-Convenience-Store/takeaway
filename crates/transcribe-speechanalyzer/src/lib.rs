@@ -54,16 +54,8 @@ impl AppleSpeechModel {
         0
     }
 
-    pub const fn supports_live(self) -> bool {
-        true
-    }
-
     pub fn is_available_on_current_platform(self) -> bool {
         cfg!(target_os = "macos") && availability().is_ok_and(|value| value.status == "available")
-    }
-
-    pub fn supports_live_on_current_platform(self) -> bool {
-        self.is_available_on_current_platform()
     }
 
     pub const fn batch_model(self) -> Self {
@@ -79,19 +71,6 @@ impl AppleSpeechModel {
         };
 
         preferred
-            .iter()
-            .any(|locale| locale_matches(locale, &requested))
-    }
-
-    /// Whether Apple Speech can transcribe the language at all, ignoring System Settings.
-    /// Distinguishes "add it in System Settings" from "pick another model".
-    pub fn can_transcribe_language(self, language: &takeaway_language::Language) -> bool {
-        let requested = language.bcp47_code();
-        let Ok(supported) = supported_locales() else {
-            return false;
-        };
-
-        supported
             .iter()
             .any(|locale| locale_matches(locale, &requested))
     }
@@ -166,94 +145,6 @@ pub struct FileTranscript {
     pub duration_seconds: f64,
     #[serde(default)]
     pub words: Vec<Word>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TranscriptSource {
-    Microphone,
-    System,
-}
-
-impl TranscriptSource {
-    #[cfg(target_os = "macos")]
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::Microphone => "microphone",
-            Self::System => "system",
-        }
-    }
-
-    pub const fn channel_index(self) -> i32 {
-        match self {
-            Self::Microphone => 0,
-            Self::System => 1,
-        }
-    }
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LivePartial {
-    pub source: String,
-    pub text: String,
-    pub is_final: bool,
-    pub start: f64,
-    pub end: f64,
-    #[serde(default)]
-    pub words: Vec<Word>,
-}
-
-impl LivePartial {
-    pub fn source(&self) -> TranscriptSource {
-        match self.source.as_str() {
-            "system" => TranscriptSource::System,
-            _ => TranscriptSource::Microphone,
-        }
-    }
-
-    pub fn into_stream_response(self) -> stream::StreamResponse {
-        let source = self.source();
-        let channel_index = vec![source.channel_index(), 2];
-        let start = self.start.max(0.0);
-        let duration = (self.end - self.start).max(MIN_SYNTHETIC_DURATION_SECONDS);
-        let text = normalize_transcript_text(&self.text);
-        let is_final = self.is_final;
-
-        let words = if self.words.is_empty() {
-            stream_words_from_text(&text, start, duration)
-        } else {
-            self.words
-                .into_iter()
-                .map(|word| stream::Word {
-                    word: word.text.clone(),
-                    start: word.start,
-                    end: word.end.max(word.start + MIN_SYNTHETIC_DURATION_SECONDS),
-                    confidence: word.confidence.unwrap_or(1.0),
-                    speaker: None,
-                    punctuated_word: Some(word.text),
-                    language: None,
-                })
-                .collect()
-        };
-
-        stream::StreamResponse::TranscriptResponse {
-            start,
-            duration,
-            is_final,
-            speech_final: is_final,
-            from_finalize: false,
-            channel: stream::Channel {
-                alternatives: vec![stream::Alternatives {
-                    transcript: text,
-                    words,
-                    confidence: 1.0,
-                    languages: vec![],
-                }],
-            },
-            metadata: metadata(),
-            channel_index,
-        }
-    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -420,43 +311,6 @@ pub fn transcribe_file(path: impl AsRef<Path>, locale: &str) -> Result<FileTrans
     result
 }
 
-pub struct LiveTranscriptionSession {
-    stopped: bool,
-}
-
-impl LiveTranscriptionSession {
-    pub fn start(locale: &str) -> Result<Self> {
-        ensure_available()?;
-        platform::live_start(locale)?;
-        Ok(Self { stopped: false })
-    }
-
-    pub fn append(
-        &mut self,
-        source: TranscriptSource,
-        samples: &[f32],
-    ) -> Result<Vec<LivePartial>> {
-        platform::live_append(source, samples)
-    }
-
-    pub fn finalize(&mut self, source: TranscriptSource) -> Result<Vec<LivePartial>> {
-        platform::live_finalize(source)
-    }
-
-    pub fn stop(mut self) -> Result<()> {
-        self.stopped = true;
-        platform::live_stop()
-    }
-}
-
-impl Drop for LiveTranscriptionSession {
-    fn drop(&mut self) {
-        if !self.stopped {
-            let _ = platform::live_stop();
-        }
-    }
-}
-
 pub fn batch_response_from_transcripts(channels: Vec<FileTranscript>) -> batch::Response {
     let channels = if channels.is_empty() {
         vec![FileTranscript {
@@ -531,39 +385,6 @@ fn metadata_json(duration_seconds: f64, channels: u32) -> serde_json::Value {
     value
 }
 
-fn stream_words_from_text(text: &str, start: f64, duration: f64) -> Vec<stream::Word> {
-    let word_strs = split_words(text);
-    let count = word_strs.len();
-
-    if count == 0 {
-        return Vec::new();
-    }
-
-    word_strs
-        .into_iter()
-        .enumerate()
-        .map(|(index, word)| {
-            let word_start = start + (index as f64 / count as f64) * duration;
-            let word_end = if index + 1 == count {
-                (start + duration - MIN_SYNTHETIC_DURATION_SECONDS)
-                    .max(word_start + MIN_SYNTHETIC_DURATION_SECONDS)
-            } else {
-                start + ((index + 1) as f64 / count as f64) * duration
-            };
-
-            stream::Word {
-                word: word.to_string(),
-                start: word_start,
-                end: word_end,
-                confidence: 1.0,
-                speaker: None,
-                punctuated_word: Some(word.to_string()),
-                language: None,
-            }
-        })
-        .collect()
-}
-
 fn split_words(text: &str) -> Vec<&str> {
     text.split_whitespace()
         .filter(|word| !word.is_empty())
@@ -591,11 +412,6 @@ mod platform {
         audio_path: &SRString,
         locale: &SRString
     ) -> SRString);
-    swift!(fn _apple_speech_live_start(locale: &SRString) -> SRString);
-    swift!(fn _apple_speech_live_append(source: &SRString, samples: &SRData) -> SRString);
-    swift!(fn _apple_speech_live_finalize(source: &SRString) -> SRString);
-    swift!(fn _apple_speech_live_stop() -> SRString);
-
     #[derive(serde::Deserialize)]
     struct LocalesPayload {
         locales: Vec<String>,
@@ -609,18 +425,6 @@ mod platform {
         duration_seconds: f64,
         #[serde(default)]
         words: Vec<Word>,
-        error: Option<String>,
-    }
-
-    #[derive(serde::Deserialize)]
-    struct LiveAppendPayload {
-        partials: Vec<LivePartial>,
-        error: Option<String>,
-    }
-
-    #[derive(serde::Deserialize)]
-    struct StatusPayload {
-        running: bool,
         error: Option<String>,
     }
 
@@ -715,58 +519,6 @@ mod platform {
         })
     }
 
-    pub(super) fn live_start(locale: &str) -> Result<()> {
-        let locale = SRString::from(locale);
-        let payload = unsafe { _apple_speech_live_start(&locale) };
-        let result: StatusPayload = serde_json::from_str(payload.as_str())?;
-
-        if result.running {
-            Ok(())
-        } else {
-            Err(Error::Bridge(result.error.unwrap_or_else(|| {
-                "failed to start Apple Speech live session".to_string()
-            })))
-        }
-    }
-
-    pub(super) fn live_append(
-        source: TranscriptSource,
-        samples: &[f32],
-    ) -> Result<Vec<LivePartial>> {
-        let source = SRString::from(source.as_str());
-        let samples = floats_to_sr_data(samples);
-        let payload = unsafe { _apple_speech_live_append(&source, &samples) };
-        let result: LiveAppendPayload = serde_json::from_str(payload.as_str())?;
-
-        if let Some(error) = result.error {
-            return Err(Error::Bridge(error));
-        }
-
-        Ok(result.partials)
-    }
-
-    pub(super) fn live_finalize(source: TranscriptSource) -> Result<Vec<LivePartial>> {
-        let source = SRString::from(source.as_str());
-        let payload = unsafe { _apple_speech_live_finalize(&source) };
-        let result: LiveAppendPayload = serde_json::from_str(payload.as_str())?;
-
-        if let Some(error) = result.error {
-            return Err(Error::Bridge(error));
-        }
-
-        Ok(result.partials)
-    }
-
-    pub(super) fn live_stop() -> Result<()> {
-        let payload = unsafe { _apple_speech_live_stop() };
-        let result: StatusPayload = serde_json::from_str(payload.as_str())?;
-
-        match result.error {
-            Some(error) => Err(Error::Bridge(error)),
-            None => Ok(()),
-        }
-    }
-
     fn floats_to_sr_data(samples: &[f32]) -> SRData {
         let bytes = samples
             .iter()
@@ -814,25 +566,6 @@ mod platform {
 
     pub(super) fn transcribe_file(_path: &Path, _locale: &str) -> Result<FileTranscript> {
         Err(Error::UnsupportedPlatform)
-    }
-
-    pub(super) fn live_start(_locale: &str) -> Result<()> {
-        Err(Error::UnsupportedPlatform)
-    }
-
-    pub(super) fn live_append(
-        _source: TranscriptSource,
-        _samples: &[f32],
-    ) -> Result<Vec<LivePartial>> {
-        Err(Error::UnsupportedPlatform)
-    }
-
-    pub(super) fn live_finalize(_source: TranscriptSource) -> Result<Vec<LivePartial>> {
-        Err(Error::UnsupportedPlatform)
-    }
-
-    pub(super) fn live_stop() -> Result<()> {
-        Ok(())
     }
 }
 

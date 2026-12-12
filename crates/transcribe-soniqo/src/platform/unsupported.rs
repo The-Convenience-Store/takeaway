@@ -1,9 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use crate::{
-    DiarizationSegment, Error, FileTranscript, LivePartial, ModelDownloadState, Result,
-    SoniqoModel, TranscriptSource,
-};
+use crate::{DiarizationSegment, Error, FileTranscript, ModelDownloadState, Result, SoniqoModel};
 
 pub(crate) fn model_cache_dir(_model: SoniqoModel) -> Result<PathBuf> {
     Err(Error::UnsupportedPlatform)
@@ -39,27 +36,4 @@ pub(crate) fn diarize_samples(
     _exact_speakers: usize,
 ) -> Result<Vec<DiarizationSegment>> {
     Err(Error::UnsupportedPlatform)
-}
-
-pub(crate) fn live_start(_model: SoniqoModel) -> Result<String> {
-    Err(Error::UnsupportedPlatform)
-}
-
-pub(crate) fn live_append(
-    _session_token: &str,
-    _source: TranscriptSource,
-    _samples: &[f32],
-) -> Result<Vec<LivePartial>> {
-    Err(Error::UnsupportedPlatform)
-}
-
-pub(crate) fn live_finalize(
-    _session_token: &str,
-    _source: TranscriptSource,
-) -> Result<Vec<LivePartial>> {
-    Err(Error::UnsupportedPlatform)
-}
-
-pub(crate) fn live_stop(_session_token: &str) -> Result<()> {
-    Ok(())
 }

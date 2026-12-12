@@ -75,7 +75,7 @@ impl SoniqoModel {
         Self::Qwen3Large,
     ];
 
-    const SELECTABLE: &'static [Self] = &[Self::ParakeetStreaming, Self::ParakeetBatch];
+    const SELECTABLE: &'static [Self] = &[Self::ParakeetBatch];
 
     pub const fn all() -> &'static [Self] {
         Self::ALL
@@ -137,20 +137,12 @@ impl SoniqoModel {
         }
     }
 
-    pub const fn supports_live(self) -> bool {
-        matches!(self, Self::ParakeetStreaming)
-    }
-
     pub const fn is_available_on_current_platform(self) -> bool {
         cfg!(all(target_os = "macos", target_arch = "aarch64")) && !self.requires_macos_15()
     }
 
     pub(crate) const fn requires_macos_15(self) -> bool {
         matches!(self, Self::Qwen3Small | Self::Qwen3Large)
-    }
-
-    pub const fn supports_live_on_current_platform(self) -> bool {
-        self.supports_live() && self.is_available_on_current_platform()
     }
 
     pub const fn batch_model(self) -> Self {

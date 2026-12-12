@@ -14,12 +14,7 @@ private enum SpeechAnalyzerBridgeError: LocalizedError {
   }
 }
 
-private let liveSampleRate = 16_000.0
-
-private enum TranscriptSource: String, Codable, CaseIterable {
-  case microphone
-  case system
-}
+private let inputSampleRate = 16_000.0
 
 private struct AvailabilityPayload: Codable {
   var status: String
@@ -39,30 +34,11 @@ private struct DownloadStatePayload: Codable {
   var error: String?
 }
 
-private struct StatusPayload: Codable {
-  var running: Bool
-  var error: String?
-}
-
 private struct WordPayload: Codable {
   var text: String
   var start: Double
   var end: Double
   var confidence: Double?
-}
-
-private struct LivePartialPayload: Codable {
-  var source: String
-  var text: String
-  var isFinal: Bool
-  var start: Double
-  var end: Double
-  var words: [WordPayload]
-}
-
-private struct LiveAppendPayload: Codable {
-  var partials: [LivePartialPayload]
-  var error: String?
 }
 
 private struct FileTranscriptionPayload: Codable {
@@ -271,21 +247,7 @@ private func words(from text: AttributedString) -> [WordPayload] {
 }
 
 @available(macOS 26.0, *)
-private func partial(from result: SpeechTranscriber.Result, source: TranscriptSource)
-  -> LivePartialPayload
-{
-  LivePartialPayload(
-    source: source.rawValue,
-    text: String(result.text.characters),
-    isFinal: result.isFinal,
-    start: result.range.start.seconds,
-    end: (result.range.start + result.range.duration).seconds,
-    words: result.isFinal ? words(from: result.text) : []
-  )
-}
-
-@available(macOS 26.0, *)
-private final class LiveSession {
+private final class AnalyzerSession {
   let analyzer: SpeechAnalyzer
   let continuation: AsyncStream<AnalyzerInput>.Continuation
   let analyzerFormat: AVAudioFormat
@@ -351,13 +313,8 @@ private final class LiveSession {
 private actor SpeechAnalyzerBridge {
   static let shared = SpeechAnalyzerBridge()
 
-  private var pending: [TranscriptSource: [LivePartialPayload]] = [:]
   private var downloadStates: [String: DownloadStatePayload] = [:]
   private var downloadTasks: [String: Task<Void, Never>] = [:]
-
-  // Sessions are only reachable behind a macOS 26 availability check; `Any` keeps the
-  // stored-property type off the older deployment target.
-  private var sessions: [TranscriptSource: Any] = [:]
 
   // MARK: Availability
 
@@ -524,82 +481,6 @@ private actor SpeechAnalyzerBridge {
         status: "idle", currentFile: nil, progressPercent: nil, localPath: "", error: nil)
   }
 
-  // MARK: Live transcription
-
-  func startLiveJSON(locale identifier: String) async -> String {
-    guard #available(macOS 26.0, *) else {
-      return encodeJSON(
-        StatusPayload(running: false, error: "Apple Speech requires macOS 26 or newer."))
-    }
-
-    await teardownSessions()
-
-    do {
-      let locale = try await resolveLocale(identifier)
-      for source in TranscriptSource.allCases {
-        sessions[source] = try await makeSession(locale: locale, source: source)
-        pending[source] = []
-      }
-      return encodeJSON(StatusPayload(running: true, error: nil))
-    } catch {
-      await teardownSessions()
-      return encodeJSON(StatusPayload(running: false, error: error.localizedDescription))
-    }
-  }
-
-  @available(macOS 26.0, *)
-  private func makeSession(locale: Locale, source: TranscriptSource) async throws -> LiveSession {
-    let transcriber = makeTranscriber(locale: locale)
-    try await ensureAssetsInstalled(locale: locale, transcriber: transcriber)
-
-    guard
-      let analyzerFormat = await SpeechAnalyzer.bestAvailableAudioFormat(
-        compatibleWith: [transcriber])
-    else {
-      throw SpeechAnalyzerBridgeError.message("No compatible Apple Speech audio format.")
-    }
-
-    guard
-      let sourceFormat = AVAudioFormat(
-        commonFormat: .pcmFormatFloat32, sampleRate: liveSampleRate, channels: 1, interleaved: false
-      )
-    else {
-      throw SpeechAnalyzerBridgeError.message("Failed to build Apple Speech input format.")
-    }
-
-    let converter =
-      sourceFormat.isEqual(analyzerFormat)
-      ? nil : AVAudioConverter(from: sourceFormat, to: analyzerFormat)
-    if converter == nil && !sourceFormat.isEqual(analyzerFormat) {
-      throw SpeechAnalyzerBridgeError.message("Failed to build Apple Speech audio converter.")
-    }
-
-    let analyzer = SpeechAnalyzer(modules: [transcriber])
-    let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
-    let session = LiveSession(
-      analyzer: analyzer,
-      continuation: continuation,
-      analyzerFormat: analyzerFormat,
-      sourceFormat: sourceFormat,
-      converter: converter
-    )
-
-    session.collector = Task.detached(priority: .userInitiated) {
-      do {
-        for try await result in transcriber.results {
-          await SpeechAnalyzerBridge.shared.collect(
-            partial(from: result, source: source), for: source)
-        }
-      } catch {
-        await SpeechAnalyzerBridge.shared.collectError(
-          error.localizedDescription, for: source)
-      }
-    }
-
-    try await analyzer.start(inputSequence: stream)
-    return session
-  }
-
   @available(macOS 26.0, *)
   private func ensureAssetsInstalled(locale: Locale, transcriber: SpeechTranscriber) async throws {
     try await reserveSupportedLocale(locale)
@@ -612,108 +493,6 @@ private actor SpeechAnalyzerBridge {
       throw SpeechAnalyzerBridgeError.message(
         "Apple Speech assets for \(locale.identifier(.bcp47)) are not installed yet.")
     }
-  }
-
-  private func collect(_ payload: LivePartialPayload, for source: TranscriptSource) {
-    pending[source, default: []].append(payload)
-  }
-
-  private func collectError(_ message: String, for source: TranscriptSource) {
-    tracingErrors[source] = message
-  }
-
-  private var tracingErrors: [TranscriptSource: String] = [:]
-
-  func appendLiveJSON(source rawSource: String, samplesData: Data) async -> String {
-    guard #available(macOS 26.0, *) else {
-      return encodeJSON(
-        LiveAppendPayload(partials: [], error: "Apple Speech requires macOS 26 or newer."))
-    }
-
-    do {
-      guard let source = TranscriptSource(rawValue: rawSource) else {
-        throw SpeechAnalyzerBridgeError.message(
-          "Unsupported Apple Speech transcript source: \(rawSource)")
-      }
-      guard let session = sessions[source] as? LiveSession else {
-        throw SpeechAnalyzerBridgeError.message("No active Apple Speech transcription session.")
-      }
-      if let message = tracingErrors[source] {
-        tracingErrors[source] = nil
-        throw SpeechAnalyzerBridgeError.message(message)
-      }
-
-      let samples = try decodeFloatSamples(from: samplesData)
-      if let buffer = session.buffer(for: samples) {
-        session.continuation.yield(AnalyzerInput(buffer: buffer))
-      }
-
-      return encodeJSON(LiveAppendPayload(partials: drain(source), error: nil))
-    } catch {
-      return encodeJSON(LiveAppendPayload(partials: [], error: error.localizedDescription))
-    }
-  }
-
-  func finalizeLiveJSON(source rawSource: String) async -> String {
-    guard #available(macOS 26.0, *) else {
-      return encodeJSON(
-        LiveAppendPayload(partials: [], error: "Apple Speech requires macOS 26 or newer."))
-    }
-
-    do {
-      guard let source = TranscriptSource(rawValue: rawSource) else {
-        throw SpeechAnalyzerBridgeError.message(
-          "Unsupported Apple Speech transcript source: \(rawSource)")
-      }
-      guard let session = sessions[source] as? LiveSession else {
-        throw SpeechAnalyzerBridgeError.message("No active Apple Speech transcription session.")
-      }
-
-      if !session.finished {
-        session.finished = true
-        session.continuation.finish()
-        try await session.analyzer.finalizeAndFinishThroughEndOfInput()
-        await session.collector?.value
-      }
-
-      return encodeJSON(LiveAppendPayload(partials: drain(source), error: nil))
-    } catch {
-      return encodeJSON(LiveAppendPayload(partials: [], error: error.localizedDescription))
-    }
-  }
-
-  func stopLiveJSON() async -> String {
-    await teardownSessions()
-    return encodeJSON(StatusPayload(running: false, error: nil))
-  }
-
-  private func drain(_ source: TranscriptSource) -> [LivePartialPayload] {
-    let partials = pending[source] ?? []
-    pending[source] = []
-    return partials
-  }
-
-  private func teardownSessions() async {
-    guard #available(macOS 26.0, *) else {
-      sessions = [:]
-      pending = [:]
-      tracingErrors = [:]
-      return
-    }
-
-    for value in sessions.values {
-      guard let session = value as? LiveSession else { continue }
-      if !session.finished {
-        session.finished = true
-        session.continuation.finish()
-        await session.analyzer.cancelAndFinishNow()
-      }
-      session.collector?.cancel()
-    }
-
-    sessions = [:]
-    pending = [:]
-    tracingErrors = [:]
   }
 
   // MARK: File transcription
@@ -730,7 +509,7 @@ private actor SpeechAnalyzerBridge {
 
     do {
       let samples = try decodeFloatSamples(from: samplesData)
-      let duration = Double(samples.count) / liveSampleRate
+      let duration = Double(samples.count) / inputSampleRate
 
       guard !samples.isEmpty else {
         return encodeJSON(
@@ -745,7 +524,7 @@ private actor SpeechAnalyzerBridge {
         let analyzerFormat = await SpeechAnalyzer.bestAvailableAudioFormat(
           compatibleWith: [transcriber]),
         let sourceFormat = AVAudioFormat(
-          commonFormat: .pcmFormatFloat32, sampleRate: liveSampleRate, channels: 1,
+          commonFormat: .pcmFormatFloat32, sampleRate: inputSampleRate, channels: 1,
           interleaved: false)
       else {
         throw SpeechAnalyzerBridgeError.message("No compatible Apple Speech audio format.")
@@ -756,7 +535,7 @@ private actor SpeechAnalyzerBridge {
         ? nil : AVAudioConverter(from: sourceFormat, to: analyzerFormat)
       let analyzer = SpeechAnalyzer(modules: [transcriber])
       let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
-      let session = LiveSession(
+      let session = AnalyzerSession(
         analyzer: analyzer,
         continuation: continuation,
         analyzerFormat: analyzerFormat,
@@ -909,30 +688,4 @@ public func _appleSpeechTranscribeAudioFile(audioPath: SRString, locale: SRStrin
       await SpeechAnalyzerBridge.shared.transcribeFileJSON(
         audioPath: audioPath.toString(), locale: locale.toString())
     })
-}
-
-@_cdecl("_apple_speech_live_start")
-public func _appleSpeechLiveStart(locale: SRString) -> SRString {
-  SRString(
-    waitForValue { await SpeechAnalyzerBridge.shared.startLiveJSON(locale: locale.toString()) })
-}
-
-@_cdecl("_apple_speech_live_append")
-public func _appleSpeechLiveAppend(source: SRString, samples: SRData) -> SRString {
-  SRString(
-    waitForValue {
-      await SpeechAnalyzerBridge.shared.appendLiveJSON(
-        source: source.toString(), samplesData: Data(samples.toArray()))
-    })
-}
-
-@_cdecl("_apple_speech_live_finalize")
-public func _appleSpeechLiveFinalize(source: SRString) -> SRString {
-  SRString(
-    waitForValue { await SpeechAnalyzerBridge.shared.finalizeLiveJSON(source: source.toString()) })
-}
-
-@_cdecl("_apple_speech_live_stop")
-public func _appleSpeechLiveStop() -> SRString {
-  SRString(waitForValue { await SpeechAnalyzerBridge.shared.stopLiveJSON() })
 }
