@@ -15,12 +15,12 @@ order: MIT, Apache-2.0, BSD-3-Clause, BSD-2-Clause, ISC, Zlib, 0BSD, MIT-0, Unli
 
 | Licence | Rust crates | Swift packages |
 | --- | --- | --- |
-| MIT | 836 | 6 |
-| Apache-2.0 | 68 | 34 |
+| MIT | 828 | 6 |
+| Apache-2.0 | 66 | 34 |
 | Unicode-3.0 | 58 | 0 |
 | MPL-2.0 | 17 | 0 |
 | BSD-3-Clause | 14 | 0 |
-| BSD-2-Clause | 8 | 0 |
+| BSD-2-Clause | 7 | 0 |
 | Zlib | 4 | 0 |
 | 0BSD | 2 | 0 |
 | Apache-2.0 AND ISC | 2 | 0 |
@@ -36,7 +36,7 @@ order: MIT, Apache-2.0, BSD-3-Clause, BSD-2-Clause, ISC, Zlib, 0BSD, MIT-0, Unli
 
 ## Rust crates
 
-### MIT (836)
+### MIT (828)
 
 ```text
 accesskit 0.24.1 (MIT OR Apache-2.0)
@@ -157,10 +157,6 @@ audioadapter-sample 2.0.0
     Copyright (c) 2025 Henrik Enquist
 av-scenechange 0.14.1
     Copyright (c) 2019 Multimedia and Rust
-axum 0.8.9
-    Copyright (c) 2019 axum Contributors
-axum-core 0.5.6
-    Copyright (c) 2019–2025 axum Contributors
 az 1.3.0 (MIT/Apache-2.0)
     Copyright © 2019–2026 Trevor Spiteri
 backtrace 0.3.76 (MIT OR Apache-2.0)
@@ -491,6 +487,8 @@ equator-macro 0.4.2
     Copyright (c) 2023 sarah
 equivalent 1.0.2 (Apache-2.0 OR MIT)
     Copyright (c) 2016--2023
+erased-serde 0.4.11 (MIT OR Apache-2.0)
+    Copyright the erased-serde authors (David Tolnay), per its manifest
 errno 0.3.14 (MIT OR Apache-2.0)
     Copyright (c) 2014 Chris Wong
 escape8259 0.5.3
@@ -723,8 +721,6 @@ hyper-tls 0.6.0 (MIT/Apache-2.0)
     Copyright (c) 2017 Sean McArthur
 hyper-util 0.1.20
     Copyright (c) 2023-2025 Sean McArthur
-hyperloglogplus 0.4.1
-    Copyright (c) 2020 Anastasios Bakogiannis
 hypher 0.1.7 (MIT OR Apache-2.0)
     Copyright the hypher authors (Laurenz), per its manifest
 iana-time-zone 0.1.65 (MIT OR Apache-2.0)
@@ -840,7 +836,7 @@ log 0.4.29 (MIT OR Apache-2.0)
     Copyright (c) 2014 The Rust Project Developers
 loop9 0.1.5
     © Kornel Lesiński
-lru 0.12.5
+lru 0.16.4
     Copyright (c) 2016 Jerome Froelich
 lru-slab 0.1.2 (MIT OR Apache-2.0 OR Zlib)
     Copyright (c) 2024 The lru-slab Developers
@@ -848,9 +844,7 @@ lyon_geom 1.0.20 (MIT OR Apache-2.0)
     Copyright the lyon_geom authors (Nicolas Silva), per its manifest
 lyon_path 1.0.19 (MIT OR Apache-2.0)
     Copyright the lyon_path authors (Nicolas Silva), per its manifest
-lz4_flex 0.11.6
-    Copyright (c) 2020 Pascal Seitz
-lz4_flex 0.11.7
+lz4_flex 0.13.2
     Copyright (c) 2020 Pascal Seitz
 mach2 0.5.0 (BSD-2-Clause OR MIT OR Apache-2.0)
     Copyright (c) 2019 Nick Fitzgerald, 2021 Yuki Okushi
@@ -920,10 +914,6 @@ ndarray 0.16.1 (MIT OR Apache-2.0)
     Copyright (c) 2015 - 2021 Ulrik Sverdrup "bluss",
 new_debug_unreachable 1.0.6
     Copyright (c) 2015 Jonathan Reem
-nix 0.31.3
-    Copyright (c) 2015 Carl Lerche + nix-rust Authors
-nix 0.31.4
-    Copyright (c) 2015 Carl Lerche + nix-rust Authors
 no_std_io2 0.9.4 (Apache-2.0 OR MIT)
     Copyright (c) 2020-2021 Brendan Molloy <brendan@bbqsrc.net>
 nom 7.1.3
@@ -979,8 +969,6 @@ objc2-avf-audio 0.3.2 (Zlib OR Apache-2.0 OR MIT)
     Copyright the objc2-avf-audio contributors; no copyright line published, see https://github.com/madsmtm/objc2
 objc2-cloud-kit 0.3.2 (Zlib OR Apache-2.0 OR MIT)
     Copyright the objc2-cloud-kit contributors; no copyright line published, see https://github.com/madsmtm/objc2
-objc2-contacts 0.3.2 (Zlib OR Apache-2.0 OR MIT)
-    Copyright the objc2-contacts contributors; no copyright line published, see https://github.com/madsmtm/objc2
 objc2-core-audio 0.3.2 (Zlib OR Apache-2.0 OR MIT)
     Copyright the objc2-core-audio contributors; no copyright line published, see https://github.com/madsmtm/objc2
 objc2-core-audio-types 0.3.2 (Zlib OR Apache-2.0 OR MIT)
@@ -1051,6 +1039,8 @@ oorandom 11.1.5
     Copyright (c) 2019 Simon Heath
 open 5.3.3
     Copyright © `2015` `Sebastian Thiel`
+ordered-float 5.5.1
+    Copyright (c) 2015 Jonathan Reem
 ort 2.0.0-rc.10 (MIT OR Apache-2.0)
     Copyright (c) 2023-2025 pyke.io
     Copyright (c) 2020 Nicolas Bigaouette
@@ -1253,10 +1243,6 @@ rand_core 0.9.5 (MIT OR Apache-2.0)
     copyright assignment is required to contribute to the Rand project.
     Copyright 2018 Developers of the Rand project
     Copyright (c) 2014 The Rust Project Developers
-rand_distr 0.4.3 (MIT OR Apache-2.0)
-    Copyrights in the Rand project are retained by their contributors. No
-    copyright assignment is required to contribute to the Rand project.
-    Copyright 2018 Developers of the Rand project
 rand_distr 0.6.0 (MIT OR Apache-2.0)
     Copyrights in the Rand project are retained by their contributors. No
     copyright assignment is required to contribute to the Rand project.
@@ -1411,8 +1397,6 @@ serde_derive_internals 0.29.1 (MIT OR Apache-2.0)
     Copyright the serde_derive_internals authors (Erick Tryzelaar, David Tolnay), per its manifest
 serde_json 1.0.149 (MIT OR Apache-2.0)
     Copyright the serde_json authors (Erick Tryzelaar, David Tolnay), per its manifest
-serde_path_to_error 0.1.20 (MIT OR Apache-2.0)
-    Copyright the serde_path_to_error authors (David Tolnay), per its manifest
 serde_spanned 0.6.9 (MIT OR Apache-2.0)
     Copyright (c) Individual contributors
 serde_urlencoded 0.7.1 (MIT/Apache-2.0)
@@ -1436,6 +1420,9 @@ sharded-slab 0.1.7
     Copyright (c) 2019 Eliza Weisman
 shellexpand 3.1.2 (MIT/Apache-2.0)
     Copyright (c) 2016 Vladimir Matveev
+shlex 1.3.0 (MIT OR Apache-2.0)
+    Copyright 2015 Nicholas Allegra (comex).
+    Copyright (c) 2015 Nicholas Allegra (comex).
 signal-hook-registry 1.4.8 (MIT OR Apache-2.0)
     Copyright (c) 2017 tokio-jsonrpc developers
 signature 2.2.0 (Apache-2.0 OR MIT)
@@ -1468,10 +1455,6 @@ socket2 0.6.3 (MIT OR Apache-2.0)
     Copyright (c) 2014 Alex Crichton
 socks 0.3.4 (MIT/Apache-2.0)
     Copyright (c) 2015 The rust-socks Developers
-specta 2.0.0-rc.22
-    Copyright the specta authors (Oscar Beaumont), per its manifest
-specta-macros 2.0.0-rc.18
-    Copyright the specta-macros authors (Oscar Beaumont), per its manifest
 spin 0.10.1
     Copyright (c) 2014 Mathijs van de Nes
 spin 0.9.8
@@ -1563,24 +1546,24 @@ system-configuration-sys 0.6.0 (MIT OR Apache-2.0)
     Copyright (c) 2024 Mullvad VPN AB
 taffy 0.15.0
     Copyright the taffy authors (Alice Cecile, Johnathan Kelley, Nico Burns), per its manifest
-tantivy 0.25.0
+tantivy 0.26.2
     Copyright (c) 2018 by the project authors, as listed in the AUTHORS file.
-tantivy-bitpacker 0.9.0
+tantivy-bitpacker 0.10.0
     Copyright the tantivy-bitpacker authors (Paul Masurel), per its manifest
-tantivy-columnar 0.6.0
+tantivy-columnar 0.7.0
     Copyright the tantivy-columnar contributors; no copyright line published, see https://github.com/quickwit-oss/tantivy
-tantivy-common 0.10.0
+tantivy-common 0.11.0
     Copyright the tantivy-common authors (Paul Masurel, Pascal Seitz), per its manifest
 tantivy-fst 0.5.0 (Unlicense/MIT)
     Copyright (c) 2015 Andrew Gallant
     Copyright (c) 2019 Paul Masurel
-tantivy-query-grammar 0.25.0
+tantivy-query-grammar 0.26.0
     Copyright the tantivy-query-grammar authors (Paul Masurel), per its manifest
-tantivy-sstable 0.6.0
+tantivy-sstable 0.7.0
     Copyright the tantivy-sstable contributors; no copyright line published, see https://github.com/quickwit-oss/tantivy
-tantivy-stacker 0.6.0
+tantivy-stacker 0.7.0
     Copyright the tantivy-stacker contributors; no copyright line published, see https://github.com/quickwit-oss/tantivy
-tantivy-tokenizer-api 0.6.0
+tantivy-tokenizer-api 0.7.0
     Copyright the tantivy-tokenizer-api contributors; no copyright line published, see https://github.com/quickwit-oss/tantivy
 tar 0.4.46 (MIT OR Apache-2.0)
     Copyright (c) The tar-rs Project Contributors
@@ -1697,11 +1680,15 @@ two-face 0.4.5 (MIT OR Apache-2.0)
     Copyright (c) 2023-2023 The `two-face` developers (https://github.com/CosmicHorrorDev/two-face).
 typed-arena 2.0.2
     Copyright (c) 2018 The typed-arena developers
-typed-path 0.12.4 (MIT OR Apache-2.0)
-    Copyright the typed-path authors (Chip Senkbeil), per its manifest
+typeid 1.0.3 (MIT OR Apache-2.0)
+    Copyright the typeid authors (David Tolnay), per its manifest
 typenum 1.19.0 (MIT OR Apache-2.0)
     Copyright 2014 Paho Lurie-Gregg
     Copyright (c) 2014 Paho Lurie-Gregg
+typetag 0.2.23 (MIT OR Apache-2.0)
+    Copyright the typetag authors (David Tolnay), per its manifest
+typetag-impl 0.2.23 (MIT OR Apache-2.0)
+    Copyright the typetag-impl authors (David Tolnay), per its manifest
 ucd-trie 0.1.7 (MIT OR Apache-2.0)
     Copyright (c) 2015 Andrew Gallant
 uname 0.1.1 (MIT/Apache-2.0)
@@ -1756,9 +1743,6 @@ ureq-proto 0.6.0 (MIT OR Apache-2.0)
     Copyright 2022 Martin Algesten
 url 2.5.8 (MIT OR Apache-2.0)
     Copyright (c) 2013-2025 The rust-url developers
-urlencoding 2.1.3
-    © 2016 Bertram Truong
-    © 2021 Kornel Lesiński
 usvg 0.45.1 (Apache-2.0 OR MIT)
     Copyright 2017 the Resvg Authors
 usvg 0.46.0 (Apache-2.0 OR MIT)
@@ -1871,8 +1855,6 @@ zeroize 1.8.2 (Apache-2.0 OR MIT)
     Copyright (c) 2018-2021 The RustCrypto Project Developers
 zeroize_derive 1.4.3 (Apache-2.0 OR MIT)
     Copyright (c) 2019-2023 The RustCrypto Project Developers
-zip 9.0.5
-    Copyright (c) 2014 Mathijs van de Nes
 zmij 1.0.21
     Copyright the zmij authors (David Tolnay), per its manifest
 zstd 0.13.3
@@ -1893,7 +1875,7 @@ zune-jpeg 0.5.15 (MIT OR Apache-2.0 OR Zlib)
     Copyright (c) zune-image developers
 ```
 
-### Apache-2.0 (68)
+### Apache-2.0 (66)
 
 ```text
 approx 0.5.1
@@ -1918,6 +1900,8 @@ collections 0.1.0
     Copyright 2022 - 2025 Zed Industries, Inc.
 cpal 0.17.3
     Copyright the cpal contributors; no copyright line published, see https://github.com/RustAudio/cpal
+datasketches 0.2.0
+    Copyright the datasketches contributors; no copyright line published, see https://github.com/apache/datasketches-rust
 debugid 0.8.0
     Copyright the debugid authors (Sentry), per its manifest
 derive_refineable 0.1.0
@@ -1968,8 +1952,6 @@ moxcms 0.8.1 (BSD-3-Clause OR Apache-2.0)
     Copyright (c) Radzivon Bartoshyk. All rights reserved.
 opentelemetry 0.32.0
     Copyright the opentelemetry contributors; no copyright line published, see https://github.com/open-telemetry/opentelemetry-rust/tree/main/opentelemetry
-opentelemetry_sdk 0.32.1
-    Copyright the opentelemetry_sdk contributors; no copyright line published, see https://github.com/open-telemetry/opentelemetry-rust/tree/main/opentelemetry-sdk
 pxfm 0.1.29 (BSD-3-Clause OR Apache-2.0)
     Copyright 2024 Radzivon Bartoshyk
     Copyright (c) Radzivon Bartoshyk. All rights reserved.
@@ -1991,9 +1973,7 @@ ryu 1.0.23 (Apache-2.0 OR BSL-1.0)
     Copyright the ryu authors (David Tolnay), per its manifest
 scheduler 0.1.0
     Copyright 2022 - 2025 Zed Industries, Inc.
-sketches-ddsketch 0.3.1
-    Copyright [2019] [Mike Heffner]
-sketches-ddsketch 0.3.2
+sketches-ddsketch 0.4.2
     Copyright [2019] [Mike Heffner]
 sum_tree 0.1.0
     Copyright 2022 - 2025 Zed Industries, Inc.
@@ -2036,8 +2016,6 @@ unicode-general-category 1.1.0
     Copyright the unicode-general-category authors (YesLogic Pty. Ltd.), per its manifest
 xcap 0.9.6
     Copyright 2024 nashaofu
-zopfli 0.8.3
-    Copyright 2011 Google Inc.
 ztracing 0.1.0
     Copyright 2022 - 2025 Zed Industries, Inc.
 ztracing_macro 0.1.0
@@ -2247,15 +2225,13 @@ vorbis_rs 0.5.5
     Copyright the vorbis_rs authors (Alejandro González), per its manifest
 ```
 
-### BSD-2-Clause (8)
+### BSD-2-Clause (7)
 
 ```text
 arrayref 0.3.9
     Copyright (c) 2015 David Roundy <roundyd@physics.oregonstate.edu>
 av1-grain 0.2.5
     Copyright (c) 2022-2022, the rav1e contributors
-Inflector 0.11.4
-    Copyright the Inflector authors (Josh Teeter), per its manifest
 kamadak-exif 0.6.1
     Copyright (c) 2016-2023 KAMADA Ken'ichi.
 mutate_once 0.1.2
@@ -5274,7 +5250,7 @@ https://datatracker.ietf.org/ipr/1526/
 
 ### rand 0.10.1: COPYRIGHT
 
-Same text in: `rand 0.8.6: COPYRIGHT`; `rand 0.9.4: COPYRIGHT`; `rand_chacha 0.3.1: COPYRIGHT`; `rand_chacha 0.9.0: COPYRIGHT`; `rand_core 0.6.4: COPYRIGHT`; `rand_core 0.9.5: COPYRIGHT`; `rand_distr 0.4.3: COPYRIGHT`; `rand_distr 0.6.0: COPYRIGHT`; `rand_pcg 0.10.2: COPYRIGHT`; `rand_xorshift 0.5.0: COPYRIGHT`.
+Same text in: `rand 0.8.6: COPYRIGHT`; `rand 0.9.4: COPYRIGHT`; `rand_chacha 0.3.1: COPYRIGHT`; `rand_chacha 0.9.0: COPYRIGHT`; `rand_core 0.6.4: COPYRIGHT`; `rand_core 0.9.5: COPYRIGHT`; `rand_distr 0.6.0: COPYRIGHT`; `rand_pcg 0.10.2: COPYRIGHT`; `rand_xorshift 0.5.0: COPYRIGHT`.
 
 ```text
 Copyrights in the Rand project are retained by their contributors. No
