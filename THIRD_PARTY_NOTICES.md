@@ -72,12 +72,9 @@ own licence.
 
 | Model | Downloaded from | Licence and attribution |
 | --- | --- | --- |
-| Llama 3.2 3B Instruct, Q4_K_M GGUF, for on-device summaries | [lmstudio-community/Llama-3.2-3B-Instruct-GGUF](https://huggingface.co/lmstudio-community/Llama-3.2-3B-Instruct-GGUF), a quantised conversion of [meta-llama/Llama-3.2-3B-Instruct](https://huggingface.co/meta-llama/Llama-3.2-3B-Instruct) | Built with Llama. Llama 3.2 is licensed under the Llama 3.2 Community License, Copyright © Meta Platforms, Inc. All Rights Reserved. Use is subject to the [Llama 3.2 Community License](https://www.llama.com/llama3_2/license/) and the [Acceptable Use Policy](https://www.llama.com/llama3_2/use-policy/). |
 | Parakeet TDT 0.6B v3, Core ML INT8 ("Parakeet Batch") | [aufklarer/Parakeet-TDT-v3-CoreML-INT8-30s](https://huggingface.co/aufklarer/Parakeet-TDT-v3-CoreML-INT8-30s), a third-party conversion of [nvidia/parakeet-tdt-0.6b-v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) | Parakeet TDT 0.6B v3 by NVIDIA, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Converted to Core ML and quantised to INT8 by a third party; Takeaway makes no further changes. The conversion repository's own licence is unverified. |
-| Parakeet EOU 120M, Core ML INT8 ("Parakeet Streaming") | [aufklarer/Parakeet-EOU-120M-CoreML-INT8](https://huggingface.co/aufklarer/Parakeet-EOU-120M-CoreML-INT8), a third-party conversion of NVIDIA's Parakeet realtime EOU 120M model | Licensed by NVIDIA Corporation under the [NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/). The conversion repository's own licence is unverified. |
 | Omnilingual ASR CTC 300M, Core ML INT8 | [aufklarer/Omnilingual-ASR-CTC-300M-CoreML-INT8-10s](https://huggingface.co/aufklarer/Omnilingual-ASR-CTC-300M-CoreML-INT8-10s), a third-party conversion of Meta's Omnilingual ASR | Believed Apache-2.0. Unverified. |
 | Qwen3-ASR 0.6B (MLX 4-bit) and 1.7B (MLX 8-bit) | [aufklarer/Qwen3-ASR-0.6B-MLX-4bit](https://huggingface.co/aufklarer/Qwen3-ASR-0.6B-MLX-4bit) and [aufklarer/Qwen3-ASR-1.7B-MLX-8bit](https://huggingface.co/aufklarer/Qwen3-ASR-1.7B-MLX-8bit), third-party conversions of Alibaba's Qwen3-ASR | Believed Apache-2.0. Unverified. |
-| Whisper, ggml q8_0 (tiny, base, small, their English-only versions, and large-v3-turbo) | [ggerganov/whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp) | MIT. Whisper weights Copyright (c) 2022 OpenAI; ggml conversions by the whisper.cpp project, MIT. |
 
 ## Brand marks
 
@@ -88,18 +85,12 @@ show.
 
 | File | Shows | Likely source |
 | --- | --- | --- |
-| `apps/desktop-gpui/assets/product/brands/alebex-icon.svg` | Alebex | Drawn in this repository (a letter "A" on a tile); not a third-party file |
-| `apps/desktop-gpui/assets/product/brands/apple-reminders.png` | Apple Reminders | Source not recorded (raster with Adobe XMP metadata) |
 | `apps/desktop-gpui/assets/product/brands/aquavoice-black.png` | Aqua Voice | Source not recorded |
 | `apps/desktop-gpui/assets/product/brands/cartesia-mark.svg` | Cartesia | Source not recorded |
 | `apps/desktop-gpui/assets/product/brands/deepgram-mark.svg` | Deepgram | Likely [Simple Icons](https://simpleicons.org/) (CC0 1.0); its 24-pixel `role="img"` and `<title>` format |
 | `apps/desktop-gpui/assets/product/brands/github-icon.svg` | GitHub | Source not recorded |
 | `apps/desktop-gpui/assets/product/brands/gladia-mark.svg` | Gladia | Source not recorded |
-| `apps/desktop-gpui/assets/product/brands/gradium-icon.svg` | Gradium | Source not recorded |
-| `apps/desktop-gpui/assets/product/brands/inworld-icon.png` | Inworld | Source not recorded |
 | `apps/desktop-gpui/assets/product/brands/model-icons/meta-logo.svg` | Meta | Likely Wikimedia Commons; the file says "Graphic created by Detmar Owen" |
-| `apps/desktop-gpui/assets/product/brands/modulate-icon.png` | Modulate | Source not recorded |
-| `apps/desktop-gpui/assets/product/brands/nari-icon.png` | Nari Labs | Source not recorded |
 | `apps/desktop-gpui/assets/product/brands/pyannote-logo-black.png` | pyannote | Source not recorded |
 | `apps/desktop-gpui/assets/product/brands/revai-mark.svg` | Rev AI | Source not recorded (an embedded raster in an SVG wrapper) |
 | `apps/desktop-gpui/assets/product/brands/smallestai-mark.svg` | Smallest AI | Source not recorded (an embedded raster in an SVG wrapper) |

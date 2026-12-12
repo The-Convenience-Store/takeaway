@@ -130,25 +130,19 @@ macro_rules! brand_images {
 
 brand_images!(
     ("deepgram", "deepgram-mark.svg"),
-    ("gradium", "gradium-icon.svg"),
     ("revai", "revai-mark.svg"),
     ("cartesia", "cartesia-mark.svg"),
     ("gladia", "gladia-mark.svg"),
     ("smallestai", "smallestai-mark.svg"),
     ("speechmatics", "speechmatics-mark.svg"),
-    ("alebex", "alebex-icon.svg"),
     ("meta", "model-icons/meta-logo.svg"),
     ("unsloth", "unsloth-mark.png"),
     ("venice", "venice.png"),
-    ("inworld", "inworld-icon.png"),
-    ("modulate", "modulate-icon.png"),
-    ("nari", "nari-icon.png"),
     ("wisprflow", "wispr-flow-icon.png"),
     ("soniox", "soniox-black.png"),
     ("pyannote", "pyannote-logo-black.png"),
     ("aquavoice", "aquavoice-black.png"),
     ("github", "github-icon.svg"),
-    ("apple-reminders", "apple-reminders.png"),
 );
 
 pub fn load(path: &str) -> Option<&'static [u8]> {

@@ -422,7 +422,7 @@ pub(super) fn provider_logo(info: &ProviderInfo, size: f32, colors: &Theme) -> g
         .find(|(id, _, _)| *id == info.id)
     {
         let path = SharedString::from(*path);
-        let keeps_color = matches!(*id, "alebex" | "meta");
+        let keeps_color = *id == "meta";
         return if path.ends_with(".svg") && !keeps_color {
             tinted(path)
         } else {
