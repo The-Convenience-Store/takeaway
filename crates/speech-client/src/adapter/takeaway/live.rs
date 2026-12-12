@@ -109,7 +109,7 @@ mod tests {
     #[test]
     fn test_url_structure() {
         run_url_test_cases(
-            &TakeawayAdapter::default(),
+            &TakeawayAdapter,
             API_BASE,
             &[
                 UrlTestCase {
@@ -132,7 +132,7 @@ mod tests {
 
     #[test]
     fn test_url_carries_keywords_speaker_counts_custom_query_and_meta_model() {
-        let adapter = TakeawayAdapter::default();
+        let adapter = TakeawayAdapter;
 
         let url = adapter.build_ws_url(
             API_BASE,
@@ -210,7 +210,7 @@ mod tests {
 
     #[test]
     fn test_auth_header() {
-        let adapter = TakeawayAdapter::default();
+        let adapter = TakeawayAdapter;
         let header = adapter.build_auth_header(Some("test-key"));
         assert_eq!(
             header,
@@ -220,7 +220,7 @@ mod tests {
 
     #[test]
     fn test_localhost_uses_ws_scheme() {
-        let adapter = TakeawayAdapter::default();
+        let adapter = TakeawayAdapter;
         let params = speech_interface::ListenParams {
             model: Some("nova-3".to_string()),
             languages: vec![ISO639::En.into()],
@@ -236,7 +236,7 @@ mod tests {
 
     #[test]
     fn parse_response_accepts_single_and_array_payloads() {
-        let adapter = TakeawayAdapter::default();
+        let adapter = TakeawayAdapter;
         let raw = serde_json::to_string(&sample_response("hello", false)).unwrap();
 
         let responses = adapter.parse_response(&raw);

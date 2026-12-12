@@ -272,8 +272,8 @@ mod tests {
 
     #[test]
     fn standalone_finalization_marker_is_not_discarded() {
-        let responses = SonioxAdapter::default()
-            .parse_response(r#"{"tokens":[{"text":"<fin>","is_final":true}]}"#);
+        let responses =
+            SonioxAdapter.parse_response(r#"{"tokens":[{"text":"<fin>","is_final":true}]}"#);
         assert!(matches!(
             &responses[..],
             [StreamResponse::TranscriptResponse {
@@ -285,7 +285,7 @@ mod tests {
 
     #[test]
     fn finalization_follows_unfinished_content() {
-        let responses = SonioxAdapter::default().parse_response(
+        let responses = SonioxAdapter.parse_response(
             r#"{"tokens":[{"text":"unfinished","is_final":false},{"text":"<fin>","is_final":true}]}"#,
         );
         assert!(matches!(
@@ -309,7 +309,7 @@ mod tests {
     #[test]
     fn test_base_url() {
         run_url_test_cases(
-            &SonioxAdapter::default(),
+            &SonioxAdapter,
             API_BASE,
             &[UrlTestCase {
                 name: "base_url_structure",
@@ -336,7 +336,7 @@ mod tests {
 
     #[test]
     fn initial_message_language_hints() {
-        let adapter = SonioxAdapter::default();
+        let adapter = SonioxAdapter;
 
         for (languages, expected_hints, expect_strict) in [
             (vec![takeaway_language::ISO639::En], vec!["en"], Some(true)),
@@ -659,7 +659,7 @@ mod tests {
 
     #[test]
     fn initial_message_disables_endpoint_detection() {
-        let adapter = SonioxAdapter::default();
+        let adapter = SonioxAdapter;
         let params = speech_interface::ListenParams::default();
         let json = extract_initial_message_json(&adapter, &params);
         assert_eq!(json["enable_endpoint_detection"].as_bool(), Some(false));

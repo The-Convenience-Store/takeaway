@@ -4,10 +4,14 @@ use futures_util::Stream;
 #[cfg(any(test, not(target_os = "macos")))]
 use pin_project::pin_project;
 
+// Tests swap the platform stream for a mock, leaving the macOS stream path unused there.
+#[cfg_attr(test, allow(dead_code))]
 pub(super) const CHUNK_SIZE: usize = 256;
+#[cfg_attr(test, allow(dead_code))]
 pub(super) const BUFFER_SIZE: usize = CHUNK_SIZE * 256;
 
 #[cfg(target_os = "macos")]
+#[cfg_attr(test, allow(dead_code))]
 mod macos;
 #[cfg(target_os = "macos")]
 type PlatformSpeakerInput = macos::SpeakerInput;

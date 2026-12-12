@@ -2,6 +2,7 @@
 use std::{
     collections::BTreeSet,
     env, fs, io,
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Command,
     time::SystemTime,
@@ -269,7 +270,7 @@ fn patch_speech_swift_manifest(swift_build_dir: &Path) {
         })
         .permissions();
     if permissions.readonly() {
-        permissions.set_readonly(false);
+        permissions.set_mode(permissions.mode() | 0o200);
         fs::set_permissions(&manifest, permissions).unwrap_or_else(|error| {
             panic!(
                 "failed to make Soniqo speech-swift manifest writable {}: {error}",
@@ -323,7 +324,7 @@ fn patch_huggingface_transfer_anonymous_hub_auth(swift_build_dir: &Path) {
         })
         .permissions();
     if permissions.readonly() {
-        permissions.set_readonly(false);
+        permissions.set_mode(permissions.mode() | 0o200);
         fs::set_permissions(&path, permissions).unwrap_or_else(|error| {
             panic!(
                 "failed to make Soniqo HuggingFace transfer source writable {}: {error}",
@@ -377,7 +378,7 @@ fn patch_parakeet_streaming_offline_mode(swift_build_dir: &Path) {
         })
         .permissions();
     if permissions.readonly() {
-        permissions.set_readonly(false);
+        permissions.set_mode(permissions.mode() | 0o200);
         fs::set_permissions(&path, permissions).unwrap_or_else(|error| {
             panic!(
                 "failed to make Soniqo Parakeet streaming source writable {}: {error}",
@@ -567,15 +568,15 @@ fn build_mlx_metallib() {
         });
     }
 
-    if let Some(destination) = desktop_resource_metallib_path() {
-        if destination.parent().is_some_and(Path::exists) {
-            copy_if_changed(&metallib, &destination).unwrap_or_else(|error| {
-                panic!(
-                    "failed to copy Soniqo MLX metallib to {}: {error}",
-                    destination.display()
-                )
-            });
-        }
+    if let Some(destination) = desktop_resource_metallib_path()
+        && destination.parent().is_some_and(Path::exists)
+    {
+        copy_if_changed(&metallib, &destination).unwrap_or_else(|error| {
+            panic!(
+                "failed to copy Soniqo MLX metallib to {}: {error}",
+                destination.display()
+            )
+        });
     }
 }
 

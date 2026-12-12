@@ -57,7 +57,7 @@ pub fn pick_unique_voiceprint_assignments(
             best_human_by_speaker
                 .entry(*speaker)
                 .or_insert_with(|| (human_id.to_string(), f32::NEG_INFINITY, f32::NEG_INFINITY)),
-            *human_id,
+            human_id,
             *score,
         );
         update_best_speaker(

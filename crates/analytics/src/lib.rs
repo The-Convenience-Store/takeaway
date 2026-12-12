@@ -246,7 +246,7 @@ fn is_safe_model_id(value: &str) -> bool {
         && !body.contains("..")
         && !body.contains(":/")
         && !is_valid_session_id(body)
-        && !(body.len() >= 32 && body.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        && (body.len() < 32 || !body.bytes().all(|byte| byte.is_ascii_hexdigit()))
         && !has_secret_prefix(&lower)
         && body
             .split(['-', '_', '/', '.', ':'])
@@ -265,8 +265,8 @@ fn is_safe_analytics_string(value: &str) -> bool {
         })
         && !value.starts_with('/')
         && !value.contains("..")
-        && !(value.len() >= 32
-            && value
+        && (value.len() < 32
+            || !value
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')))
 }
@@ -282,7 +282,7 @@ fn is_safe_event_name(value: &str) -> bool {
         })
         && !body.contains("..")
         && !is_valid_session_id(body)
-        && !(body.len() >= 32 && body.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        && (body.len() < 32 || !body.bytes().all(|byte| byte.is_ascii_hexdigit()))
         && !has_secret_prefix(body)
         && (body.len() < 32
             || (body.contains('_')

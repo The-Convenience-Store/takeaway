@@ -291,9 +291,11 @@ fn test_has_live_mode() {
     }
 }
 
+type ProxyCase<'a> = (&'a str, Option<(&'a str, Vec<(&'a str, &'a str)>)>);
+
 #[test]
 fn test_build_proxy_ws_url() {
-    let cases: &[(&str, Option<(&str, Vec<(&str, &str)>)>)] = &[
+    let cases: &[ProxyCase] = &[
         ("", None),
         ("https://api.deepgram.com", None),
         ("https://api.soniox.com", None),
@@ -617,18 +619,15 @@ fn openai_compatible_providers_keep_shared_duration_cap() {
 fn live_ws_scheme_follows_configured_base_url_scheme() {
     let params = speech_interface::ListenParams::default();
 
-    let lan_http =
-        DeepgramAdapter::default().build_ws_url("http://192.168.1.2:8080/v1", &params, 1);
+    let lan_http = DeepgramAdapter.build_ws_url("http://192.168.1.2:8080/v1", &params, 1);
     assert_eq!(lan_http.scheme(), "ws");
     assert_eq!(lan_http.host_str(), Some("192.168.1.2"));
     assert_eq!(lan_http.port(), Some(8080));
 
-    let lan_https =
-        DeepgramAdapter::default().build_ws_url("https://192.168.1.2:8443/v1", &params, 1);
+    let lan_https = DeepgramAdapter.build_ws_url("https://192.168.1.2:8443/v1", &params, 1);
     assert_eq!(lan_https.scheme(), "wss");
 
-    let loopback_https =
-        DeepgramAdapter::default().build_ws_url("https://localhost:8443/v1", &params, 1);
+    let loopback_https = DeepgramAdapter.build_ws_url("https://localhost:8443/v1", &params, 1);
     assert_eq!(loopback_https.scheme(), "wss");
 
     let flux_lan_http = DeepgramFluxAdapter.build_ws_url("http://192.168.1.2:8080/v1", &params, 1);

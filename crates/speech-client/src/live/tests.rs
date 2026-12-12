@@ -306,7 +306,7 @@ async fn build_single_normalizes_languages_before_initial_message() {
 async fn test_proxy_deepgram_single() {
     let client = ListenClient::builder()
         .adapter::<DeepgramAdapter>()
-        .api_base(&format!("http://{}", proxy_base()))
+        .api_base(format!("http://{}", proxy_base()))
         .params(speech_interface::ListenParams {
             model: Some("nova-3".to_string()),
             languages: vec![takeaway_language::ISO639::En.into()],
@@ -324,7 +324,7 @@ async fn test_proxy_deepgram_single() {
 async fn test_proxy_deepgram_dual() {
     let client = ListenClient::builder()
         .adapter::<DeepgramAdapter>()
-        .api_base(&format!("http://{}", proxy_base()))
+        .api_base(format!("http://{}", proxy_base()))
         .params(speech_interface::ListenParams {
             model: Some("nova-3".to_string()),
             languages: vec![takeaway_language::ISO639::En.into()],
@@ -342,7 +342,7 @@ async fn test_proxy_deepgram_dual() {
 async fn test_proxy_soniox_single() {
     let client = ListenClient::builder()
         .adapter::<SonioxAdapter>()
-        .api_base(&format!("http://{}", proxy_base()))
+        .api_base(format!("http://{}", proxy_base()))
         .params(speech_interface::ListenParams {
             model: Some("stt-v3".to_string()),
             languages: vec![takeaway_language::ISO639::En.into()],
@@ -360,7 +360,7 @@ async fn test_proxy_soniox_single() {
 async fn test_proxy_soniox_dual() {
     let client = ListenClient::builder()
         .adapter::<SonioxAdapter>()
-        .api_base(&format!("http://{}", proxy_base()))
+        .api_base(format!("http://{}", proxy_base()))
         .params(speech_interface::ListenParams {
             model: Some("stt-v3".to_string()),
             languages: vec![takeaway_language::ISO639::En.into()],
@@ -378,7 +378,7 @@ async fn test_proxy_soniox_dual() {
 async fn test_proxy_assemblyai_single() {
     let client = ListenClient::builder()
         .adapter::<AssemblyAIAdapter>()
-        .api_base(&format!("http://{}", proxy_base()))
+        .api_base(format!("http://{}", proxy_base()))
         .params(speech_interface::ListenParams {
             model: Some("u3-rt-pro".to_string()),
             languages: vec![takeaway_language::ISO639::En.into()],
@@ -396,7 +396,7 @@ async fn test_proxy_assemblyai_single() {
 async fn test_proxy_assemblyai_dual() {
     let client = ListenClient::builder()
         .adapter::<AssemblyAIAdapter>()
-        .api_base(&format!("http://{}", proxy_base()))
+        .api_base(format!("http://{}", proxy_base()))
         .params(speech_interface::ListenParams {
             model: Some("u3-rt-pro".to_string()),
             languages: vec![takeaway_language::ISO639::En.into()],
@@ -428,6 +428,8 @@ async fn nari_rejects_audio_at_an_unsupported_sample_rate() {
 }
 
 #[tokio::test]
+// The handshake callback's error type is set by tungstenite.
+#[allow(clippy::result_large_err)]
 async fn nvidia_dual_capture_authenticates_each_stream_with_its_own_token() {
     use std::collections::BTreeSet;
     use std::sync::{
@@ -499,6 +501,8 @@ async fn nvidia_dual_capture_authenticates_each_stream_with_its_own_token() {
 }
 
 #[tokio::test]
+// The handshake callback's error type is set by tungstenite.
+#[allow(clippy::result_large_err)]
 async fn keyless_deepgram_live_handshake_omits_authorization_header() {
     use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 

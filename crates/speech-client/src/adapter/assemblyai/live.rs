@@ -332,7 +332,7 @@ mod tests {
     #[test]
     fn live_language_urls() {
         run_url_test_cases(
-            &AssemblyAIAdapter::default(),
+            &AssemblyAIAdapter,
             API_BASE,
             &[
                 UrlTestCase {

@@ -2,6 +2,7 @@ mod async_ring;
 mod capture;
 mod mic;
 pub mod native_meeting;
+#[cfg_attr(test, allow(dead_code))]
 mod rt_ring;
 mod speaker;
 

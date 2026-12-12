@@ -601,16 +601,15 @@ mod tests {
 
     fn delay_signal(input: &[f32], delay_samples: usize) -> Vec<f32> {
         let mut out = vec![0.0; input.len()];
-        for idx in delay_samples..input.len() {
-            out[idx] = input[idx - delay_samples];
-        }
+        let kept = input.len().saturating_sub(delay_samples);
+        out[delay_samples.min(input.len())..].copy_from_slice(&input[..kept]);
         out
     }
 
     fn advance_signal(input: &[f32], advance_samples: usize) -> Vec<f32> {
         let mut out = vec![0.0; input.len()];
-        for idx in 0..input.len().saturating_sub(advance_samples) {
-            out[idx] = input[idx + advance_samples];
+        if let Some(tail) = input.get(advance_samples..) {
+            out[..tail.len()].copy_from_slice(tail);
         }
         out
     }

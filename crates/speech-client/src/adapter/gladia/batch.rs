@@ -215,7 +215,7 @@ impl GladiaAdapter {
             .map(|language| super::language::provider_code(language).to_string())
             .collect();
 
-        let language_config = (!languages.is_empty()).then(|| LanguageConfig {
+        let language_config = (!languages.is_empty()).then_some(LanguageConfig {
             languages,
             code_switching: Some(false),
         });

@@ -482,7 +482,7 @@ mod tests {
         let chunk_bytes = streaming_chunk_bytes(192_000, 8, u64::MAX);
 
         assert!(chunk_bytes <= MAX_STREAMING_CHUNK_BYTES);
-        assert_eq!(chunk_bytes % (8 * size_of::<i16>()), 0);
+        assert_eq!(chunk_bytes % size_of::<[i16; 8]>(), 0);
     }
 
     #[tokio::test]

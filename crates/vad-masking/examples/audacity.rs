@@ -121,6 +121,7 @@ fn downmix_to_mono(samples: &[f32], channels: usize) -> Vec<f32> {
         .collect()
 }
 
+#[allow(clippy::type_complexity)]
 fn run_masking(
     original: &[f32],
     frame_hint: usize,

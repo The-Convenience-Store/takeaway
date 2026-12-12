@@ -261,12 +261,11 @@ impl Stream for SpeakerStream {
             if this
                 .sample_rate_probe_counter
                 .is_multiple_of(SAMPLE_RATE_PROBE_INTERVAL)
+                && let Ok(asbd) = this._tap.asbd()
             {
-                if let Ok(asbd) = this._tap.asbd() {
-                    let after = asbd.sample_rate as u32;
-                    if this.current_sample_rate != after {
-                        this.current_sample_rate = after;
-                    }
+                let after = asbd.sample_rate as u32;
+                if this.current_sample_rate != after {
+                    this.current_sample_rate = after;
                 }
             }
         }

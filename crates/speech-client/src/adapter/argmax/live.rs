@@ -96,7 +96,7 @@ mod tests {
     #[test]
     fn live_urls() {
         run_url_test_cases(
-            &ArgmaxAdapter::default(),
+            &ArgmaxAdapter,
             API_BASE,
             &[
                 UrlTestCase {

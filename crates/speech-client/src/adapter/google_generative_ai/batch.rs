@@ -245,13 +245,12 @@ fn content_blocks(payload: &serde_json::Value) -> Vec<serde_json::Value> {
             }
         }
     }
-    if blocks.is_empty() {
-        if let Some(parts) = payload
+    if blocks.is_empty()
+        && let Some(parts) = payload
             .pointer("/candidates/0/content/parts")
             .and_then(serde_json::Value::as_array)
-        {
-            blocks.extend(parts.iter().cloned());
-        }
+    {
+        blocks.extend(parts.iter().cloned());
     }
     blocks
 }

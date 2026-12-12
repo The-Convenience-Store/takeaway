@@ -77,11 +77,11 @@ async fn run_direct_live_single_e2e<A: RealtimeSttAdapter>(provider: Provider) {
         while let Some(result) = stream.next().await {
             match result {
                 Ok(StreamResponse::TranscriptResponse { channel, .. }) => {
-                    if let Some(alt) = channel.alternatives.first() {
-                        if !alt.transcript.is_empty() {
-                            println!("[{provider}] {}", alt.transcript);
-                            saw_transcript = true;
-                        }
+                    if let Some(alt) = channel.alternatives.first()
+                        && !alt.transcript.is_empty()
+                    {
+                        println!("[{provider}] {}", alt.transcript);
+                        saw_transcript = true;
                     }
                 }
                 Ok(_) => {}
@@ -132,15 +132,15 @@ async fn run_direct_live_dual_e2e<A: RealtimeSttAdapter>(provider: Provider) {
                     channel_index,
                     ..
                 }) => {
-                    if let Some(alt) = channel.alternatives.first() {
-                        if !alt.transcript.is_empty() {
-                            println!(
-                                "[{provider}] ch{}: {}",
-                                channel_index.first().unwrap_or(&0),
-                                alt.transcript
-                            );
-                            saw_transcript = true;
-                        }
+                    if let Some(alt) = channel.alternatives.first()
+                        && !alt.transcript.is_empty()
+                    {
+                        println!(
+                            "[{provider}] ch{}: {}",
+                            channel_index.first().unwrap_or(&0),
+                            alt.transcript
+                        );
+                        saw_transcript = true;
                     }
                 }
                 Ok(_) => {}

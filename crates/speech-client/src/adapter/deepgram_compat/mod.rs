@@ -31,51 +31,6 @@ pub fn listen_endpoint_url(api_base: &str) -> (url::Url, Vec<(String, String)>) 
     (url, existing_params)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_listen_endpoint_url() {
-        let cases = [
-            (
-                "https://api.deepgram.com/v1",
-                "https://api.deepgram.com/v1/listen",
-                vec![],
-            ),
-            (
-                "https://api.takeaway.invalid/v1?provider=deepgram",
-                "https://api.takeaway.invalid/v1/listen",
-                vec![("provider", "deepgram")],
-            ),
-            (
-                "https://api.takeaway.invalid/listen?provider=deepgram",
-                "https://api.takeaway.invalid/listen",
-                vec![("provider", "deepgram")],
-            ),
-            (
-                "https://api.takeaway.invalid/listen/",
-                "https://api.takeaway.invalid/listen/",
-                vec![],
-            ),
-            ("12", "https://api.deepgram.com/v1/listen", vec![]),
-        ];
-
-        for (input, expected_url, expected_params) in cases {
-            let (url, params) = listen_endpoint_url(input);
-            assert_eq!(url.as_str(), expected_url, "input: {input}");
-            assert_eq!(
-                params,
-                expected_params
-                    .into_iter()
-                    .map(|(k, v)| (k.to_string(), v.to_string()))
-                    .collect::<Vec<_>>(),
-                "input: {input}"
-            );
-        }
-    }
-}
-
 pub fn build_listen_ws_url<L, K>(
     api_base: &str,
     params: &ListenParams,
@@ -171,4 +126,49 @@ where
     }
 
     url
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_listen_endpoint_url() {
+        let cases = [
+            (
+                "https://api.deepgram.com/v1",
+                "https://api.deepgram.com/v1/listen",
+                vec![],
+            ),
+            (
+                "https://api.takeaway.invalid/v1?provider=deepgram",
+                "https://api.takeaway.invalid/v1/listen",
+                vec![("provider", "deepgram")],
+            ),
+            (
+                "https://api.takeaway.invalid/listen?provider=deepgram",
+                "https://api.takeaway.invalid/listen",
+                vec![("provider", "deepgram")],
+            ),
+            (
+                "https://api.takeaway.invalid/listen/",
+                "https://api.takeaway.invalid/listen/",
+                vec![],
+            ),
+            ("12", "https://api.deepgram.com/v1/listen", vec![]),
+        ];
+
+        for (input, expected_url, expected_params) in cases {
+            let (url, params) = listen_endpoint_url(input);
+            assert_eq!(url.as_str(), expected_url, "input: {input}");
+            assert_eq!(
+                params,
+                expected_params
+                    .into_iter()
+                    .map(|(k, v)| (k.to_string(), v.to_string()))
+                    .collect::<Vec<_>>(),
+                "input: {input}"
+            );
+        }
+    }
 }

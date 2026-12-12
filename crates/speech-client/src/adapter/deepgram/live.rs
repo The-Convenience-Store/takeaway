@@ -95,7 +95,7 @@ mod tests {
     #[test]
     fn live_language_urls() {
         run_url_test_cases(
-            &DeepgramAdapter::default(),
+            &DeepgramAdapter,
             API_BASE,
             &[
                 UrlTestCase {
@@ -160,7 +160,7 @@ mod tests {
 
     #[test]
     fn regional_variants_fall_back_or_are_preserved_per_model() {
-        let adapter = DeepgramAdapter::default();
+        let adapter = DeepgramAdapter;
 
         let params = speech_interface::ListenParams {
             model: Some("nova-3-general".to_string()),
@@ -183,7 +183,7 @@ mod tests {
 
     #[test]
     fn live_url_carries_model_channels_custom_query_and_proxy_provider() {
-        let adapter = DeepgramAdapter::default();
+        let adapter = DeepgramAdapter;
         let params = speech_interface::ListenParams {
             model: Some("nova-3".to_string()),
             languages: vec![ISO639::En.into()],
