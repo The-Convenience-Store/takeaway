@@ -1518,7 +1518,6 @@ impl PreferencesView {
                                     false,
                                     controls::CONTROL_WIDTH,
                                     |this, value, cx| {
-                                        this.set("save_recordings", json!(value != "none"), cx);
                                         this.set("audio_retention", json!(value), cx);
                                     },
                                     window,

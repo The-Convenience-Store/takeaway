@@ -67,30 +67,6 @@
     "type": "boolean",
     "default": true
   },
-  "floating_bar_opacity": {
-    "type": "number",
-    "default": 0.78
-  },
-  "live_caption_opacity": {
-    "type": "number",
-    "default": 0.3
-  },
-  "live_caption_width": {
-    "type": "number",
-    "default": 440
-  },
-  "live_caption_line_count": {
-    "type": "number",
-    "default": 1
-  },
-  "live_caption_position": {
-    "type": "string",
-    "default": "topCenter"
-  },
-  "live_caption_minimized": {
-    "type": "boolean",
-    "default": true
-  },
   "show_app_in_dock": {
     "type": "boolean",
     "default": true
@@ -115,17 +91,9 @@
     "type": "boolean",
     "default": false
   },
-  "save_recordings": {
-    "type": "boolean",
-    "default": true
-  },
   "audio_retention": {
     "type": "string",
     "default": "forever"
-  },
-  "remember_speakers": {
-    "type": "boolean",
-    "default": true
   },
   "microphone_device": {
     "type": "string",
@@ -164,14 +132,6 @@
     "default": false
   },
   "notification_bounce": {
-    "type": "boolean",
-    "default": true
-  },
-  "notification_bounce_summary": {
-    "type": "boolean",
-    "default": true
-  },
-  "notification_bounce_transcript": {
     "type": "boolean",
     "default": true
   },
@@ -214,14 +174,6 @@
   "personalization_dictionary_terms": {
     "type": "string",
     "default": "[]"
-  },
-  "custom_summary_instructions": {
-    "type": "string",
-    "default": ""
-  },
-  "custom_summary_instructions_token_aware": {
-    "type": "boolean",
-    "default": false
   },
   "auto_summary_prompt": {
     "type": "string",
@@ -269,78 +221,6 @@
     "type": "string"
   },
   "todo_github_repository": {
-    "type": "string",
-    "default": ""
-  },
-  "automation_draft_template": {
-    "type": "string",
-    "default": ""
-  },
-  "automation_workflows": {
-    "type": "string",
-    "default": "[]"
-  },
-  "automation_markdown_export_enabled": {
-    "type": "boolean",
-    "default": false
-  },
-  "automation_markdown_export_directory": {
-    "type": "string",
-    "default": ""
-  },
-  "automation_markdown_export_last_run": {
-    "type": "string",
-    "default": ""
-  },
-  "automation_markdown_export_files": {
-    "type": "string",
-    "default": ""
-  },
-  "automation_slack_recap_enabled": {
-    "type": "boolean",
-    "default": false
-  },
-  "automation_slack_recap_channel": {
-    "type": "string",
-    "default": ""
-  },
-  "automation_slack_recap_last_run": {
-    "type": "string",
-    "default": ""
-  },
-  "automation_slack_recap_processed": {
-    "type": "string",
-    "default": ""
-  },
-  "automation_linear_issues_enabled": {
-    "type": "boolean",
-    "default": false
-  },
-  "automation_linear_issues_team": {
-    "type": "string",
-    "default": ""
-  },
-  "automation_linear_issues_last_run": {
-    "type": "string",
-    "default": ""
-  },
-  "automation_linear_issues_processed": {
-    "type": "string",
-    "default": ""
-  },
-  "automation_notion_update_enabled": {
-    "type": "boolean",
-    "default": false
-  },
-  "automation_notion_update_page": {
-    "type": "string",
-    "default": ""
-  },
-  "automation_notion_update_last_run": {
-    "type": "string",
-    "default": ""
-  },
-  "automation_notion_update_processed": {
     "type": "string",
     "default": ""
   }

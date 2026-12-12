@@ -44,7 +44,7 @@ fn validate(bytes: &[u8]) -> Result<ManagedSettings, sqlx::Error> {
     if bytes.len() > 64 * 1024 {
         return Err(invalid());
     }
-    let doc: ManagedSettings = serde_json::from_slice(bytes).map_err(|_| invalid())?;
+    let mut doc: ManagedSettings = serde_json::from_slice(bytes).map_err(|_| invalid())?;
     if doc.schema_version != 1 {
         return Err(invalid());
     }
@@ -110,6 +110,17 @@ fn validate(bytes: &[u8]) -> Result<ManagedSettings, sqlx::Error> {
             _ => false,
         };
         if !valid {
+            return Err(invalid());
+        }
+    }
+    // Older policies say `save_recordings`; retention runs on `audio_retention`, so false
+    // means "none" there and true leaves it unmanaged.
+    if doc.settings.remove("save_recordings") == Some(Value::Bool(false)) {
+        let retention = doc
+            .settings
+            .entry("audio_retention".into())
+            .or_insert_with(|| Value::String("none".into()));
+        if *retention != "none" {
             return Err(invalid());
         }
     }
@@ -249,6 +260,20 @@ mod tests {
             }
         }"#;
         assert!(validate(valid_eu_local).is_ok());
+    }
+
+    #[test]
+    fn save_recordings_policy_maps_to_audio_retention() {
+        let off =
+            validate(br#"{"schema_version":1,"settings":{"save_recordings":false}}"#).unwrap();
+        assert_eq!(
+            off.settings.get("audio_retention"),
+            Some(&Value::from("none"))
+        );
+        assert!(!off.settings.contains_key("save_recordings"));
+        let on = validate(br#"{"schema_version":1,"settings":{"save_recordings":true}}"#).unwrap();
+        assert!(on.settings.is_empty());
+        assert!(validate(br#"{"schema_version":1,"settings":{"save_recordings":false,"audio_retention":"oneDay"}}"#).is_err());
     }
 
     #[tokio::test]
