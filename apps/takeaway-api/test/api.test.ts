@@ -8,7 +8,7 @@ import { env, exports } from "cloudflare:workers";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import contract from "../contract/transcription.json";
-import { Mp3Frames, probe } from "../src/audio";
+import { AdtsFrames, Mp3Frames, probe } from "../src/audio";
 import worker, {
   MAX_UPLOAD_BYTES,
   sweepSoniox,
@@ -33,6 +33,7 @@ import { normalise } from "./contract/normalise";
 import planFixture from "./contract/planChanged.json";
 import settleFixture from "./contract/settle.json";
 import {
+  aac,
   ORIGIN,
   frames,
   join,
@@ -127,6 +128,8 @@ function fakeSoniox(
     auth: "",
     request: {} as Record<string, unknown>,
     uploaded: 0,
+    /** The format named for each file sent. */
+    types: [] as string[],
     jobs: 0,
     deleted: [] as string[],
     /** The most deletes running at once. */
@@ -169,6 +172,7 @@ function fakeSoniox(
         headers: new Headers(init?.headers),
       }).formData();
       seen.uploaded = (form.get("file") as File).size;
+      seen.types.push((form.get("file") as File).type);
       return Response.json({ id: "file_1" }, { status: 201 });
     }
     if (url.pathname === "/v1/transcriptions") {
@@ -2260,7 +2264,7 @@ describe("billing exactly once (fixes 2 to 4)", () => {
     );
   });
 
-  it("refuse anything but MP3 or WAV before asking Platform or holding anything", async () => {
+  it("refuse anything but MP3, AAC or WAV before asking Platform or holding anything", async () => {
     const soniox = fakeSoniox();
     for (const body of ["just some text, not audio", "RIFF....WAVEjunk"]) {
       const res = await keyed("usr_format", enc.encode(body));
@@ -2316,6 +2320,60 @@ describe("billing exactly once (fixes 2 to 4)", () => {
   });
 });
 
+describe("the iPhone's AAC", () => {
+  const keyed = (userId: string, body: Uint8Array) =>
+    transcribe(userId, "", {}, {}, body);
+  /** Seconds billed in all. */
+  const billed = async (userId: string) =>
+    (await platform.received(userId))
+      .filter((m) => m.kind === "usage")
+      .reduce((sum, m) => sum + (m.quantity ?? 0), 0);
+
+  it("hold and bill the phone's AAC for its real length, whatever the app calls it", async () => {
+    const soniox = fakeSoniox(60);
+    // Loud and quiet frames in one piece: a guess from the size would be wrong for either.
+    const minute = join(aac(400), aac(538, 20));
+    // The app's name for the format is wrong here: the bytes decide.
+    expect((await keyed("usr_aac", minute)).status).toBe(200);
+    expect((await keyed("usr_aac", minute)).status).toBe(200);
+    expect(await platform.asked("usr_aac")).toMatchObject([{ quantity: 61 }]);
+    expect(await billed("usr_aac")).toBe(60);
+    expect(soniox.types).toEqual(["audio/aac"]);
+  });
+
+  it("take AAC cut off mid-frame, held for what it plays", async () => {
+    fakeSoniox(30);
+    const cut = aac(469).subarray(0, 468 * 384 + 100);
+    expect((await keyed("usr_aac_cut", cut)).status).toBe(200);
+    expect(await platform.asked("usr_aac_cut")).toMatchObject([
+      { quantity: 31 },
+    ]);
+  });
+
+  it("refuse AAC that hides its length: over four hours, longer than held, or not all frames", async () => {
+    const soniox = fakeSoniox(60);
+    const status = async (body: Uint8Array) =>
+      (await keyed("usr_aac_bad", body)).status;
+    // Nearly empty 8 kHz frames: five hours in a megabyte.
+    const tiny = aac(140_700, 8);
+    for (let i = 2; i < tiny.length; i += 8) tiny[i] = 0x6c;
+    expect(await status(tiny.subarray(0, 1024 * 1024))).toBe(413);
+    const other = aac(200, 384);
+    for (let i = 2; i < other.length; i += 384) other[i] = 0x4c;
+    // Frames at another rate, or plain bytes, after the first ones aren't counted, so aren't taken.
+    for (const tail of [other, new Uint8Array(40_000)])
+      expect(await status(join(aac(20), tail))).toBe(415);
+    expect(
+      await status(new Uint8Array([0xff, 0xf1, ...enc.encode("not audio")])),
+    ).toBe(415);
+    expect(await platform.asked("usr_aac_bad")).toEqual([]);
+    // Loud for the megabyte read before the hold, then hours of near silence: cut off as it streams.
+    expect(await status(join(aac(2800), aac(20_000, 8)))).toBe(422);
+    expect(soniox.jobs).toBe(0);
+    expect(await billed("usr_aac_bad")).toBe(0);
+  });
+});
+
 describe("audio probe", () => {
   it("count the same frames however the bytes arrive, past an ID3 tag", () => {
     const id3 = new Uint8Array(10 + 300);
@@ -2331,6 +2389,23 @@ describe("audio probe", () => {
     expect(bytewise.seconds).toBeCloseTo(60 * 0.024, 6);
     expect(probe(file.subarray(0, 1000), file.length)).toBe("more");
     expect(probe(file, file.length)).toMatchObject({ format: "mp3" });
+  });
+
+  it("count AAC frames however the bytes arrive, and guess only for what is too long to read", () => {
+    const file = join(aac(30), aac(30, 21));
+    const bytewise = new AdtsFrames();
+    for (let i = 0; i < file.length; i += 5)
+      bytewise.feed(file.subarray(i, i + 5));
+    expect(bytewise.frames).toBe(60);
+    expect(bytewise.seconds).toBeCloseTo(60 * 0.064, 6);
+    expect(bytewise.junkAfterFirst).toBe(0);
+    expect(probe(file, file.length * 2)).toBe("more");
+    // Its quietest second runs at 2.6 kbps: held at 8, longer than it plays, never shorter.
+    const long = join(aac(2730), aac(60, 21));
+    expect(probe(long, 4 * 1024 * 1024)).toMatchObject({
+      format: "aac",
+      seconds: (4 * 1024 * 1024) / 1000,
+    });
   });
 
   it("ask for more until it knows, and give up on anything else", () => {

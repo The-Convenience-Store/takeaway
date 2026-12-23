@@ -26,6 +26,21 @@ export const loud = (count: number) =>
 /** MPEG-2 at 8 kbps and 24 kHz: 24-byte frames of 24 ms, a minute in 60,000 bytes. */
 export const quiet = (count: number) =>
   frames(count, [0xff, 0xf3, 0x14, 0xc4], 24);
+/** The phone's AAC: 16 kHz mono ADTS frames of 64 ms, `length` bytes each with the header. */
+export const aac = (count: number, length = 384) =>
+  frames(
+    count,
+    [
+      0xff,
+      0xf1,
+      0x60,
+      0x40 | (length >> 11),
+      (length >> 3) & 0xff,
+      ((length & 7) << 5) | 0x1f,
+      0xfc,
+    ],
+    length,
+  );
 export const join = (...parts: Uint8Array[]) => {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
   parts.reduce((at, p) => (out.set(p, at), at + p.length), 0);
