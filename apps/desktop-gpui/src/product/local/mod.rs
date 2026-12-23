@@ -44,6 +44,15 @@ pub trait HostEffects: Send + Sync {
     ) -> BoxFuture<'static, Result<()>>;
 }
 
+/// What one settings surface adds to its panel.
+#[derive(Default)]
+struct Section {
+    rows: Vec<Row>,
+    actions: Vec<Operation>,
+    fields: Vec<Field>,
+    permissions_ready: bool,
+}
+
 #[derive(Clone)]
 pub struct LocalServices {
     pub runtime: RuntimeHandle,
@@ -123,308 +132,360 @@ impl LocalServices {
         if request.cancel.is_cancelled() {
             return Err(ServiceError::Cancelled);
         }
-        let mut rows = Vec::new();
-        let mut actions = Vec::new();
-        let mut fields = Vec::new();
-        let mut permissions_ready = false;
-        match surface {
-            Surface::Permissions => {
-                let permissions = self.permissions.clone();
-                let states = tokio::task::spawn_blocking(move || permission_rows(&permissions))
-                    .await
-                    .map_err(failure)?;
-                permissions_ready = states
-                    .iter()
-                    .filter(|(id, _, _)| id != "calendar")
-                    .all(|(_, _, status)| matches!(status, Status::Granted | Status::NotRequired));
-                for (id, title, status) in states {
-                    let detail = match status {
-                        Status::Granted => PERMISSION_ALLOWED.into(),
-                        Status::NotRequired => PERMISSION_NOT_REQUIRED.into(),
-                        Status::Denied(error) => error,
-                    };
-                    rows.push(row(&id, title, &detail));
-                    actions.push(operation(
-                        &format!("{id}:request"),
-                        "Allow access",
-                        Action::RequestPermission,
-                        Some(&id),
-                    ));
-                    actions.push(operation(
-                        &format!("{id}:settings"),
-                        "Open System Settings",
-                        Action::OpenPermissionSettings,
-                        Some(&id),
-                    ));
-                }
-            }
-            Surface::Onboarding => {
-                let complete = data::setting_value(
-                    &self.runtime,
-                    crate::product::onboarding::NEEDED_KEY.into(),
-                )
-                .await?
-                    == Some(serde_json::Value::Bool(false));
-                rows.push(row("welcome", "Welcome to Takeaway", if complete { "Setup complete. Your welcome meeting is saved." } else { "Your private AI notepad for meetings. Set up permissions, connect your calendar, and bring your notes." }));
-                actions.push(operation(
-                    "complete",
-                    "Open Takeaway",
-                    Action::CompleteOnboarding,
-                    None,
-                ));
-            }
-            Surface::Imports => {
-                rows.push(row("files", "Import from files", "Choose meeting JSON, CSV, Markdown, text, SRT or VTT. Up to 20 MB per file and 100 MB total. All selected meetings are committed together."));
-                actions.push(operation(
-                    "import",
-                    "Choose files",
-                    Action::ImportFiles,
-                    None,
-                ));
-            }
-            Surface::Exports => {
-                rows.push(row("formats", "Export meeting", "Export your summary, memo and transcript. Canonical JSON preserves unknown document nodes and original transcript data."));
-                fields.extend([
-                    field("format", "Format", "pdf"),
-                    field("memo", "Include memo", "false"),
-                    field("summary", "Include summary", "true"),
-                    field("transcript", "Include transcript", "false"),
-                ]);
-                actions.push(operation("export", "Export", Action::Export, None));
-            }
-            Surface::Models => {
-                let prefs = crate::meeting::config::preferences(&self.runtime).await?;
-                let stt_provider = prefs.text("current_stt_provider");
-                let stt_model = prefs.text("current_stt_model");
-                for model in models::ModelService::registry() {
-                    let state = self.models.state(model.clone()).await?;
-                    let id = model.cli_name();
-                    let selected = match &model {
-                        takeaway_local_model::LocalModel::Soniqo(_) => {
-                            matches!(stt_provider.as_str(), "soniqo" | "takeaway")
-                                && stt_model == id
-                        }
-                        takeaway_local_model::LocalModel::AppleSpeech(_) => {
-                            matches!(
-                                stt_provider.as_str(),
-                                "apple_speech" | "apple-speech" | "takeaway"
-                            ) && stt_model == id
-                        }
-                    };
-                    let progress = match &state.progress {
-                        Some(models::DownloadStatus::Downloading(percent)) => {
-                            format!(" · Downloading {percent}%")
-                        }
-                        Some(models::DownloadStatus::Failed(error)) => {
-                            format!(" · {error}")
-                        }
-                        _ => String::new(),
-                    };
-                    rows.push(row(
-                        id,
-                        &model.display_name(),
-                        &format!(
-                            "{} · {}{}{}",
-                            model.description(),
-                            if let Some(reason) = state.unavailable {
-                                reason
-                            } else if state.installed {
-                                "Downloaded"
-                            } else {
-                                "Not downloaded"
-                            },
-                            if state.in_use {
-                                " · In use"
-                            } else if state.installed && selected {
-                                " · Active"
-                            } else {
-                                ""
-                            },
-                            progress
-                        ),
-                    ));
-                    let mut available = Vec::new();
-                    if state.installed {
-                        if !selected {
-                            available.push(("use", "Use", Action::StartModel));
-                        }
-                        available.push(("delete", "Delete", Action::DeleteModel));
-                    } else {
-                        available.push(("download", "Download", Action::DownloadModel));
-                        if matches!(state.progress, Some(models::DownloadStatus::Downloading(_))) {
-                            available.push(("cancel", "Cancel download", Action::CancelDownload));
-                        }
-                    }
-                    for (suffix, label, action) in available {
-                        let mut op = operation(&format!("{id}:{suffix}"), label, action, Some(id));
-                        if let Some(reason) = state.unavailable
-                            && op.action != Action::DeleteModel
-                        {
-                            op.disabled_reason = Some(reason.into());
-                        } else if state.in_use
-                            && matches!(
-                                op.action,
-                                Action::DeleteModel | Action::CancelDownload | Action::StartModel
-                            )
-                        {
-                            op.disabled_reason = Some(
-                                "Finish the active recording before changing or deleting this model"
-                                    .into(),
-                            );
-                        }
-                        actions.push(op);
-                    }
-                }
-            }
-            Surface::Calendar => {
-                let offset = self.calendar.page(&request.scope)?;
-                let mut discovered = Vec::new();
-                for provider in takeaway_calendar::available_providers() {
-                    let id = provider_id(provider);
-                    rows.push(row(
-                        id,
-                        match provider {
-                            CalendarProviderType::Apple => "Apple Calendar",
-                            CalendarProviderType::Google => "Google Calendar",
-                            CalendarProviderType::Outlook => "Outlook Calendar",
-                        },
-                        "Connect your calendar to see upcoming meetings",
-                    ));
-                    actions.push(operation(
-                        &format!("{id}:connect"),
-                        "Connect",
-                        Action::ConnectCalendar,
-                        Some(id),
-                    ));
-                    for connection in [id.to_owned()] {
-                        match self
-                            .calendar
-                            .discover(
-                                &self.runtime,
-                                provider,
-                                connection.clone(),
-                                request.cancel.clone(),
-                            )
-                            .await
-                        {
-                            Ok(calendars) => {
-                                self.calendar.record_discovery_success(
-                                    provider,
-                                    &connection,
-                                    &calendars,
-                                );
-                                discovered.extend(calendars);
-                            }
-                            Err(ServiceError::Cancelled) => return Err(ServiceError::Cancelled),
-                            Err(_) => {
-                                let issue = calendar::CalendarSyncIssue::SyncFailed;
-                                self.calendar.set_discovery_issue(
-                                    provider,
-                                    &connection,
-                                    Some(issue),
-                                );
-                                rows.push(row(
-                                    &format!("{id}:{connection}"),
-                                    "Calendar connection",
-                                    issue.message(),
-                                ));
-                            }
-                        }
-                    }
-                }
-                discovered.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
-                let offset = offset.min(discovered.len().saturating_sub(1) / 24 * 24);
-                for calendar in discovered.iter().skip(offset).take(24) {
-                    let key = calendar["id"].as_str().ok_or(ServiceError::Conflict)?;
-                    let enabled = calendar["enabled"].as_bool().unwrap_or(false);
-                    if enabled {
-                        match self
-                            .calendar
-                            .refresh(&self.runtime, key.into(), None, request.cancel.clone())
-                            .await
-                        {
-                            Ok(()) => {
-                                if let (Ok(provider), Some(connection)) = (
-                                    parse_provider(calendar["provider"].as_str().unwrap_or("")),
-                                    calendar["connection"].as_str(),
-                                ) {
-                                    self.calendar
-                                        .set_calendar_issue(provider, connection, key, None);
-                                }
-                            }
-                            Err(ServiceError::Cancelled) => return Err(ServiceError::Cancelled),
-                            Err(_) => {
-                                let issue = calendar::CalendarSyncIssue::SyncFailed;
-                                if let (Ok(provider), Some(connection)) = (
-                                    parse_provider(calendar["provider"].as_str().unwrap_or("")),
-                                    calendar["connection"].as_str(),
-                                ) {
-                                    self.calendar.set_calendar_issue(
-                                        provider,
-                                        connection,
-                                        key,
-                                        Some(issue),
-                                    );
-                                }
-                                rows.push(row(
-                                    &format!("calendar-error:{key}"),
-                                    calendar["name"].as_str().unwrap_or("Calendar"),
-                                    issue.message(),
-                                ));
-                            }
-                        }
-                    }
-                    rows.push(row(
-                        key,
-                        calendar["name"].as_str().unwrap_or("Untitled"),
-                        if enabled { "Enabled" } else { "Disabled" },
-                    ));
-                    if calendar["connection_only"] != true {
-                        actions.push(operation(
-                            key,
-                            if enabled { "Disable" } else { "Enable" },
-                            Action::SelectProvider,
-                            Some(key),
-                        ));
-                    }
-                }
-                if offset > 0 {
-                    actions.push(operation(
-                        "previous-calendars",
-                        "Previous",
-                        Action::NextPage,
-                        Some(&offset.saturating_sub(24).to_string()),
-                    ));
-                }
-                if offset + 24 < discovered.len() {
-                    actions.push(operation(
-                        "next-calendars",
-                        "Next",
-                        Action::NextPage,
-                        Some(&(offset + 24).to_string()),
-                    ));
-                }
-            }
-            Surface::Storage => {
-                rows.push(row(
-                    "storage",
-                    "Where your notes and recordings are stored",
-                    &self.storage_root.display().to_string(),
-                ));
-                if self.storage_pointer.is_some() {
-                    rows.push(row("safe-copy","Change storage location","Copies and validates your data before switching. Original files remain available for rollback."));
-                    actions.push(operation("move", "Change", Action::MoveStorage, None));
-                }
-            }
+        let section = match surface {
+            Surface::Permissions => self.permissions_section().await?,
+            Surface::Onboarding => self.onboarding_section().await?,
+            Surface::Imports => self.imports_section().await?,
+            Surface::Exports => self.exports_section().await?,
+            Surface::Models => self.models_section().await?,
+            Surface::Calendar => self.calendar_section(&request).await?,
+            Surface::Storage => self.storage_section().await?,
             _ => return Err(ServiceError::Conflict),
-        }
+        };
         Ok(Panel {
             scope: request.scope,
             status: "".into(),
-            rows: rows.into(),
-            fields: fields.into(),
-            operations: actions.into(),
+            rows: section.rows.into(),
+            fields: section.fields.into(),
+            operations: section.actions.into(),
+            permissions_ready: section.permissions_ready,
+        })
+    }
+
+    async fn permissions_section(&self) -> Result<Section> {
+        let mut rows = Vec::new();
+        let mut actions = Vec::new();
+        let permissions = self.permissions.clone();
+        let states = tokio::task::spawn_blocking(move || permission_rows(&permissions))
+            .await
+            .map_err(failure)?;
+        let permissions_ready = states
+            .iter()
+            .filter(|(id, _, _)| id != "calendar")
+            .all(|(_, _, status)| matches!(status, Status::Granted | Status::NotRequired));
+        for (id, title, status) in states {
+            let detail = match status {
+                Status::Granted => PERMISSION_ALLOWED.into(),
+                Status::NotRequired => PERMISSION_NOT_REQUIRED.into(),
+                Status::Denied(error) => error,
+            };
+            rows.push(row(&id, title, &detail));
+            actions.push(operation(
+                &format!("{id}:request"),
+                "Allow access",
+                Action::RequestPermission,
+                Some(&id),
+            ));
+            actions.push(operation(
+                &format!("{id}:settings"),
+                "Open System Settings",
+                Action::OpenPermissionSettings,
+                Some(&id),
+            ));
+        }
+        Ok(Section {
+            rows,
+            actions,
             permissions_ready,
+            ..Default::default()
+        })
+    }
+
+    async fn onboarding_section(&self) -> Result<Section> {
+        let mut rows = Vec::new();
+        let mut actions = Vec::new();
+        let complete =
+            data::setting_value(&self.runtime, crate::product::onboarding::NEEDED_KEY.into())
+                .await?
+                == Some(serde_json::Value::Bool(false));
+        rows.push(row("welcome", "Welcome to Takeaway", if complete { "Setup complete. Your welcome meeting is saved." } else { "Your private AI notepad for meetings. Set up permissions, connect your calendar, and bring your notes." }));
+        actions.push(operation(
+            "complete",
+            "Open Takeaway",
+            Action::CompleteOnboarding,
+            None,
+        ));
+        Ok(Section {
+            rows,
+            actions,
+            ..Default::default()
+        })
+    }
+
+    async fn imports_section(&self) -> Result<Section> {
+        let mut rows = Vec::new();
+        let mut actions = Vec::new();
+        rows.push(row("files", "Import from files", "Choose meeting JSON, CSV, Markdown, text, SRT or VTT. Up to 20 MB per file and 100 MB total. All selected meetings are committed together."));
+        actions.push(operation(
+            "import",
+            "Choose files",
+            Action::ImportFiles,
+            None,
+        ));
+        Ok(Section {
+            rows,
+            actions,
+            ..Default::default()
+        })
+    }
+
+    async fn exports_section(&self) -> Result<Section> {
+        let mut rows = Vec::new();
+        let mut actions = Vec::new();
+        let mut fields = Vec::new();
+        rows.push(row("formats", "Export meeting", "Export your summary, memo and transcript. Canonical JSON preserves unknown document nodes and original transcript data."));
+        fields.extend([
+            field("format", "Format", "pdf"),
+            field("memo", "Include memo", "false"),
+            field("summary", "Include summary", "true"),
+            field("transcript", "Include transcript", "false"),
+        ]);
+        actions.push(operation("export", "Export", Action::Export, None));
+        Ok(Section {
+            rows,
+            actions,
+            fields,
+            ..Default::default()
+        })
+    }
+
+    async fn models_section(&self) -> Result<Section> {
+        let mut rows = Vec::new();
+        let mut actions = Vec::new();
+        let prefs = crate::meeting::config::preferences(&self.runtime).await?;
+        let stt_provider = prefs.text("current_stt_provider");
+        let stt_model = prefs.text("current_stt_model");
+        for model in models::ModelService::registry() {
+            let state = self.models.state(model.clone()).await?;
+            let id = model.cli_name();
+            let selected = match &model {
+                takeaway_local_model::LocalModel::Soniqo(_) => {
+                    matches!(stt_provider.as_str(), "soniqo" | "takeaway") && stt_model == id
+                }
+                takeaway_local_model::LocalModel::AppleSpeech(_) => {
+                    matches!(
+                        stt_provider.as_str(),
+                        "apple_speech" | "apple-speech" | "takeaway"
+                    ) && stt_model == id
+                }
+            };
+            let progress = match &state.progress {
+                Some(models::DownloadStatus::Downloading(percent)) => {
+                    format!(" · Downloading {percent}%")
+                }
+                Some(models::DownloadStatus::Failed(error)) => {
+                    format!(" · {error}")
+                }
+                _ => String::new(),
+            };
+            rows.push(row(
+                id,
+                &model.display_name(),
+                &format!(
+                    "{} · {}{}{}",
+                    model.description(),
+                    if let Some(reason) = state.unavailable {
+                        reason
+                    } else if state.installed {
+                        "Downloaded"
+                    } else {
+                        "Not downloaded"
+                    },
+                    if state.in_use {
+                        " · In use"
+                    } else if state.installed && selected {
+                        " · Active"
+                    } else {
+                        ""
+                    },
+                    progress
+                ),
+            ));
+            let mut available = Vec::new();
+            if state.installed {
+                if !selected {
+                    available.push(("use", "Use", Action::StartModel));
+                }
+                available.push(("delete", "Delete", Action::DeleteModel));
+            } else {
+                available.push(("download", "Download", Action::DownloadModel));
+                if matches!(state.progress, Some(models::DownloadStatus::Downloading(_))) {
+                    available.push(("cancel", "Cancel download", Action::CancelDownload));
+                }
+            }
+            for (suffix, label, action) in available {
+                let mut op = operation(&format!("{id}:{suffix}"), label, action, Some(id));
+                if let Some(reason) = state.unavailable
+                    && op.action != Action::DeleteModel
+                {
+                    op.disabled_reason = Some(reason.into());
+                } else if state.in_use
+                    && matches!(
+                        op.action,
+                        Action::DeleteModel | Action::CancelDownload | Action::StartModel
+                    )
+                {
+                    op.disabled_reason = Some(
+                        "Finish the active recording before changing or deleting this model".into(),
+                    );
+                }
+                actions.push(op);
+            }
+        }
+        Ok(Section {
+            rows,
+            actions,
+            ..Default::default()
+        })
+    }
+
+    async fn calendar_section(&self, request: &Request) -> Result<Section> {
+        let mut rows = Vec::new();
+        let mut actions = Vec::new();
+        let offset = self.calendar.page(&request.scope)?;
+        let mut discovered = Vec::new();
+        for provider in takeaway_calendar::available_providers() {
+            let id = provider_id(provider);
+            rows.push(row(
+                id,
+                match provider {
+                    CalendarProviderType::Apple => "Apple Calendar",
+                    CalendarProviderType::Google => "Google Calendar",
+                    CalendarProviderType::Outlook => "Outlook Calendar",
+                },
+                "Connect your calendar to see upcoming meetings",
+            ));
+            actions.push(operation(
+                &format!("{id}:connect"),
+                "Connect",
+                Action::ConnectCalendar,
+                Some(id),
+            ));
+            for connection in [id.to_owned()] {
+                match self
+                    .calendar
+                    .discover(
+                        &self.runtime,
+                        provider,
+                        connection.clone(),
+                        request.cancel.clone(),
+                    )
+                    .await
+                {
+                    Ok(calendars) => {
+                        self.calendar
+                            .record_discovery_success(provider, &connection, &calendars);
+                        discovered.extend(calendars);
+                    }
+                    Err(ServiceError::Cancelled) => return Err(ServiceError::Cancelled),
+                    Err(_) => {
+                        let issue = calendar::CalendarSyncIssue::SyncFailed;
+                        self.calendar
+                            .set_discovery_issue(provider, &connection, Some(issue));
+                        rows.push(row(
+                            &format!("{id}:{connection}"),
+                            "Calendar connection",
+                            issue.message(),
+                        ));
+                    }
+                }
+            }
+        }
+        discovered.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+        let offset = offset.min(discovered.len().saturating_sub(1) / 24 * 24);
+        for calendar in discovered.iter().skip(offset).take(24) {
+            let key = calendar["id"].as_str().ok_or(ServiceError::Conflict)?;
+            let enabled = calendar["enabled"].as_bool().unwrap_or(false);
+            if enabled {
+                match self
+                    .calendar
+                    .refresh(&self.runtime, key.into(), None, request.cancel.clone())
+                    .await
+                {
+                    Ok(()) => {
+                        if let (Ok(provider), Some(connection)) = (
+                            parse_provider(calendar["provider"].as_str().unwrap_or("")),
+                            calendar["connection"].as_str(),
+                        ) {
+                            self.calendar
+                                .set_calendar_issue(provider, connection, key, None);
+                        }
+                    }
+                    Err(ServiceError::Cancelled) => return Err(ServiceError::Cancelled),
+                    Err(_) => {
+                        let issue = calendar::CalendarSyncIssue::SyncFailed;
+                        if let (Ok(provider), Some(connection)) = (
+                            parse_provider(calendar["provider"].as_str().unwrap_or("")),
+                            calendar["connection"].as_str(),
+                        ) {
+                            self.calendar.set_calendar_issue(
+                                provider,
+                                connection,
+                                key,
+                                Some(issue),
+                            );
+                        }
+                        rows.push(row(
+                            &format!("calendar-error:{key}"),
+                            calendar["name"].as_str().unwrap_or("Calendar"),
+                            issue.message(),
+                        ));
+                    }
+                }
+            }
+            rows.push(row(
+                key,
+                calendar["name"].as_str().unwrap_or("Untitled"),
+                if enabled { "Enabled" } else { "Disabled" },
+            ));
+            if calendar["connection_only"] != true {
+                actions.push(operation(
+                    key,
+                    if enabled { "Disable" } else { "Enable" },
+                    Action::SelectProvider,
+                    Some(key),
+                ));
+            }
+        }
+        if offset > 0 {
+            actions.push(operation(
+                "previous-calendars",
+                "Previous",
+                Action::NextPage,
+                Some(&offset.saturating_sub(24).to_string()),
+            ));
+        }
+        if offset + 24 < discovered.len() {
+            actions.push(operation(
+                "next-calendars",
+                "Next",
+                Action::NextPage,
+                Some(&(offset + 24).to_string()),
+            ));
+        }
+        Ok(Section {
+            rows,
+            actions,
+            ..Default::default()
+        })
+    }
+
+    async fn storage_section(&self) -> Result<Section> {
+        let mut rows = Vec::new();
+        let mut actions = Vec::new();
+        rows.push(row(
+            "storage",
+            "Where your notes and recordings are stored",
+            &self.storage_root.display().to_string(),
+        ));
+        if self.storage_pointer.is_some() {
+            rows.push(row("safe-copy","Change storage location","Copies and validates your data before switching. Original files remain available for rollback."));
+            actions.push(operation("move", "Change", Action::MoveStorage, None));
+        }
+        Ok(Section {
+            rows,
+            actions,
+            ..Default::default()
         })
     }
 
