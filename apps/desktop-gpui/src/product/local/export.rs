@@ -1,7 +1,7 @@
 use std::{io::Write, path::Path};
 
 use desktop_runtime::Result;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{data::CanonicalMeeting, failure};
 
@@ -98,6 +98,7 @@ pub fn content(
             Some("markdown") => body.trim().to_owned(),
             Some("prosemirror_json") => {
                 let value: Value = serde_json::from_str(body).map_err(failure)?;
+                let value = readable(value);
                 ensure_renderable(&value)?;
                 takeaway_tiptap::tiptap_json_to_md(&value).map_err(failure)?
             }
@@ -176,6 +177,55 @@ fn duration_label(ms: i64) -> Option<String> {
         _ if minutes >= 60 => Some(format!("{}h {}m", minutes / 60, minutes % 60)),
         _ => Some(format!("{minutes}m")),
     }
+}
+
+/// What the Markdown writer can't say, said as plain text: a mention as its label, an attached
+/// file as its name, a table as one line per row, underline as ordinary words.
+fn readable(mut node: Value) -> Value {
+    let kind = node["type"].as_str().unwrap_or_default().to_owned();
+    if kind.starts_with("mention-") {
+        return json!({"type": "text", "text": node["attrs"]["label"].as_str().unwrap_or_default()});
+    }
+    if kind == "fileAttachment" {
+        let name = node["attrs"]["name"]
+            .as_str()
+            .filter(|name| !name.is_empty());
+        return paragraph(name.unwrap_or("Attached file"));
+    }
+    if let Some(marks) = node["marks"].as_array_mut() {
+        marks.retain(|mark| mark["type"] != "underline");
+    }
+    if let Some(children) = node["content"].as_array_mut() {
+        *children = std::mem::take(children).into_iter().map(readable).collect();
+    }
+    if kind == "table" {
+        let rows = node["content"].as_array().into_iter().flatten();
+        let lines: Vec<Value> = rows.map(|row| paragraph(&line(row))).collect();
+        return json!({"type": "blockquote", "content": lines});
+    }
+    node
+}
+
+fn paragraph(text: &str) -> Value {
+    let content = (!text.is_empty()).then(|| json!({"type": "text", "text": text}));
+    json!({"type": "paragraph", "content": content.into_iter().collect::<Vec<_>>()})
+}
+
+/// A table row's cells, separated by bars.
+fn line(row: &Value) -> String {
+    fn words(node: &Value, out: &mut String) {
+        out.push_str(node["text"].as_str().unwrap_or_default());
+        for child in node["content"].as_array().into_iter().flatten() {
+            words(child, out);
+        }
+    }
+    let cells = row["content"].as_array().into_iter().flatten();
+    let cells = cells.map(|cell| {
+        let mut text = String::new();
+        words(cell, &mut text);
+        text
+    });
+    cells.collect::<Vec<_>>().join(" | ")
 }
 
 fn ensure_renderable(value: &Value) -> Result<()> {
@@ -399,6 +449,87 @@ fn markdown_to_org(markdown: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One note whose body is this JSON document.
+    fn meeting(body: serde_json::Value) -> CanonicalMeeting {
+        CanonicalMeeting {
+            version: 1,
+            session: json!({"title": "Sync", "created_at": "2026-01-05T10:00:00Z"}),
+            documents: vec![json!({
+                "id": "d1",
+                "kind": "note",
+                "body_format": "prosemirror_json",
+                "body": body.to_string(),
+            })],
+            transcripts: Vec::new(),
+            participants: Vec::new(),
+            humans: Vec::new(),
+            self_human_id: None,
+        }
+    }
+
+    #[test]
+    fn every_text_format_exports_mentions_tables_attachments_and_underline() {
+        let meeting = meeting(json!({
+            "type": "doc",
+            "content": [
+                {"type": "paragraph", "content": [
+                    {"type": "text", "text": "Met "},
+                    {"type": "mention-@", "attrs": {"id": "h1", "type": "human", "label": "Ada"}},
+                    {"type": "text", "text": " about "},
+                    {"type": "text", "text": "this", "marks": [{"type": "underline"}]},
+                ]},
+                {"type": "table", "content": [
+                    {"type": "tableRow", "content": [
+                        {"type": "tableCell", "content": [
+                            {"type": "paragraph", "content": [{"type": "text", "text": "A"}]},
+                        ]},
+                        {"type": "tableCell", "content": [
+                            {"type": "paragraph", "content": [{"type": "text", "text": "B"}]},
+                        ]},
+                    ]},
+                    {"type": "tableRow", "content": [
+                        {"type": "tableCell", "content": [
+                            {"type": "paragraph", "content": [{"type": "text", "text": "C"}]},
+                        ]},
+                        {"type": "tableCell", "content": [
+                            {"type": "paragraph", "content": [{"type": "text", "text": "D"}]},
+                        ]},
+                    ]},
+                ]},
+                {"type": "fileAttachment", "attrs": {"attachmentId": "att-1", "name": "slides.pdf"}},
+            ],
+        }));
+        let root = tempfile::tempdir().unwrap();
+        for (format, extension) in [
+            (Format::Text, "txt"),
+            (Format::Markdown, "md"),
+            (Format::Org, "org"),
+            (Format::Pdf, "pdf"),
+        ] {
+            let path = root.path().join(format!("export.{extension}"));
+            export(
+                &meeting,
+                &ExportOptions {
+                    format,
+                    memo: true,
+                    ..Default::default()
+                },
+                &path,
+            )
+            .unwrap_or_else(|error| panic!("{format:?}: {error}"));
+            let bytes = std::fs::read(&path).unwrap();
+            assert!(!bytes.is_empty(), "{format:?} wrote nothing");
+            if format == Format::Pdf {
+                assert!(bytes.starts_with(b"%PDF"), "PDF export is not a PDF");
+                continue;
+            }
+            let text = String::from_utf8(bytes).unwrap();
+            for wanted in ["Met Ada about this", "A", "B", "C", "D", "slides.pdf"] {
+                assert!(text.contains(wanted), "{format:?} lacks {wanted:?}: {text}");
+            }
+        }
+    }
 
     #[test]
     fn duration_label_shows_seconds_under_a_minute_and_rounds_minutes() {

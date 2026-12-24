@@ -1,21 +1,37 @@
 #!/bin/zsh
 # Builds Takeaway Staging from this checkout and publishes it, one version above the live one,
 # or at APP_VERSION when that is set.
-# Run by the deploy-staging workflow. Needs TAKEAWAY_ISSUER_URL, TAKEAWAY_API_URL,
-# STAGING_BUCKET, STAGING_DOWNLOADS, Cloudflare credentials and UPDATER_SIGNING_PRIVATE_KEY in
-# the environment; on a Mac that holds the key in its keychain, the last can be left out.
+# Three stages, as in publish-production.sh, so third-party build code never gets a secret in
+# its env:
+#
+#   build   compiles everything. Needs TAKEAWAY_ISSUER_URL, TAKEAWAY_API_URL, POSTHOG_API_KEY and
+#           STAGING_DOWNLOADS.
+#   sign    bundles, signs, notarises and signs the update. Takes APPLE_SIGNING_IDENTITY,
+#           APPLE_TEAM_ID, APPLE_ID and APPLE_PASSWORD (or APPLE_NOTARY_PROFILE), and
+#           UPDATER_SIGNING_PRIVATE_KEY.
+#   upload  checks the bundle, then uploads. Needs STAGING_BUCKET, STAGING_DOWNLOADS and
+#           Cloudflare credentials.
+#
+# The deploy-staging workflow runs each stage as its own step. With no argument, all three run;
+# on a Mac that holds the update key in its keychain, the key can be left out.
+# shortcut: the limits of this split are the ones noted in publish-production.sh; give signing
+# its own job on a fresh runner if the dependency tree stops being trusted.
 set -euo pipefail
 
-: "${TAKEAWAY_ISSUER_URL:?}" "${TAKEAWAY_API_URL:?}" "${STAGING_BUCKET:?}" "${STAGING_DOWNLOADS:?}"
-# The app's analytics key is a public project key that ships inside the app. Stopping here beats
-# shipping a build that silently sends no usage or error reports.
-[[ "${POSTHOG_API_KEY:-}" == phc_* ]] || { echo "POSTHOG_API_KEY is missing or not a phc_ project key. Add the POSTHOG_API_KEY secret to this environment." >&2; exit 1; }
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 APP="$ROOT/apps/desktop-gpui"
 # Kept between runs so each build only recompiles what changed.
 CACHE="${TAKEAWAY_STAGING_CACHE:-$HOME/Library/Caches/takeaway-staging-ci}"
+BUNDLE="$APP/target/packaging.noindex/aarch64-apple-darwin/release/bundle"
+SECRETS=(APPLE_ID APPLE_PASSWORD UPDATER_SIGNING_PRIVATE_KEY CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID)
 mkdir -p "$CACHE"
 
+build() (
+unset $SECRETS
+: "${TAKEAWAY_ISSUER_URL:?}" "${TAKEAWAY_API_URL:?}" "${STAGING_DOWNLOADS:?}"
+# The app's analytics key is a public project key that ships inside the app. Stopping here beats
+# shipping a build that silently sends no usage or error reports.
+[[ "${POSTHOG_API_KEY:-}" == phc_* ]] || { echo "POSTHOG_API_KEY is missing or not a phc_ project key. Add the POSTHOG_API_KEY secret to this environment." >&2; exit 1; }
 live=$(curl -fsS "$STAGING_DOWNLOADS/latest.json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')
 if [[ -n "${APP_VERSION:-}" ]]; then
   VERSION=$APP_VERSION
@@ -31,12 +47,12 @@ else
   VERSION=$(python3 -c 'import sys; a,b,c=sys.argv[1].split("."); print(f"{a}.{b}.{int(c)+1}")' "$live")
 fi
 echo "Publishing staging $VERSION (live: $live)"
+print -r -- "$VERSION" > "$CACHE/version"
 
 export TAKEAWAY_CHANNEL=staging APP_VERSION=$VERSION
 
 echo "== CLI"
-# The update signer is built here, with the CLI, as production does. Left to bundle.py it compiles in debug
-# (2m26 in run 50806153925) while the signing key is already in the environment.
+# The update signer is built here, with the CLI, so the sign stage compiles nothing.
 (cd "$ROOT" && CARGO_TARGET_DIR="$CACHE/workspace" cargo build --locked --release -p takeaway-cli \
   && CARGO_TARGET_DIR="$CACHE/workspace" cargo build --locked --release -p updater-core --bins)
 # An official CLI ignores POSTHOG_HOST only if it was built with its channel.
@@ -51,15 +67,24 @@ echo "== App"
 (cd "$APP" && CARGO_TARGET_DIR="$CACHE/app" cargo build --locked --release)
 # The app ships stripped; its dSYM turns crash reports back into names and lines.
 "$APP/packaging/archive-dsym.sh" "$CACHE/app/release/desktop-gpui" "$APP/target/dsym/Takeaway-Staging-$VERSION.dSYM.zip"
+)
+
+sign() (
+unset CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID
+VERSION=$(<"$CACHE/version")
 
 echo "== Bundle"
 # Ad-hoc unless a Developer ID identity is given; APPLE_NOTARY_PROFILE turns on notarisation.
-(cd "$APP" && APPLE_SIGNING_IDENTITY="${APPLE_SIGNING_IDENTITY:--}" UPDATER_SIGNER="$CACHE/workspace/release/sign-updater-artifact" \
+(cd "$APP" && APPLE_SIGNING_IDENTITY="${APPLE_SIGNING_IDENTITY:--}" UPDATER_SIGNER="${(q)CACHE}/workspace/release/sign-updater-artifact" \
   python3 packaging/bundle.py bundle --channel staging \
   --target aarch64-apple-darwin --binary "$CACHE/app/release/desktop-gpui" --version "$VERSION" \
   --meeting-helpers ../../target/meeting-helpers)
+)
 
-BUNDLE="$APP/target/packaging.noindex/aarch64-apple-darwin/release/bundle"
+upload() (
+unset APPLE_ID APPLE_PASSWORD UPDATER_SIGNING_PRIVATE_KEY
+: "${STAGING_BUCKET:?}" "${STAGING_DOWNLOADS:?}"
+VERSION=$(<"$CACHE/version")
 DMG=$(ls "$BUNDLE"/dmg/*"_${VERSION}_"*.dmg)
 python3 "$APP/packaging/release_checks.py" size "$DMG"
 put() {
@@ -85,3 +110,10 @@ put Takeaway-Staging.dmg "$DMG" application/x-apple-diskimage no-cache
 put latest.json "$BUNDLE/update/latest.json" application/json no-store
 python3 "$APP/packaging/release_checks.py" feed "$BUNDLE/update" "$STAGING_DOWNLOADS"
 echo "Staging $VERSION is live"
+)
+
+case ${1:-all} in
+  build | sign | upload) $1 ;;
+  all) build; sign; upload ;;
+  *) echo "Usage: publish-staging.sh [build|sign|upload]"; exit 2 ;;
+esac

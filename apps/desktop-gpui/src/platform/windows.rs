@@ -226,9 +226,9 @@ impl WindowIdentity {
             } else {
                 Some(TitlebarOptions {
                     appears_transparent: cfg!(target_os = "macos"),
-                    // Traffic lights sit at offset 12, 25.
+                    // Centred on the top bar's middle line (`zoom::TOP_BAR`).
                     traffic_light_position: matches!(self, Self::Main | Self::Note(_))
-                        .then(|| point(px(12.), px(16.))),
+                        .then(|| point(px(12.), px(21.))),
                     ..Default::default()
                 })
             },

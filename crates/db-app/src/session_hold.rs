@@ -32,7 +32,8 @@ pub async fn list_local_hold_sessions(
     }
     sources.push("SELECT json_extract(value_json,'$.sessionId') AS id FROM app_settings WHERE CASE WHEN json_valid(value_json) THEN id='capture_usage:'||json_extract(value_json,'$.sessionId')||':'||json_extract(value_json,'$.transcriptId') ELSE 0 END".into());
     sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT DISTINCT id FROM ({}) WHERE id<>'' AND id>? ORDER BY id COLLATE BINARY LIMIT ?",
+        // A locked meeting is left out whichever row names it.
+        "SELECT DISTINCT id FROM ({}) WHERE id<>'' AND id>? AND id NOT IN (SELECT id FROM sessions WHERE locked<>0) ORDER BY id COLLATE BINARY LIMIT ?",
         sources.join(" UNION ")
     )))
     .bind(after)
@@ -112,6 +113,7 @@ pub async fn local_hold_tables(
                 "({CAPTURE_USAGE_SESSION_PREDICATE}) OR ({})
                  OR id IN ('capture_lifecycle_pending:'||?1,'capture_audio_saved:'||?1,
                            'auto_enhance_pending:'||?1,'session_audio_retention_exempt:'||?1,
+                           'partial_notes:'||?1,
                            'capture_incomplete:'||?1||':audio-recovery',
                            'capture_incomplete:'||?1||':audio-cleanup')
                  OR id IN (SELECT 'capture_incomplete:'||?1||':'||id FROM transcripts WHERE session_id=?1)

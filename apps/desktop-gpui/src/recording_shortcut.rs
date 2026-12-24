@@ -824,11 +824,9 @@ impl RecordingShortcut {
                 return;
             };
             loop {
-                if watch
-                    .terminal_error()
-                    .or_else(|| watch.errors.try_recv().ok())
-                    .is_some()
-                {
+                // One failed read is not the end of the watch; only a terminal error is.
+                while watch.errors.try_recv().is_ok() {}
+                if watch.terminal_error().is_some() {
                     break;
                 }
                 let rows = watch.snapshots.borrow_and_update().rows.clone();

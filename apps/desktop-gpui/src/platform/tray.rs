@@ -682,4 +682,18 @@ mod tests {
             assert!(native_icon(icon).is_ok());
         }
     }
+
+    /// A write in place left half a file after a crash, which reads as "not set".
+    #[test]
+    fn the_tray_setting_is_replaced_whole_and_not_rewritten_in_place() {
+        use crate::application::lifecycle::TraySettings;
+        let directory = tempfile::tempdir().unwrap();
+        let settings = TraySettings(directory.path().join("tray.json"));
+        settings.set_show_events(true).unwrap();
+        let old = directory.path().join("old");
+        std::fs::hard_link(&settings.0, &old).unwrap();
+        settings.set_show_events(false).unwrap();
+        assert!(!settings.show_events());
+        assert!(TraySettings(old).show_events());
+    }
 }

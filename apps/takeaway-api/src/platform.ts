@@ -60,8 +60,8 @@ export async function verifyAccessToken(
 ): Promise<AccessClaims> {
   const parts = token.split(".");
   if (parts.length !== 3) throw new TokenError("malformed");
-  let header: { alg?: string; typ?: string; kid?: string };
-  let claims: AccessClaims;
+  let header: unknown;
+  let claims: unknown;
   let sig: Uint8Array;
   try {
     header = JSON.parse(dec.decode(fromB64url(parts[0])));
@@ -70,9 +70,16 @@ export async function verifyAccessToken(
   } catch {
     throw new TokenError("malformed");
   }
-  if (header.alg !== "ES256" || header.typ !== "at+jwt")
+  if (!header || typeof header !== "object" || Array.isArray(header))
     throw new TokenError("wrong type");
-  const jwk = opts.jwks.keys.find((k) => k.kid === header.kid);
+  const { alg, typ, kid } = header as {
+    alg?: unknown;
+    typ?: unknown;
+    kid?: unknown;
+  };
+  if (alg !== "ES256" || typ !== "at+jwt") throw new TokenError("wrong type");
+  if (typeof kid !== "string" || !kid) throw new TokenError("wrong type");
+  const jwk = opts.jwks.keys.find((k) => k.kid === kid);
   if (!jwk) throw new TokenError("unknown key");
   const ok = await crypto.subtle.verify(
     SIG,
@@ -81,15 +88,28 @@ export async function verifyAccessToken(
     enc.encode(`${parts[0]}.${parts[1]}`),
   );
   if (!ok) throw new TokenError("bad signature");
+  if (!claims || typeof claims !== "object" || Array.isArray(claims))
+    throw new TokenError("malformed");
   const now = opts.now ?? Math.floor(Date.now() / 1000);
   const leeway = opts.leeway ?? 60;
-  if (claims.iss !== opts.issuer) throw new TokenError("wrong issuer");
-  if (claims.aud !== opts.audience) throw new TokenError("wrong audience");
-  if (typeof claims.exp !== "number" || claims.exp + leeway <= now)
+  const c = claims as Partial<AccessClaims>;
+  if (c.iss !== opts.issuer) throw new TokenError("wrong issuer");
+  if (c.aud !== opts.audience) throw new TokenError("wrong audience");
+  if (
+    typeof c.exp !== "number" ||
+    !Number.isFinite(c.exp) ||
+    c.exp + leeway <= now
+  )
     throw new TokenError("expired");
-  if (typeof claims.sub !== "string" || !claims.sub)
+  if (typeof c.sub !== "string" || !c.sub)
     throw new TokenError("no subject");
-  return claims;
+  if (typeof c.iat !== "number" || !Number.isFinite(c.iat))
+    throw new TokenError("no issued time");
+  if (typeof c.scope !== "string" || typeof c.client_id !== "string")
+    throw new TokenError("malformed");
+  if (c.sid !== undefined && typeof c.sid !== "string")
+    throw new TokenError("malformed");
+  return c as AccessClaims;
 }
 
 /** Signed out at or sids revoked. Every copy is only kept for 15 minutes, the token lifetime plus margin. */
@@ -105,8 +125,9 @@ export function isRevoked(
   r: Revocation | null | undefined,
 ): boolean {
   if (!r) return false;
-  if (r.signedOutAt !== null && claims.iat < r.signedOutAt) return true;
-  return !!claims.sid && r.sids.includes(claims.sid);
+  if (typeof r.signedOutAt === "number" && claims.iat <= r.signedOutAt)
+    return true;
+  return !!claims.sid && Array.isArray(r.sids) && r.sids.includes(claims.sid);
 }
 
 /** The KV copy, up to about a minute behind. For requests that skip the user's Durable Object. */

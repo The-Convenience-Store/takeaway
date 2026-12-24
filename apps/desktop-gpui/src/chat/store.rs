@@ -193,9 +193,10 @@ impl ChatMessage {
     }
 }
 
-/// A meeting's chat shares its note's id; it stays hidden while the note is deleted, or locked and
-/// not revealed. Binds `crate::meeting::access::param()`.
-const NOTE_READABLE: &str = "NOT EXISTS (SELECT 1 FROM sessions AS s WHERE s.id = g.id AND (s.deleted_at IS NOT NULL OR (s.locked <> 0 AND s.id NOT IN (SELECT value FROM json_each(?)))))";
+/// A chat stays hidden while a note it used is deleted, or locked and not revealed: the meeting's
+/// own chat shares the note's id, and any other names the note in a message or a tool's answer.
+/// Binds `crate::meeting::access::param()`.
+const NOTE_READABLE: &str = "NOT EXISTS (SELECT 1 FROM sessions AS s WHERE s.id <> '' AND (s.deleted_at IS NOT NULL OR (s.locked <> 0 AND s.id NOT IN (SELECT value FROM json_each(?)))) AND (s.id = g.id OR EXISTS (SELECT 1 FROM chat_messages AS u WHERE u.chat_group_id = g.id AND u.deleted_at IS NULL AND instr(u.metadata_json || u.parts_json, s.id) > 0)))";
 
 /// The general scope excludes groups whose messages were sent from automations.
 const GENERAL_SCOPE: &str = "NOT EXISTS (SELECT 1 FROM chat_messages AS m WHERE m.chat_group_id = g.id AND m.deleted_at IS NULL AND CASE WHEN json_valid(m.metadata_json) THEN json_extract(m.metadata_json, '$.chatScope') ELSE NULL END = 'automations')";
@@ -605,6 +606,70 @@ mod tests {
             crate::meeting::access::open("locked-chat");
             assert_eq!(visible().await, (1, 1));
             crate::meeting::access::close("locked-chat");
+            runtime.shutdown().await.unwrap();
+        });
+    }
+
+    #[test]
+    fn history_hides_a_chat_that_used_a_locked_or_deleted_note() {
+        futures::executor::block_on(async {
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+                database: directory.path().join("chat.sqlite"),
+            })
+            .unwrap();
+            ready.receive().await.unwrap();
+            let run = |sql: Vec<_>| {
+                let reply = runtime.submit(|services| async move {
+                    services
+                        .executor
+                        .execute_transaction(sql)
+                        .await
+                        .map_err(failure)
+                });
+                async move { reply.unwrap().receive().await.unwrap() }
+            };
+            run(vec![statement("INSERT INTO sessions (id, owner_user_id, title, locked) VALUES ('quoted-note', 'owner-1', 'Locked', 1)", vec![], Some(1))]).await;
+            // However the chat reached the note: open beside it, mentioned, or read by a tool.
+            for (group, parts, metadata) in [
+                ("open", "[]", r#"{"contextSession":"quoted-note"}"#),
+                (
+                    "mention",
+                    "[]",
+                    r#"{"contextRefs":[{"kind":"session","sessionId":"quoted-note"}]}"#,
+                ),
+                (
+                    "tool",
+                    r#"[{"type":"tool-search","output":{"id":"quoted-note"}}]"#,
+                    "not json",
+                ),
+            ] {
+                run(vec![
+                    statement("INSERT INTO chat_groups (id, owner_user_id) VALUES (?, 'owner-1')", vec![json!(group)], Some(1)),
+                    statement("INSERT INTO chat_messages (id, chat_group_id, owner_user_id, role, parts_json, metadata_json) VALUES (?, ?, 'owner-1', 'user', ?, ?)", vec![json!(group), json!(group), json!(parts), json!(metadata)], Some(1)),
+                ])
+                .await;
+            }
+            let visible = || async {
+                let mut threads = 0;
+                for group in ["open", "mention", "tool"] {
+                    let reply = messages(&runtime, group.into(), CancellationToken::new());
+                    threads += reply.unwrap().receive().await.unwrap().len().min(1);
+                }
+                let groups = recent_groups(&runtime, 5).unwrap().receive().await.unwrap();
+                (groups.len(), threads)
+            };
+            assert_eq!(visible().await, (0, 0));
+            crate::meeting::access::open("quoted-note");
+            assert_eq!(visible().await, (3, 3));
+            run(vec![statement(
+                "UPDATE sessions SET deleted_at = 'now' WHERE id = 'quoted-note'",
+                vec![],
+                Some(1),
+            )])
+            .await;
+            assert_eq!(visible().await, (0, 0));
+            crate::meeting::access::close("quoted-note");
             runtime.shutdown().await.unwrap();
         });
     }

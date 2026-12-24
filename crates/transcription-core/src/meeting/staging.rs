@@ -1,6 +1,6 @@
-//! Raw helper files for one capture live under `<root>/<capture_id>/` with a manifest naming the
-//! capture. They are a temporary second copy: removed once Takeaway adopted the audio, kept for
-//! recovery otherwise, and never kept past `STAGING_MAX_AGE`.
+//! Helper files for one capture live under `<root>/<capture_id>/` with a manifest naming the
+//! capture. They hold no audio: removed once Takeaway adopted the recording, and never kept past
+//! `STAGING_MAX_AGE`.
 
 use std::fs;
 use std::io;

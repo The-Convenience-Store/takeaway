@@ -323,9 +323,9 @@ impl TraySettings {
 
     /// Blocks on the file system.
     pub(crate) fn set_show_events(&self, show: bool) -> std::io::Result<()> {
-        std::fs::write(
+        takeaway_storage::fs::atomic_write(
             &self.0,
-            json!({ SHOW_EVENTS_IN_MENU_BAR: show }).to_string(),
+            &json!({ SHOW_EVENTS_IN_MENU_BAR: show }).to_string(),
         )
     }
 }
@@ -398,14 +398,14 @@ impl ApplicationView {
         }
     }
 
-    pub fn tray_model(&self) -> TrayModel {
+    pub fn tray_model(&self, cx: &gpui::App) -> TrayModel {
         let (phase, session) = self.capture_phase().unwrap_or((Phase::Idle, None));
         let recording = matches!(phase, Phase::Loading | Phase::Listening);
         let recording_title = self
             .lifecycle
             .recording_title
             .as_ref()
-            .filter(|(id, _)| Some(id) == session.as_ref())
+            .filter(|(id, _)| Some(id) == session.as_ref() && !super::lock::is_gated(cx))
             .and_then(|(_, title)| title.clone());
         let now_ms = Utc::now().timestamp_millis() as f64;
         TrayModel::new(
@@ -1200,6 +1200,8 @@ fn download_percent(downloaded: u64, total: u64) -> Option<u8> {
 }
 #[cfg(test)]
 mod tests {
+    mod recording_bar;
+
     use gpui::{AppContext as _, Focusable as _};
 
     use super::*;
@@ -3252,128 +3254,6 @@ mod tests {
                 .update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
             let _ = futures::executor::block_on(runtime.shutdown());
         }
-    }
-
-    #[gpui::test]
-    fn floating_bar_hides_while_main_window_is_active_and_reopens_on_deactivate(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        let fixture = open_app_with_detached_note(cx);
-        let activate = |window: gpui::AnyWindowHandle, cx: &mut gpui::TestAppContext| {
-            let _ = cx.update(|cx| cx.update_window(window, |_, win, _| win.activate_window()));
-            cx.run_until_parked();
-        };
-
-        activate(fixture.main_window, cx);
-        cx.read(|cx| assert!(fixture.app_entity.read(cx).main_window_active));
-
-        cx.update(|cx| {
-            let live = fixture.app_entity.read(cx).meeting_host.live().clone();
-            live.update(cx, |state, cx| {
-                state.set(
-                    Some(crate::meeting::live::LiveMeeting::new(
-                        fixture.session_id.clone(),
-                        crate::meeting::live::SessionMode::Active,
-                    )),
-                    cx,
-                );
-            });
-        });
-        cx.run_until_parked();
-        cx.read(|cx| assert!(!fixture.app_entity.read(cx).meeting_host.floating_open()));
-
-        activate(fixture.detached_window, cx);
-        cx.read(|cx| {
-            let app = fixture.app_entity.read(cx);
-            assert!(!app.main_window_active);
-            assert!(app.meeting_host.floating_open());
-        });
-
-        let (open_bounds, expected_display_id) = cx.update(|cx| {
-            let bounds = fixture
-                .app_entity
-                .update(cx, |app, cx| app.meeting_host.floating_bounds(cx))
-                .expect("floating bounds while open");
-            let display_id = fixture
-                .app_entity
-                .update(cx, |app, cx| app.meeting_host.floating_display_id(cx));
-            (bounds, display_id)
-        });
-
-        activate(fixture.main_window, cx);
-        cx.read(|cx| {
-            let app = fixture.app_entity.read(cx);
-            assert!(app.main_window_active);
-            assert!(!app.meeting_host.floating_open());
-        });
-
-        activate(fixture.detached_window, cx);
-        cx.update(|cx| {
-            let (main_active, open) = {
-                let app = fixture.app_entity.read(cx);
-                (app.main_window_active, app.meeting_host.floating_open())
-            };
-            assert!(!main_active);
-            assert!(open);
-            let bounds = fixture
-                .app_entity
-                .update(cx, |app, cx| app.meeting_host.floating_bounds(cx));
-            let display_id = fixture
-                .app_entity
-                .update(cx, |app, cx| app.meeting_host.floating_display_id(cx));
-            assert_eq!(bounds, Some(open_bounds));
-            assert_eq!(display_id, expected_display_id);
-        });
-
-        activate(fixture.main_window, cx);
-        cx.update(|cx| {
-            let session = fixture.session_id.clone();
-            fixture.app_entity.update(cx, |app, _| {
-                app.meeting_host.save_floating_for_test(
-                    session,
-                    Some(gpui::DisplayId::new(u64::MAX)),
-                    gpui::point(gpui::px(9999.), gpui::px(9999.)),
-                );
-            });
-        });
-
-        activate(fixture.detached_window, cx);
-        cx.update(|cx| {
-            let bounds = fixture
-                .app_entity
-                .update(cx, |app, cx| app.meeting_host.floating_bounds(cx))
-                .expect("reopened on default display");
-            assert_ne!(bounds.origin, gpui::point(gpui::px(9999.), gpui::px(9999.)));
-        });
-
-        activate(fixture.main_window, cx);
-        cx.read(|cx| {
-            let app = fixture.app_entity.read(cx);
-            assert!(app.main_window_active);
-            assert!(!app.meeting_host.floating_open());
-        });
-
-        cx.update(|cx| {
-            let workspace = fixture.app_entity.read(cx).workspace.clone();
-            workspace.update(cx, |_, cx| {
-                cx.emit(crate::workspace::WorkspaceAction::OpenFloatingPanel);
-            });
-        });
-        cx.run_until_parked();
-        cx.read(|cx| assert!(fixture.app_entity.read(cx).meeting_host.floating_open()));
-
-        activate(fixture.main_window, cx);
-        cx.read(|cx| {
-            let app = fixture.app_entity.read(cx);
-            assert!(app.main_window_active);
-            assert!(!app.meeting_host.floating_open());
-        });
-
-        let _ = cx.update(|cx| {
-            let _ = cx.update_window(fixture.detached_window, |_, win, _| win.remove_window());
-            cx.update_window(fixture.main_window, |_, win, _| win.remove_window())
-        });
-        let _ = futures::executor::block_on(fixture.runtime.shutdown());
     }
 
     #[gpui::test]

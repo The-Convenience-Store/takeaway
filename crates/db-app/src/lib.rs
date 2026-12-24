@@ -7,6 +7,7 @@ mod calendar_sync_ops;
 mod calendar_types;
 mod capture_lifecycle_ops;
 mod capture_usage_ops;
+mod chat_purge;
 mod contact_ops;
 mod event_ops;
 mod event_types;

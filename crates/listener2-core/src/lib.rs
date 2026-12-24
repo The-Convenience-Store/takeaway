@@ -6,7 +6,8 @@ mod subtitle;
 
 pub use batch::{
     BatchParams, BatchProvider, BatchRunMode, BatchRunOutput, FRESH_TOKEN, KnownSpeaker,
-    RETRANSCRIBE, TokenSource, expects_progressive_batch, run_batch, uses_local_diarization,
+    MEETING_PIECE, RETRANSCRIBE, TokenSource, expects_progressive_batch, run_batch,
+    uses_local_diarization,
 };
 pub use error::*;
 pub use events::*;

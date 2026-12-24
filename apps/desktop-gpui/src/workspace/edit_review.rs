@@ -502,11 +502,14 @@ fn diff(old: &str, new: &str) -> Vec<DiffLine> {
         .collect()
 }
 
+/// The deepest nesting drawn, so indentation cannot push a line out of view.
+const MAX_DEPTH: usize = 8;
+
 /// A Markdown line as a reader sees it: its nesting, whether it is a heading, its bullet
-/// and its text without markers.
+/// (a task's shows whether it is ticked) and its text without markers.
 pub(crate) fn plain_line(line: &str) -> (usize, bool, Option<String>, String) {
     let trimmed = line.trim_start();
-    let depth = (line.len() - trimmed.len()) / 2;
+    let depth = ((line.len() - trimmed.len()) / 2).min(MAX_DEPTH);
     let heading = trimmed.starts_with('#');
     let (bullet, rest) = if heading {
         (None, trimmed.trim_start_matches('#'))
@@ -520,14 +523,26 @@ pub(crate) fn plain_line(line: &str) -> (usize, bool, Option<String>, String) {
     } else {
         let digits = trimmed.chars().take_while(char::is_ascii_digit).count();
         match trimmed[digits..].strip_prefix(". ") {
-            Some(rest) if digits > 0 => (Some(trimmed[..digits + 1].to_owned()), rest),
+            // Markdown numbers have at most nine digits; a longer run is shown as text.
+            Some(rest) if (1..=9).contains(&digits) => {
+                (Some(trimmed[..digits + 1].to_owned()), rest)
+            }
             _ => (None, trimmed),
         }
     };
-    let rest = rest
-        .strip_prefix("[ ] ")
-        .or_else(|| rest.strip_prefix("[x] "))
-        .unwrap_or(rest);
+    let task = [("[ ] ", "☐"), ("[x] ", "☑"), ("[X] ", "☑")]
+        .iter()
+        .find_map(|(marker, symbol)| Some((rest.strip_prefix(marker)?, *symbol)));
+    let (bullet, rest) = match task {
+        Some((rest, symbol)) => {
+            let bullet = match bullet {
+                Some(number) if number != "•" => format!("{number} {symbol}"),
+                _ => symbol.to_owned(),
+            };
+            (Some(bullet), rest)
+        }
+        None => (bullet, rest),
+    };
     let text = rest
         .trim()
         .replace("**", "")
@@ -670,10 +685,23 @@ fn diff_view(lines: &[DiffLine], colors: Theme, cx: &App) -> Div {
                     .font_weight(gpui::FontWeight::SEMIBOLD)
             })
             .children(bullet.map(|bullet| {
+                let task = bullet.ends_with(['☐', '☑']);
+                let ticked = bullet.ends_with('☑');
+                // Marked when the box or the bullet itself is what changed.
+                let changed =
+                    partners[index].is_some_and(|partner| plain[partner].2 != plain[index].2);
                 div()
+                    .id(("diff-bullet", index))
                     .flex_shrink_0()
                     .min_w(px(12.))
                     .text_color(colors.muted_foreground)
+                    .when(changed && line.change == Change::Added, |bullet| {
+                        bullet.bg(colors.success.opacity(0.2))
+                    })
+                    .when(changed && line.change == Change::Removed, |bullet| {
+                        bullet.text_color(colors.destructive)
+                    })
+                    .when(task, |bullet| bullet.a11y_checkbox(text.clone(), ticked))
                     .child(bullet)
             }))
             .child(
@@ -856,6 +884,25 @@ mod tests {
             plain_line("2. Ask Ben"),
             (0, false, Some("2.".to_owned()), "Ask Ben".to_owned())
         );
+    }
+
+    #[test]
+    fn a_task_shows_whether_it_is_ticked() {
+        let bullet = |line| plain_line(line).2;
+        assert_eq!(bullet("- [ ] Send contract"), Some("☐".to_owned()));
+        assert_eq!(bullet("- [x] Send contract"), Some("☑".to_owned()));
+        assert_eq!(bullet("* [X] Send contract"), Some("☑".to_owned()));
+        assert_eq!(bullet("2. [x] Send contract"), Some("2. ☑".to_owned()));
+        assert_eq!(bullet("- Send contract"), Some("•".to_owned()));
+    }
+
+    #[test]
+    fn indent_and_numbers_cannot_push_text_out_of_view() {
+        let deep = format!("{}- Wire the money", " ".repeat(400));
+        assert_eq!(plain_line(&deep).0, 8);
+        let long = format!("{}. Wire the money", "1".repeat(400));
+        assert_eq!(plain_line(&long).2, None);
+        assert_eq!(plain_line(&long).3, long);
     }
 
     #[test]

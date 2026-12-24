@@ -170,6 +170,11 @@ pub(super) fn unique_recognized_meeting_bundle(
     Ok(recognized[0])
 }
 
+/// Whether an app with this bundle id is running.
+pub fn app_running(bundle_id: &str) -> bool {
+    !running_apps_for_bundle(bundle_id).is_empty()
+}
+
 #[cfg(target_os = "macos")]
 pub(super) fn running_apps_for_bundle(bundle_id: &str) -> Vec<(MeetingApp, i32)> {
     let mut apps = Vec::new();

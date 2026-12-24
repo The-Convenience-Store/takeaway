@@ -1,4 +1,4 @@
-import { alert, type AlertKind } from "./metering";
+import { alert, readBodyText, type AlertKind } from "./metering";
 import { pieceOf, SONIOX_KEEP_MS } from "./pieces";
 import { type Piece, unavailable } from "./recordings";
 import { user } from "./user-state";
@@ -28,6 +28,8 @@ export const ORPHAN_AGE_MS = LONGEST_REQUEST_MS + 10 * 60_000;
 
 /** The header Soniox sends back on its callback, carrying SONIOX_WEBHOOK_SECRET. */
 const WEBHOOK_HEADER = "x-takeaway-webhook";
+/** The callback's JSON body is tiny (an id and a status), so cap it before parsing. */
+export const MAX_WEBHOOK_BODY_BYTES = 16 * 1024;
 
 interface SonioxToken {
   text: string;
@@ -234,6 +236,9 @@ export async function startAtSoniox(
   if (!created?.ok) {
     console.error("soniox transcription refused", created?.status);
     ctx.waitUntil(removeAtSoniox(env, `files/${file}`));
+    // The request picks the languages and words: one Soniox rejects was never let in.
+    const status = created?.status ?? 500;
+    if (status === 400 || status === 422) piece.badRequest = true;
     return fail("soniox_failed", { step: "create", status: created?.status });
   }
   return { job: (await created.json<{ id: string }>()).id, file };
@@ -288,7 +293,18 @@ export async function sonioxCallback(
     !(await sameSecret(req.headers.get(WEBHOOK_HEADER) ?? "", secret))
   )
     return new Response("Not found", { status: 404 });
-  const { id } = (await req.json<{ id?: string }>().catch(() => null)) ?? {};
+  const text = await readBodyText(req, MAX_WEBHOOK_BODY_BYTES);
+  if (text instanceof Response) return text;
+  let parsed: unknown = null;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    parsed = null;
+  }
+  const id =
+    parsed && typeof parsed === "object"
+      ? (parsed as { id?: unknown }).id
+      : undefined;
   if (typeof id !== "string") return new Response(null, { status: 204 });
   // Whose job it is, from the callback's own address; jobs from before that ask Soniox.
   const named = jobOwner(new URL(req.url).searchParams.get("ref") ?? undefined);

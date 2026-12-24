@@ -35,7 +35,7 @@ mod linux;
 #[cfg(any(test, target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod node;
 #[cfg(any(test, target_os = "macos", target_os = "linux", target_os = "windows"))]
-mod platform;
+pub(crate) mod platform;
 mod types;
 #[cfg(target_os = "windows")]
 mod windows;

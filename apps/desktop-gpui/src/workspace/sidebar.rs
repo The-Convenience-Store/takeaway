@@ -689,7 +689,7 @@ impl WorkspaceView {
             .absolute()
             .top_0()
             .left_1()
-            .h(px(48.))
+            .h(px(crate::zoom::TOP_BAR))
             .pt(crate::zoom::window_controls_top(cx))
             .pl(crate::zoom::window_controls_gutter(cx))
             .child(

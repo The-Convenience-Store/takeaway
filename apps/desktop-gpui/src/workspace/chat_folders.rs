@@ -47,7 +47,7 @@ pub(crate) const CHAT_LIBRARY_SQL: &str = "WITH hidden AS (SELECT folder_path FR
         WHERE deleted_at IS NULL AND folder_path != '' AND (locked = 0 OR id IN (SELECT value FROM json_each(?1)))
         UNION ALL SELECT folder_path FROM folder_attachments WHERE deleted_at IS NULL AND folder_path != '')
     SELECT path AS folder_path, icon_json FROM folders AS f WHERE deleted_at IS NULL AND path != ''
-        AND (f.path IN (SELECT value FROM json_each(?2)) OR NOT (EXISTS (SELECT 1 FROM hidden AS h WHERE h.folder_path = f.path OR substr(h.folder_path, 1, length(f.path) + 1) = f.path || '/')
+        AND (f.path IN (SELECT value FROM json_each(?2)) OR NOT (EXISTS (SELECT 1 FROM hidden AS h WHERE h.folder_path = f.path OR substr(h.folder_path, 1, length(f.path) + 1) = f.path || '/' OR substr(f.path, 1, length(h.folder_path) + 1) = h.folder_path || '/')
             AND NOT EXISTS (SELECT 1 FROM shown AS s WHERE s.folder_path = f.path OR substr(s.folder_path, 1, length(f.path) + 1) = f.path || '/')))
     UNION ALL SELECT DISTINCT folder_path, NULL FROM shown
     LIMIT 5000";
@@ -567,7 +567,7 @@ mod tests {
         )
         .await;
         sql(
-            "INSERT INTO folders (id, path) VALUES ('vault', 'Vault')",
+            "INSERT INTO folders (id, path) VALUES ('vault', 'Vault'), ('vault-sub', 'Vault/Sub'), ('vault-sub-deep', 'Vault/Sub/Deep')",
             vec![],
         )
         .await;

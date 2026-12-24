@@ -375,6 +375,35 @@ class BaseTests(unittest.TestCase):
                 patch.object(lengths.BASELINE.__class__, "read_text", return_value="{}"):
             lengths.main()
 
+    def test_a_push_to_main_checks_the_recorded_limits_only_and_others_keep_the_base(self):
+        # The recorded ceiling was raised above the previous tip: only a push to main skips the base.
+        current = {"x.rs": {"<file>": [2200]}}
+        baseline = '{"x.rs": {"<file>": [2300]}}'
+        def git(*args):
+            if args[:2] == ("rev-parse", "--verify"):
+                return b"abc"
+            return b"x.rs" if args[0] == "ls-tree" else bytes([120, 10]) * 2000
+        cases = [
+            ("main push", {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main"}, True),
+            ("staging push", {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/staging"}, False),
+            ("pull request", {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_REF": "refs/pull/7/merge"}, False),
+            ("merge group", {"GITHUB_EVENT_NAME": "merge_group", "GITHUB_REF": "refs/gh-readonly-queue/staging/pr-7"}, False),
+        ]
+        for name, env, passes in cases:
+            with (
+                self.subTest(name),
+                patch.dict(os.environ, env),
+                patch.object(sys, "argv", ["lengths.py", "--base", "deadbeef"]),
+                patch.object(lengths, "snapshot", return_value=current),
+                patch.object(lengths, "git", side_effect=git),
+                patch.object(lengths.BASELINE.__class__, "read_text", return_value=baseline),
+            ):
+                if passes:
+                    lengths.main()
+                else:
+                    with self.assertRaises(SystemExit):
+                        lengths.main()
+
 
 class PruneTests(unittest.TestCase):
     def cache(self, key, day, ref="refs/heads/staging", id_=None):

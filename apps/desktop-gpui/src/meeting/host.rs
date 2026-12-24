@@ -2,6 +2,8 @@
 //! requests, and the floating bar window, shown while a
 //! meeting is actively listening.
 
+use std::rc::Rc;
+
 use desktop_runtime::{Result, ServiceError, SessionId};
 use gpui::{
     App, AppContext, Bounds, DisplayId, Entity, Pixels, Point, Subscription,
@@ -15,6 +17,7 @@ use super::live::{LiveState, SessionMode};
 use super::playback;
 
 type Reply = oneshot::Receiver<Result<()>>;
+type BarStop = Rc<dyn Fn(SessionId, &mut App)>;
 
 struct SavedFloating {
     session: SessionId,
@@ -42,6 +45,7 @@ pub struct MeetingHost {
     recording: Option<SessionId>,
     floating: Option<(WindowHandle<FloatingBar>, Subscription)>,
     saved_floating: Option<SavedFloating>,
+    on_bar_stop: Option<BarStop>,
 }
 
 impl MeetingHost {
@@ -51,6 +55,19 @@ impl MeetingHost {
             recording: None,
             floating: None,
             saved_floating: None,
+            on_bar_stop: None,
+        }
+    }
+
+    /// What the app does with the meeting's note when Stop is pressed on the floating bar.
+    pub fn set_on_bar_stop(&mut self, then: impl Fn(SessionId, &mut App) + 'static) {
+        self.on_bar_stop = Some(Rc::new(then));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn press_floating_stop(&self, cx: &mut App) {
+        if let Some((handle, _)) = &self.floating {
+            let _ = handle.update(cx, |_, _, cx| cx.emit(FloatingEvent::Stop));
         }
     }
 
@@ -203,6 +220,7 @@ impl MeetingHost {
                     ..Default::default()
                 };
                 let state = self.live.clone();
+                let (stopping, then) = (self.live.clone(), self.on_bar_stop.clone());
                 let services = services.clone();
                 let mut subscription = None;
                 let handle = cx
@@ -211,7 +229,14 @@ impl MeetingHost {
                         let bar = cx.new(|cx| FloatingBar::new(state, cx));
                         subscription = Some(cx.subscribe(&bar, move |_, event, cx| {
                             let reply = match event {
-                                FloatingEvent::Stop => stop(&services),
+                                FloatingEvent::Stop => {
+                                    let session =
+                                        stopping.read(cx).current().map(|live| live.session.clone());
+                                    if let (Some(then), Some(session)) = (&then, session) {
+                                        then(session, cx);
+                                    }
+                                    stop(&services)
+                                }
                                 FloatingEvent::SetPaused(paused) => {
                                     services.capture.set_paused(*paused)
                                 }

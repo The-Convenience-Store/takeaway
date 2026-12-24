@@ -15,6 +15,14 @@ import { ORPHAN_AGE_MS } from "./soniox";
 const ALLOWANCE_CACHE_MS = 5 * 60_000;
 /** Two devices recording at once is real use; more is not. */
 const MAX_RECORDINGS_AT_ONCE = 2;
+/** Copies of one unnamed piece in a day that cost nothing after the first. */
+const REPEATS_FREE = 3;
+const UNNAMED_A_DAY = 500;
+interface Unnamed {
+  audio: string;
+  at: number;
+  paid: boolean;
+}
 /** A request's share of a pool, kept from admission until its usage is on the ledger. */
 interface Hold {
   id: string;
@@ -80,8 +88,8 @@ export class UserState extends DurableObject<Env> {
   notCovered(id: string, why?: "forgotten" | "ceiling") {
     return pieces.notCovered(this.pieces, id, why);
   }
-  uploadFailed(id: string, refused = false) {
-    return pieces.uploadFailed(this.pieces, id, refused);
+  uploadFailed(id: string, refused = false, proven = false) {
+    return pieces.uploadFailed(this.pieces, id, refused, proven);
   }
   abandon(id: string, hold?: string) {
     return pieces.abandon(this.pieces, id, hold);
@@ -200,12 +208,33 @@ export class UserState extends DurableObject<Env> {
     this.cached = undefined;
   }
 
+  /**
+   * Whether an unnamed piece is billed: it has no record, so the same audio again within a day of
+   * its bill is taken as a lost reply. Past REPEATS_FREE copies each one is billed again.
+   */
+  async billUnnamed(audio: string): Promise<boolean> {
+    if (await this.ctx.storage.get("deleted")) return false;
+    const now = Date.now();
+    const seen = (
+      (await this.ctx.storage.get<Unnamed[]>("unnamed")) ?? []
+    ).filter((one) => one.at > now - 86_400_000);
+    // shortcut: 500 pieces a day are remembered; past that each one bills. Dropping old ones
+    // instead would forget free copies and give them again.
+    if (seen.length >= UNNAMED_A_DAY) return true;
+    const same = seen.filter((one) => one.audio === audio);
+    const paid =
+      !same.some((one) => one.paid) ||
+      same.filter((one) => !one.paid).length >= REPEATS_FREE;
+    await this.ctx.storage.put("unnamed", [...seen, { audio, at: now, paid }]);
+    return paid;
+  }
+
   /** deleteUser: leave the tombstone first, so nothing for this user is served or written again. */
   /** Account deleted (12-12 decision): the marker first, then everything this user had at Soniox. */
   async forget() {
     await this.ctx.storage.put("deleted", true);
     this.cached = undefined;
     await pieces.forgetAll(this.pieces);
-    await this.ctx.storage.delete("holds");
+    await this.ctx.storage.delete(["holds", "unnamed"]);
   }
 }

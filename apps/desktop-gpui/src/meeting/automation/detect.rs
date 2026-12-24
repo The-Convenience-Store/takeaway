@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::apps::MicApp;
+use super::apps::{self, MicApp, NearbyEvent};
 
 const COOLDOWN: Duration = Duration::from_secs(10 * 60);
 const DEFAULT_THRESHOLD_SECS: u64 = 15;
@@ -96,6 +96,44 @@ impl Policy {
         !self.ignored.contains(app_id)
             && (self.included.contains(app_id) || !DEFAULT_IGNORED.contains(&app_id))
     }
+}
+
+/// Apple's speech services, and processes with no app behind them. These never ask, even if
+/// the user once ignored and restored one.
+fn never_asks(id: &str) -> bool {
+    let id_lower = id.to_lowercase();
+    let apple = id_lower.starts_with("com.apple.") || !id_lower.contains(['.', '/']);
+    let speech = ["speech", "siri", "dictation", "assistantd"]
+        .iter()
+        .any(|word| id_lower.contains(word));
+    // macOS reports a bare executable by its path; the iPhone call service is one.
+    let bare = cfg!(target_os = "macos") && id.starts_with('/') && !id.ends_with("/avconferenced");
+    apple && speech || bare || id.starts_with("pid:")
+}
+
+/// Whether an app holding the microphone is worth asking about: a call app, a browser on a
+/// meeting page or during a calendar meeting, or one the user added. `meeting_page` reads the
+/// browser's windows, so it is only asked of browsers.
+pub fn asks(
+    app: &MicApp,
+    policy: &Policy,
+    event: Option<&NearbyEvent>,
+    meeting_page: impl FnOnce() -> Option<bool>,
+) -> bool {
+    if never_asks(&app.id) {
+        return false;
+    }
+    if policy.included.contains(&app.id) || apps::is_call_app(app) {
+        return true;
+    }
+    // `None`: pages can't be read, so a calendar event with a link stands in.
+    apps::is_browser(app)
+        && meeting_page().unwrap_or_else(|| {
+            event.is_some_and(|event| {
+                !event.meeting_link.is_empty()
+                    || apps::browser_platform(std::slice::from_ref(app), Some(event)).is_some()
+            })
+        })
 }
 
 #[derive(Default)]
@@ -217,8 +255,8 @@ pub fn excludable(
         .collect()
 }
 
-/// Toggles an ignored app and returns the new `(ignored, included)` lists. Re-including a
-/// default-excluded app records it as included rather than editing the defaults.
+/// Toggles an ignored app and returns the new `(ignored, included)` lists. Re-including an
+/// app records it as included, so it is asked about even if it is not a known call app.
 pub fn toggle_excluded(
     id: &str,
     ignored: &[String],
@@ -229,9 +267,7 @@ pub fn toggle_excluded(
     let mut included = included.to_vec();
     if excluded(id, &ignored, &included) {
         ignored.retain(|known| known != id);
-        if default {
-            included.push(id.to_owned());
-        }
+        included.push(id.to_owned());
     } else {
         if !default {
             ignored.push(id.to_owned());
@@ -313,8 +349,127 @@ mod tests {
         assert!(policy.tracks(vscode));
         let (ignored, included) = toggle_excluded(vscode, &ignored, &included);
         assert!(ignored.is_empty() && included.is_empty());
-        let (ignored, _) = toggle_excluded("us.zoom.xos", &ignored, &included);
+        let (ignored, included) = toggle_excluded("us.zoom.xos", &ignored, &included);
         assert_eq!(ignored, vec!["us.zoom.xos".to_owned()]);
+        let (ignored, included) = toggle_excluded("us.zoom.xos", &ignored, &included);
+        assert!(ignored.is_empty());
+        assert_eq!(included, vec!["us.zoom.xos".to_owned()]);
+    }
+
+    #[test]
+    fn speech_services_and_processes_without_an_app_never_ask() {
+        let mut ids = vec![
+            "corespeechd",
+            "com.apple.corespeechd",
+            "com.apple.CoreSpeech",
+            "com.apple.SpeechRecognitionCore.speechrecognitiond",
+            "localspeechrecognition",
+            "com.apple.assistantd",
+            "com.apple.Siri",
+            "com.apple.DictationIM",
+            "pid:42",
+        ];
+        if cfg!(target_os = "macos") {
+            ids.push("/opt/homebrew/bin/ffmpeg");
+        }
+        let policy = Policy {
+            included: ids.iter().map(|id| (*id).to_owned()).collect(),
+            ..Policy::default()
+        };
+        for id in ids {
+            // Even under a call app's name.
+            assert!(
+                !asks(&MicApp::new(id, "Zoom"), &policy, None, || Some(true)),
+                "{id}"
+            );
+        }
+        let phone = MicApp::new("/usr/libexec/avconferenced", "iPhone Call");
+        assert!(asks(&phone, &Policy::default(), None, || Some(false)));
+    }
+
+    #[test]
+    fn only_calls_meeting_pages_meetings_and_added_apps_are_asked_about() {
+        let policy = Policy::default();
+        let chrome = MicApp::new("com.google.Chrome", "Google Chrome");
+        let unknown = MicApp::new("com.apple.Terminal", "Terminal");
+        let meeting = NearbyEvent {
+            participant_names: vec!["Ana".into()],
+            ..NearbyEvent::default()
+        };
+        let focus = NearbyEvent {
+            title: "Focus time".into(),
+            ..NearbyEvent::default()
+        };
+        assert!(asks(&zoom(), &policy, None, || Some(false)));
+        assert!(asks(&chrome, &policy, None, || Some(true)));
+        assert!(!asks(&chrome, &policy, Some(&meeting), || Some(false)));
+        let linked = NearbyEvent {
+            meeting_link: "https://meet.google.com/abc-defg-hij".into(),
+            ..NearbyEvent::default()
+        };
+        assert!(!asks(&chrome, &policy, Some(&linked), || Some(false)));
+        assert!(asks(&chrome, &policy, Some(&linked), || None));
+        assert!(!asks(&chrome, &policy, Some(&meeting), || None));
+        assert!(!asks(&chrome, &policy, None, || Some(false)));
+        assert!(!asks(&chrome, &policy, Some(&focus), || Some(false)));
+        assert!(!asks(&unknown, &policy, Some(&meeting), || Some(true)));
+        for id in DEFAULT_IGNORED {
+            assert!(!asks(
+                &MicApp::new(*id, "app"),
+                &policy,
+                Some(&meeting),
+                || Some(true)
+            ));
+        }
+        let added = Policy {
+            included: HashSet::from([unknown.id.clone()]),
+            ..Policy::default()
+        };
+        assert!(asks(&unknown, &added, None, || Some(false)));
+    }
+
+    #[test]
+    fn dictating_in_an_ordinary_app_never_asks() {
+        let policy = Policy::default();
+        let app = MicApp::new("com.example.assistant", "Assistant");
+        let meeting = NearbyEvent {
+            participant_names: vec!["Ana".into()],
+            ..NearbyEvent::default()
+        };
+        assert!(!asks(&app, &policy, None, || Some(true)));
+        assert!(!asks(&app, &policy, Some(&meeting), || Some(true)));
+    }
+
+    #[test]
+    fn dictation_apps_terminals_voice_memos_and_idle_browsers_never_ask() {
+        let policy = Policy::default();
+        let event = NearbyEvent {
+            participant_names: vec!["Ana".into()],
+            ..NearbyEvent::default()
+        };
+        for id in [
+            "com.anthropic.claudefordesktop",
+            "com.anthropic.claudefordesktop.helper",
+            "com.apple.Terminal",
+            "com.googlecode.iterm2",
+            "dev.warp.Warp-Stable",
+            "com.mitchellh.ghostty",
+            "/usr/local/bin/claude",
+            "com.apple.VoiceMemos",
+        ] {
+            let app = MicApp::new(id, id);
+            assert!(!asks(&app, &policy, Some(&event), || Some(true)), "{id}");
+        }
+        for id in [
+            "com.google.Chrome",
+            "com.apple.Safari",
+            "org.mozilla.firefox",
+        ] {
+            let app = MicApp::new(id, id);
+            assert!(!asks(&app, &policy, None, || Some(false)), "{id}");
+            assert!(!asks(&app, &policy, Some(&event), || Some(false)), "{id}");
+            assert!(!asks(&app, &policy, None, || None), "{id}");
+        }
     }
 
     #[test]

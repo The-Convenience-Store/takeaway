@@ -231,9 +231,12 @@ pub fn sidebar_min_width(cx: &App) -> Pixels {
     }
 }
 
-/// Top padding that centers a 28px control row on the traffic lights' 23px baseline.
+/// The height of every screen's top bar. The traffic lights sit on its middle line.
+pub const TOP_BAR: f32 = 56.;
+
+/// Top padding that centers a 28px control row on the traffic lights' line.
 pub fn window_controls_top(cx: &App) -> Pixels {
-    px((23. / factor(cx) - 14.).max(0.))
+    px((TOP_BAR / 2. / factor(cx) - 14.).max(0.))
 }
 
 #[cfg(test)]

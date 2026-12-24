@@ -142,9 +142,9 @@ struct CaptureCLI {
     else { throw CaptureError.invalid(usage) }
     let accessibility = options["--accessibility"] ?? "on"
     guard ["on", "off"].contains(accessibility) else { throw CaptureError.invalid(usage) }
-    let duration = Double(options["--seconds"] ?? "43200") ?? .nan
-    guard duration.isFinite, duration > 0, duration <= 43_200 else {
-      throw CaptureError.invalid("--seconds must be between 0 and 43200")
+    let duration = Double(options["--seconds"] ?? "172800") ?? .nan
+    guard duration.isFinite, duration > 0, duration <= 172_800 else {
+      throw CaptureError.invalid("--seconds must be between 0 and 172800")
     }
     let directory = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
     let scope = try scope(options)

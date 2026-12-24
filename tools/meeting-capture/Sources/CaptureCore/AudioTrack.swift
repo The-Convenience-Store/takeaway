@@ -4,15 +4,8 @@
 import AVFoundation
 import Foundation
 
-/// The track's file refused a write, as on a full disk. Unlike a bad buffer, it ends the recording.
-struct AudioWriteError: LocalizedError {
-  let underlying: Error
-  var errorDescription: String? {
-    "Cannot write the recording: \(underlying.localizedDescription)"
-  }
-}
-
-/// Serial-queue owned. Float CAF stores each source independently without a duration header limit.
+/// Serial-queue owned. Places one source on the capture timeline and hands its samples on.
+/// Tests also write them to a float CAF; a capture writes none.
 public final class AudioTrack {
   public static let sampleRate = 48_000.0
   /// How far a device's clock may wander from the host clock before the track re-anchors to
@@ -22,6 +15,7 @@ public final class AudioTrack {
   static let clockTolerance = 0.005
   private let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)!
   private var file: AVAudioFile?
+  private var closed = false
   private var converter: AVAudioConverter?
   /// Where the current run's input ends on its own sample clock, anchored at the run's host time.
   private var inputEnd: Double?
@@ -33,17 +27,17 @@ public final class AudioTrack {
 
   private let samples: ((AVAudioPCMBuffer, Int64) -> Void)?
 
-  public init(url: URL, samples: ((AVAudioPCMBuffer, Int64) -> Void)? = nil) throws {
+  public init(url: URL? = nil, samples: ((AVAudioPCMBuffer, Int64) -> Void)? = nil) throws {
     self.samples = samples
-    file = try AVAudioFile(forWriting: url, settings: format.settings)
+    file = try url.map { try AVAudioFile(forWriting: $0, settings: format.settings) }
   }
 
   public func append(_ input: AVAudioPCMBuffer, hostTime: Double, timeline: CaptureTimeline) throws
   {
-    guard file != nil else { throw CaptureError.invalid("Audio file is closed") }
+    guard !closed else { throw CaptureError.invalid("Audio file is closed") }
     guard input.frameLength > 0 else { return }
     guard input.format.sampleRate > 0, input.frameLength <= 65_536,
-      hostTime.isFinite, abs(hostTime - timeline.origin) <= 43_200
+      hostTime.isFinite, abs(hostTime - timeline.origin) <= 172_800
     else { throw CaptureError.invalid("Unsupported audio buffer or timestamp") }
     origin = timeline.origin
     let ranges = try timeline.ranges(
@@ -131,14 +125,10 @@ public final class AudioTrack {
       guard sample.isFinite else { throw CaptureError.invalid("Non-finite audio sample") }
       peak = max(peak, abs(sample))
     }
-    try write(chunk, to: file!)
+    try file?.write(from: chunk)
     samples?(chunk, writtenFrames)
     writtenFrames += Int64(length)
     capturedFrames += Int64(length)
-  }
-
-  private func write(_ buffer: AVAudioPCMBuffer, to file: AVAudioFile) throws {
-    do { try file.write(from: buffer) } catch { throw AudioWriteError(underlying: error) }
   }
 
   public func flush() throws {
@@ -159,22 +149,23 @@ public final class AudioTrack {
   }
 
   public func pad(to target: Int64) throws {
-    guard file != nil else { throw CaptureError.invalid("Audio file is closed") }
-    guard target >= writtenFrames, target - writtenFrames <= Int64(Self.sampleRate * 43_200)
+    guard !closed else { throw CaptureError.invalid("Audio file is closed") }
+    guard target >= writtenFrames, target - writtenFrames <= Int64(Self.sampleRate * 172_800)
     else { throw CaptureError.invalid("Invalid audio timeline gap") }
     while writtenFrames < target {
       let count = AVAudioFrameCount(min(4096, target - writtenFrames))
       let silence = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count)!
       silence.frameLength = count
       silence.floatChannelData![0].initialize(repeating: 0, count: Int(count))
-      try write(silence, to: file!)
+      try file?.write(from: silence)
       writtenFrames += Int64(count)
     }
   }
 
   public func close() throws {
-    guard file != nil else { return }
+    guard !closed else { return }
     defer {
+      closed = true
       file?.close()
       file = nil
     }

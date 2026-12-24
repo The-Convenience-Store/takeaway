@@ -38,6 +38,8 @@ struct Route {
     engine: CaptureEngine,
     scope: Option<CaptureScope>,
     controls: Vec<Arc<dyn MeetingCaptureControl>>,
+    /// The newest helper did not take the pause it was opened under.
+    pause_refused: Arc<AtomicBool>,
     /// Shared by every in-process stream of this capture, including a device-driven reopen.
     in_process_paused: Arc<AtomicBool>,
     order: u64,
@@ -110,7 +112,10 @@ impl MeetingAudioRouter {
         let routes = self.routes();
         let route = routes.1.get(&capture.capture_id)?;
         match route.engine {
-            CaptureEngine::Helper => route.controls.last().cloned().map(PauseControl::Helper),
+            CaptureEngine::Helper => route
+                .controls
+                .last()
+                .map(|control| PauseControl::Helper(control.clone(), route.pause_refused.clone())),
             CaptureEngine::InProcess => {
                 Some(PauseControl::InProcess(route.in_process_paused.clone()))
             }
@@ -139,8 +144,15 @@ impl MeetingAudioRouter {
                 return Ok(());
             }
             match (control, paused) {
-                (PauseControl::Helper(control), true) => control.pause().await?,
-                (PauseControl::Helper(control), false) => control.resume().await?,
+                (PauseControl::Helper(control, _), true) => control.pause().await?,
+                (PauseControl::Helper(control, refused), false) => {
+                    // A helper that never paused refuses to resume; the recording still must.
+                    if let Err(error) = control.resume().await
+                        && !refused.load(Ordering::Acquire)
+                    {
+                        return Err(error);
+                    }
+                }
                 (PauseControl::InProcess(flag), paused) => flag.store(paused, Ordering::Release),
             }
             runtime
@@ -235,6 +247,7 @@ impl MeetingAudioRouter {
                 engine,
                 scope: None,
                 controls: Vec::new(),
+                pause_refused: Arc::default(),
                 in_process_paused: Arc::new(AtomicBool::new(false)),
                 order: *counter,
             },
@@ -300,16 +313,28 @@ impl MeetingAudioRouter {
         if let Some(route) = self.routes().1.get_mut(&capture.capture_id) {
             route.scope = Some(opened.scope.clone());
         }
-        // A new helper starts recording: one replacing a paused capture's helper pauses again.
+        // A new helper starts recording: one replacing a paused capture's helper pauses again,
+        // and nothing it hears is kept until the user resumes.
+        let mut stream = opened.stream;
         if self
             .runtime
             .active()
             .is_some_and(|active| active.identity == capture && active.paused)
         {
-            spawn_pause(opened.control.clone());
+            let refused = self
+                .routes()
+                .1
+                .get_mut(&capture.capture_id)
+                .map(|route| {
+                    route.pause_refused = Arc::default();
+                    route.pause_refused.clone()
+                })
+                .unwrap_or_default();
+            spawn_pause(opened.control.clone(), refused);
+            stream = silent_until_resumed(stream, self.runtime.clone(), capture.clone());
         }
         forward_events(self.this.clone(), capture, base, opened.events);
-        Ok(opened.stream)
+        Ok(stream)
     }
 
     fn open_in_process(
@@ -474,7 +499,7 @@ impl MeetingAudioRouter {
 }
 
 enum PauseControl {
-    Helper(Arc<dyn MeetingCaptureControl>),
+    Helper(Arc<dyn MeetingCaptureControl>, Arc<AtomicBool>),
     InProcess(Arc<AtomicBool>),
 }
 
@@ -487,6 +512,29 @@ fn silent_frame(frame: &CaptureFrame) -> CaptureFrame {
         raw_speaker: silence(&frame.raw_speaker),
         aec_mic: frame.aec_mic.as_ref().map(silence),
     }
+}
+
+/// Replaces a helper's audio with silence while its capture is paused, whether or not the helper
+/// took the pause. A capture that ended while paused stays silent.
+fn silent_until_resumed(
+    stream: CaptureStream,
+    runtime: Arc<MeetingRuntime>,
+    capture: CaptureIdentity,
+) -> CaptureStream {
+    let mut silent = true;
+    stream.map_events(move |event| match event {
+        CaptureEvent::Frame(frame) if silent => {
+            silent = !runtime
+                .active()
+                .is_some_and(|active| active.identity == capture && !active.paused);
+            if silent {
+                CaptureEvent::Gap(silent_frame(&frame))
+            } else {
+                CaptureEvent::Frame(frame)
+            }
+        }
+        event => event,
+    })
 }
 
 fn spawn_stop(control: Arc<dyn MeetingCaptureControl>) {
@@ -503,12 +551,13 @@ fn spawn_stop(control: Arc<dyn MeetingCaptureControl>) {
     }
 }
 
-fn spawn_pause(control: Arc<dyn MeetingCaptureControl>) {
+fn spawn_pause(control: Arc<dyn MeetingCaptureControl>, refused: Arc<AtomicBool>) {
     let pause = control.pause();
     match tokio::runtime::Handle::try_current() {
         Ok(handle) => {
             handle.spawn(async move {
                 if let Err(error) = pause.await {
+                    refused.store(true, Ordering::Release);
                     tracing::warn!(%error, "native_meeting_capture_repause_failed");
                 }
             });

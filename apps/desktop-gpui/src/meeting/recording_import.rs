@@ -26,12 +26,8 @@ type Running = Rc<RefCell<HashMap<SessionId, PathBuf>>>;
 pub fn start(runtime: RuntimeHandle, cx: &mut App) {
     let running: Running = Rc::default();
     let asked: Rc<RefCell<HashSet<String>>> = Rc::default();
-    // A job the last run left mid-way starts again from its staged copy.
-    write(
-        &runtime,
-        "UPDATE local_recording_import_jobs SET processing_status = 'queued' WHERE processing_status = 'processing'",
-        vec![],
-    );
+    restore_jobs(&runtime);
+    crate::workspace::leftovers::sweep(&runtime);
 
     reset_stale_summary_status(&runtime);
 
@@ -165,6 +161,16 @@ fn ask(runtime: RuntimeHandle, id: String, job: &Value, cx: &mut App) {
         })
         .on_dismiss(move |_, _| decline(&runtime, &id, &session, &staged)),
         cx,
+    );
+}
+
+/// A job the last run left mid-way starts again from its staged copy, once: a file that ends the
+/// app must not end it at every start.
+fn restore_jobs(runtime: &RuntimeHandle) {
+    write(
+        runtime,
+        "UPDATE local_recording_import_jobs SET processing_status = CASE WHEN error = 'interrupted' THEN 'failed' ELSE 'queued' END, file_path = CASE WHEN error = 'interrupted' THEN '' ELSE file_path END, error = CASE WHEN error = 'interrupted' THEN 'Takeaway closed twice while importing this recording.' ELSE 'interrupted' END WHERE processing_status = 'processing'",
+        vec![],
     );
 }
 
@@ -473,6 +479,34 @@ mod tests {
         summary_status(&runtime, &session, "not_started");
         summary_status(&runtime, &session, "running");
         assert_eq!(status().await[0]["summary_status"], "done");
+    }
+
+    #[tokio::test]
+    async fn a_job_that_ends_the_app_twice_is_not_tried_again() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("db.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let claim = "UPDATE local_recording_import_jobs SET processing_status = 'processing'";
+        write(
+            &runtime,
+            "INSERT INTO local_recording_import_jobs (id, meeting_id, file_path) VALUES ('a', 'ma', '/staged.wav')",
+            vec![],
+        );
+        let state = "SELECT processing_status, file_path FROM local_recording_import_jobs";
+        write(&runtime, claim, vec![]);
+        restore_jobs(&runtime);
+        assert_eq!(
+            rows(&runtime, state).await[0]["processing_status"],
+            "queued"
+        );
+        write(&runtime, claim, vec![]);
+        restore_jobs(&runtime);
+        let job = rows(&runtime, state).await;
+        assert_eq!(job[0]["processing_status"], "failed");
+        assert_eq!(job[0]["file_path"], "");
     }
 
     #[tokio::test]

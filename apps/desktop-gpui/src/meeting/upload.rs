@@ -64,13 +64,12 @@ enum Source {
     Missing,
 }
 
-/// `paid`: the note gave up on the free re-run limit, so it has left the waiting notes but its
-/// chunks are still there (an interrupted capture, which is what reaches the limit).
+/// `paid`: past the free re-run limit, chunks kept. A waiting note sends only what's missing.
 fn source(audio: bool, paid: bool, waiting: bool) -> Source {
     match (audio, paid, waiting) {
+        (_, false, true) => Source::Chunks { billed: false },
         (true, _, _) => Source::Audio,
         (false, true, _) => Source::Chunks { billed: true },
-        (false, false, true) => Source::Chunks { billed: false },
         (false, false, false) => Source::Missing,
     }
 }
@@ -183,7 +182,7 @@ pub fn provider_transcriber(services: ProviderServices) -> Transcriber {
                     progress,
                 });
                 // Each hosted segment asks for its own token, as the first one only lives minutes.
-                let fresh = super::hosted::fresh_tokens(services.clone());
+                let fresh = super::hosted::fresh_tokens(services.clone()).await;
                 let run =
                     takeaway_listener2_core::FRESH_TOKEN.scope(fresh, run_batch(batch, params));
                 let output = tokio::select! {
@@ -1226,9 +1225,6 @@ pub struct Uploads {
     /// Summaries to generate after a transcript landed, by whether only an empty summary is
     /// replaced.
     summaries: HashMap<SessionId, bool>,
-    /// Recordings sleep ended: their clean notes are written once a transcript lands, when
-    /// capture ends or when a later retry transcribes what was waiting.
-    auto_notes: HashSet<SessionId>,
     next_run: u64,
 }
 
@@ -1295,26 +1291,10 @@ impl Uploads {
         self.summaries.remove(session)
     }
 
-    pub fn mark_auto_notes(&mut self, session: SessionId) {
-        self.auto_notes.insert(session);
-    }
-
-    /// A new recording run is the user's own; it never inherits an earlier sleep's mark.
-    pub fn forget_auto_notes(&mut self, session: &SessionId) {
-        self.auto_notes.remove(session);
-    }
-
-    pub fn wants_auto_notes(&self, session: &SessionId) -> bool {
-        self.auto_notes.contains(session)
-    }
-
-    /// A waiting transcription succeeded: a marked session's summary request is queued once.
-    pub fn retried(&mut self, session: &SessionId, cx: &mut Context<Self>) -> bool {
-        let marked = self.auto_notes.remove(session);
-        if marked {
-            self.transcribed(session.clone(), true, cx);
-        }
-        marked
+    /// A waiting transcription succeeded: notes are written if the meeting has none yet,
+    /// however late its words arrived.
+    pub fn retried(&mut self, session: &SessionId, cx: &mut Context<Self>) {
+        self.transcribed(session.clone(), true, cx);
     }
 
     /// Requests automatic summary generation once live capture has persisted its transcript.
@@ -1678,7 +1658,7 @@ impl Uploads {
             .remove(session)
             .is_some_and(|run| run.retranscribe);
         if retranscribe {
-            crate::application::retry::kick(cx);
+            crate::application::retry::kick("retranscribe_finished", cx);
         }
         match result {
             Ok(()) => {
@@ -2055,6 +2035,7 @@ mod tests {
         assert_eq!(source(false, true, false), Source::Chunks { billed: true });
         // A waiting note's chunks are a retry that reuses what came back.
         assert_eq!(source(false, false, true), Source::Chunks { billed: false });
+        assert_eq!(source(true, false, true), Source::Chunks { billed: false });
         assert_eq!(source(true, true, false), Source::Audio);
         assert_eq!(source(false, false, false), Source::Missing);
     }
@@ -2999,27 +2980,6 @@ mod tests {
             cx.update(|cx| uploads.update(cx, |uploads, _| uploads.claim_summary(&session))),
             None
         );
-    }
-
-    #[gpui::test]
-    fn a_sleep_ended_recording_gets_notes_when_its_retry_lands(cx: &mut gpui::TestAppContext) {
-        let uploads = cx.update(Uploads::global);
-        let (slept, other) = (SessionId("slept".into()), SessionId("other".into()));
-        cx.update(|cx| {
-            uploads.update(cx, |uploads, cx| {
-                uploads.mark_auto_notes(slept.clone());
-                assert!(!uploads.retried(&other, cx));
-                assert!(uploads.retried(&slept, cx));
-                assert_eq!(uploads.claim_summary(&slept), Some(true));
-                // Once only.
-                assert!(!uploads.retried(&slept, cx));
-                // A later run in the same note is the user's own.
-                uploads.mark_auto_notes(slept.clone());
-                uploads.forget_auto_notes(&slept);
-                assert!(!uploads.retried(&slept, cx));
-                assert_eq!(uploads.claim_summary(&other), None);
-            });
-        });
     }
 
     #[test]

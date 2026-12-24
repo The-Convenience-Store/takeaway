@@ -265,7 +265,12 @@ pub fn display_name(app: &MicApp) -> String {
     find_override(app).map_or_else(|| app.name.clone(), |entry| entry.name.into())
 }
 
-fn is_browser(app: &MicApp) -> bool {
+/// FaceTime, Zoom, Teams and the other apps named above, all of which exist to call.
+pub fn is_call_app(app: &MicApp) -> bool {
+    find_override(app).is_some()
+}
+
+pub fn is_browser(app: &MicApp) -> bool {
     BROWSER_APP_IDS.contains(&app.id.as_str())
 }
 

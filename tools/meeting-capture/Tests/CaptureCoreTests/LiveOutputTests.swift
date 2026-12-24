@@ -118,14 +118,6 @@ final class LiveOutputTests: XCTestCase {
     return buffer
   }
 
-  func read(_ name: String) throws -> [Float] {
-    let file = try AVAudioFile(forReading: directory.appendingPathComponent(name))
-    let pcm = AVAudioPCMBuffer(
-      pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length))!
-    try file.read(into: pcm)
-    return Array(UnsafeBufferPointer(start: pcm.floatChannelData![0], count: Int(pcm.frameLength)))
-  }
-
   func testLiveAudioIsTheTracksOwnSamplesOnTheSharedTimeline() throws {
     let collector = Collector()
     let output = try output(collector)
@@ -139,16 +131,24 @@ final class LiveOutputTests: XCTestCase {
     XCTAssertEqual(remote.first?.frame, 2400)
     XCTAssertEqual(mic.map(\.samples.count).reduce(0, +), 4800)
     XCTAssertEqual(remote.map(\.samples.count).reduce(0, +), 2400)
-    // The live stream and the CAF hold the same samples at the same positions.
-    let micFile = try read("microphone.caf")
-    for run in mic {
-      for (offset, sample) in run.samples.enumerated() {
-        XCTAssertEqual(sample, micFile[Int(run.frame) + offset])
-      }
-    }
+    XCTAssertTrue(mic.flatMap(\.samples).allSatisfy { abs($0 - 0.25) < 0.00001 })
     XCTAssertEqual(collector.events.first?.event, "prepared")
     XCTAssertEqual(collector.events.last, ended)
     XCTAssertEqual(ended.value("microphoneFrames"), "4800")
+  }
+
+  /// Takeaway saves the live stream. A second raw copy (about 1.4 GB an hour) is never read and
+  /// filled disks mid-recording.
+  func testACaptureWritesNoRawAudioToDisk() throws {
+    let collector = Collector()
+    let output = try output(collector)
+    output.appendMicrophone(buffer(4800, sample: 0.25), hostTime: output.origin)
+    output.appendRemote(buffer(4800, sample: 0.5), hostTime: output.origin)
+    try output.end()
+    _ = try output.finish(reason: "user_stopped")
+    XCTAssertEqual(
+      try FileManager.default.contentsOfDirectory(atPath: directory.path), ["capture.journal"])
+    XCTAssertEqual(collector.pcm(0).map(\.samples.count).reduce(0, +), 4800)
   }
 
   func testPausedAudioNeverReachesTheLiveStream() throws {
@@ -222,10 +222,89 @@ final class LiveOutputTests: XCTestCase {
       contentsOf: directory.appendingPathComponent("capture.journal"), encoding: .utf8)
     XCTAssertTrue(journal.contains("event=live-output-overrun"))
     XCTAssertTrue(journal.contains("event=ended"))
-    // What was written before the failure stays; nothing after it is admitted.
-    let remote = try read("remote.caf")
-    XCTAssertGreaterThan(remote.count, 0)
-    XCTAssertLessThan(remote.count, 9_600)
+  }
+}
+
+/// A busy Mac delays the writer and the reader; neither may end a healthy capture. The delay is a
+/// held semaphore, not a clock.
+final class StallTests: XCTestCase {
+  var directory: URL!
+
+  override func setUpWithError() throws {
+    directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+  }
+
+  override func tearDownWithError() throws {
+    try? FileManager.default.removeItem(at: directory)
+  }
+
+  func output(_ collector: LiveOutputTests.Collector) throws -> AudioOutput {
+    try AudioOutput(
+      directory: directory, captureID: "capture-1", processID: 0, bundleID: "",
+      microphoneID: nil, live: LiveOutput(write: collector.write))
+  }
+
+  func buffer() -> AVAudioPCMBuffer {
+    let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
+    let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 480)!
+    buffer.frameLength = 480
+    buffer.floatChannelData![0].initialize(repeating: 0.25, count: 480)
+    return buffer
+  }
+
+  func append(_ output: AudioOutput, count: Int) {
+    for index in 0..<count {
+      let time = output.origin + Double(index) * 0.01
+      output.appendMicrophone(buffer(), hostTime: time)
+      output.appendRemote(buffer(), hostTime: time)
+    }
+  }
+
+  /// Stop arrives while the queue is still waiting; everything queued is sent before `ended`.
+  func testAStalledWriterKeepsEveryBufferThroughStop() throws {
+    let collector = LiveOutputTests.Collector()
+    let output = try output(collector)
+    let gate = DispatchSemaphore(value: 0)
+    output.holdWriter(until: gate)
+    append(output, count: 200)
+    DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) { gate.signal() }
+    try output.end()
+    let ended = try output.finish(reason: "user_stopped")
+    XCTAssertNil(output.error)
+    for track in [UInt8(0), 1] {
+      XCTAssertEqual(collector.pcm(track).map(\.samples.count).reduce(0, +), 200 * 480)
+    }
+    XCTAssertEqual(collector.events.last, ended)
+    XCTAssertNil(ended.value("code"))
+  }
+
+  func testAStalledReaderGetsEveryMessageInOrder() {
+    let gate = DispatchSemaphore(value: 0)
+    var written: [UInt8] = []
+    let live = LiveOutput(write: { data in
+      if written.isEmpty { gate.wait() }
+      written.append(data[0])
+    })
+    for index in 0..<800 { XCTAssertTrue(live.send(Data([UInt8(index % 251)]))) }
+    gate.signal()
+    live.flush()
+    XCTAssertEqual(written, (0..<800).map { UInt8($0 % 251) })
+  }
+
+  func testAStallPastTheLimitStillFailsLoudly() throws {
+    let output = try output(LiveOutputTests.Collector())
+    let gate = DispatchSemaphore(value: 0)
+    output.holdWriter(until: gate)
+    append(output, count: AudioOutput.writerSlots / 2 + 1)
+    XCTAssertEqual((output.error as? CaptureError)?.code, "writer_overrun")
+    gate.signal()
+    try output.end()
+    let ended = try output.finish(reason: "capture_failed")
+    XCTAssertEqual(ended.value("code"), "writer_overrun")
+    let journal = try String(
+      contentsOf: directory.appendingPathComponent("capture.journal"), encoding: .utf8)
+    XCTAssertTrue(journal.contains("code=writer_overrun"))
   }
 }
 

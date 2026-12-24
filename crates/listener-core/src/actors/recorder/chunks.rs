@@ -1529,6 +1529,35 @@ mod tests {
         assert!(list_recovery_chunks(dir.path()).unwrap().is_empty());
     }
 
+    static DISK_FILLED: AtomicBool = AtomicBool::new(false);
+
+    fn fills_up_sync(file: &File) -> std::io::Result<()> {
+        if DISK_FILLED.load(Ordering::SeqCst) {
+            return storage_full_sync(file);
+        }
+        file.sync_all()
+    }
+
+    #[test]
+    fn audio_saved_before_the_disk_fills_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = test_config();
+        config.sync = fills_up_sync;
+        let mut sink = ChunkedSink::new(dir.path(), 123, 0, false, false, config).unwrap();
+        let samples = vec![0.1; SAMPLE_RATE as usize];
+        for _ in 0..61 {
+            sink.write(&samples, &samples).unwrap();
+        }
+        sink.barrier().unwrap();
+        let saved = list_recovery_chunks(dir.path()).unwrap().len();
+        assert_eq!(saved, 1);
+
+        DISK_FILLED.store(true, Ordering::SeqCst);
+        assert!((0..300).any(|_| sink.write(&samples, &samples).is_err()));
+        assert_eq!(sink.finish().unwrap_err().to_string(), DISK_FULL_ERROR);
+        assert_eq!(list_recovery_chunks(dir.path()).unwrap().len(), saved);
+    }
+
     #[test]
     fn storage_outage_buffers_audio_and_publishes_it_in_order_after_recovery() {
         OUTAGE.store(true, Ordering::SeqCst);
@@ -1808,6 +1837,39 @@ mod tests {
             rest.iter()
                 .all(|chunk| (chunk.capture_started_at, chunk.start_ms) > cursor)
         );
+    }
+
+    /// A real process death: the child records, then aborts with nothing closed.
+    #[test]
+    fn a_meeting_survives_the_app_being_killed_and_reopened() {
+        const CHILD: &str = "TAKEAWAY_TEST_KILLED_RECORDING";
+        const THIS: &str =
+            "actors::recorder::chunks::tests::a_meeting_survives_the_app_being_killed_and_reopened";
+        if let Some(dir) = std::env::var_os(CHILD) {
+            let mut sink = new_sink(Path::new(&dir), 123, 0, true).unwrap();
+            let samples = vec![0.1; SAMPLE_RATE as usize];
+            for _ in 0..70 {
+                sink.write(&samples, &samples).unwrap();
+            }
+            sink.barrier().unwrap();
+            std::process::abort();
+        }
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join(uuid::Uuid::new_v4().to_string());
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", THIS])
+            .env(CHILD, &dir)
+            .status()
+            .unwrap();
+        assert!(
+            !status.success(),
+            "the child should have died mid-recording"
+        );
+
+        recover_interrupted_captures(root.path()).unwrap();
+        let chunks = list_recovery_chunks(&dir).unwrap();
+        assert_eq!(chunks.len(), 2);
+        assert!(chunks[1].end_ms >= 69_000, "{}", chunks[1].end_ms);
     }
 
     #[test]

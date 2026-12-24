@@ -250,6 +250,18 @@ async fn payload(pool: &SqlitePool, event: &str, session: &str) -> Result<Option
         Err(takeaway_agent_access::Error::NotFound(_)) => return Ok(None),
         result => result.map_err(failure)?,
     }
+    // Sent when recovery clears the marker, so it never carries part of a transcript.
+    let marker = format!("capture_lifecycle_pending:{session}");
+    if event == EVENT_MEETING_COMPLETED
+        && sqlx::query("SELECT 1 FROM app_settings WHERE id = ?")
+            .bind(marker)
+            .fetch_optional(pool)
+            .await
+            .map_err(failure)?
+            .is_some()
+    {
+        return Ok(None);
+    }
     let export = takeaway_agent_access::get_meeting_export(pool, session.to_owned())
         .await
         .map_err(failure)?;
@@ -469,6 +481,23 @@ mod tests {
             .unwrap();
         runtime.shutdown().await.unwrap();
         result
+    }
+
+    #[tokio::test]
+    async fn a_meeting_whose_transcript_is_still_coming_is_not_sent_yet() {
+        let waiting = with_library(|pool| {
+            Box::pin(async move {
+                for sql in [
+                    "INSERT INTO sessions (id, title) VALUES ('open', 'Planning')",
+                    "INSERT INTO app_settings (id, value_json) VALUES ('capture_lifecycle_pending:open', '{}')",
+                ] {
+                    sqlx::query(sql).execute(&pool).await.unwrap();
+                }
+                payload(&pool, EVENT_MEETING_COMPLETED, "open").await
+            })
+        })
+        .await;
+        assert_eq!(waiting, None);
     }
 
     #[tokio::test]

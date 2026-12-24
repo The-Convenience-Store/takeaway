@@ -104,11 +104,14 @@ public enum WireFrame {
 /// Bounded: when Takeaway falls `capacity` messages behind, `send` refuses and the capture fails
 /// loudly rather than dropping live audio in silence. The CAF tracks keep everything up to then.
 public final class LiveOutput: @unchecked Sendable {
-  private let queue = DispatchQueue(label: "ai.theconveniencestore.takeaway.meeting-capture.live")
+  private let queue = DispatchQueue(
+    label: "ai.theconveniencestore.takeaway.meeting-capture.live",
+    qos: .userInitiated)
   private let slots: DispatchSemaphore
   private let write: (Data) -> Void
 
-  public init(capacity: Int = 256, write: @escaping (Data) -> Void = LiveOutput.standardOutput) {
+  /// A PCM message is at most 4096 samples (16 KB), so a full queue stays near 16 MB.
+  public init(capacity: Int = 1024, write: @escaping (Data) -> Void = LiveOutput.standardOutput) {
     slots = DispatchSemaphore(value: capacity)
     self.write = write
   }

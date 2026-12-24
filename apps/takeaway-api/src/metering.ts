@@ -338,13 +338,64 @@ export const tooMany = () =>
     },
   );
 
-/** 411 without a Content-Length, 413 over `max`, so nothing unbounded is read into memory. */
+/** A Content-Length header as a non-negative safe integer, or undefined when missing or malformed. */
+export function contentLength(req: Request): number | undefined {
+  const header = req.headers.get("content-length");
+  if (header === null || !/^\d+$/.test(header)) return undefined;
+  const size = Number(header);
+  return Number.isSafeInteger(size) ? size : undefined;
+}
+
+const tooLarge = () => new Response("the request is too large", { status: 413 });
+
+/** 411 without a usable Content-Length, 413 over `max`, so nothing unbounded is read into memory. */
 export function unboundedBody(req: Request, max: number): Response | undefined {
-  const size = Number(req.headers.get("content-length") ?? NaN);
-  if (!Number.isSafeInteger(size) || size < 0)
+  const size = contentLength(req);
+  if (size === undefined)
     return new Response("send the request with a Content-Length", {
       status: 411,
     });
-  if (size > max)
-    return new Response("the request is too large", { status: 413 });
+  if (size > max) return tooLarge();
+}
+
+/**
+ * Reads a request body's text without ever holding more than `max` bytes. A Content-Length that
+ * is present is checked first; when it lies, the stream itself is still capped. Returns a 413
+ * response instead of the text when the body is over `max` or unreadable.
+ */
+export async function readBodyText(
+  req: Request,
+  max: number,
+): Promise<string | Response> {
+  const header = req.headers.get("content-length");
+  if (header !== null) {
+    const size = contentLength(req);
+    if (size === undefined || size > max) return tooLarge();
+  }
+  if (!req.body) return "";
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > max) {
+        await reader.cancel().catch(() => {});
+        return tooLarge();
+      }
+      chunks.push(value);
+    }
+  } catch {
+    await reader.cancel().catch(() => {});
+    return tooLarge();
+  }
+  const all = new Uint8Array(total);
+  let at = 0;
+  for (const chunk of chunks) {
+    all.set(chunk, at);
+    at += chunk.byteLength;
+  }
+  return new TextDecoder().decode(all);
 }

@@ -253,6 +253,45 @@ pub struct AttachmentPreview {
     pub path: Arc<PathBuf>,
 }
 
+/// The preview, unless it is a picture that must not be drawn.
+pub(super) fn shown(preview: AttachmentPreview) -> Result<AttachmentPreview, String> {
+    if preview.mime.starts_with("image/")
+        && std::fs::read(preview.path.as_ref()).is_ok_and(|bytes| !drawable(&bytes))
+    {
+        return Err("This picture is damaged and cannot be shown".into());
+    }
+    Ok(preview)
+}
+
+/// False for a GIF that is cut off or ends wrongly: the picture loader never finishes one.
+pub(crate) fn drawable(bytes: &[u8]) -> bool {
+    !bytes.starts_with(b"GIF8") || whole_gif(bytes).is_some()
+}
+
+/// Walks the blocks of a GIF to its end byte, without decoding any picture.
+fn whole_gif(bytes: &[u8]) -> Option<()> {
+    let colours = |flags: u8| match flags & 0x80 {
+        0 => 0,
+        _ => 3 << ((flags & 7) + 1),
+    };
+    let skip_blocks = |mut at: usize| loop {
+        let length = usize::from(*bytes.get(at)?);
+        at += 1 + length;
+        if length == 0 {
+            return Some(at);
+        }
+    };
+    let mut at = 13 + colours(*bytes.get(10)?);
+    loop {
+        at = match *bytes.get(at)? {
+            0x3B => return Some(()),
+            0x21 => skip_blocks(at + 2)?,
+            0x2C => skip_blocks(at + 11 + colours(*bytes.get(at + 9)?))?,
+            _ => return None,
+        };
+    }
+}
+
 fn failure(error: impl std::fmt::Display) -> ServiceError {
     ServiceError::Failed(error.to_string().into())
 }
@@ -1135,5 +1174,25 @@ mod tests {
         assert_eq!(row_count, 0);
 
         runtime.shutdown().await.unwrap();
+    }
+}
+
+#[cfg(test)]
+mod gif_tests {
+    use super::drawable;
+
+    #[test]
+    fn a_cut_off_gif_is_not_drawn() {
+        // One white pixel: header, two colours, one image, end byte.
+        let gif: &[u8] =
+            b"GIF89a\x01\0\x01\0\x80\0\0\xff\xff\xff\0\0\0,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;";
+        assert!(drawable(gif));
+        for length in 4..gif.len() {
+            assert!(!drawable(&gif[..length]), "{length}");
+        }
+        let mut wrong_end = gif.to_vec();
+        *wrong_end.last_mut().unwrap() = 0;
+        assert!(!drawable(&wrong_end));
+        assert!(drawable(b"\x89PNG"));
     }
 }

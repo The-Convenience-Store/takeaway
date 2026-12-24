@@ -32,6 +32,7 @@ pub mod tools;
 pub mod upload;
 mod views;
 pub mod widgets;
+pub mod written;
 
 use std::sync::Arc;
 use std::time::Duration;

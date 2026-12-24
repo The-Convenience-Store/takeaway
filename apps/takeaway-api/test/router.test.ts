@@ -32,6 +32,17 @@ const send = async (method: string, path: string, auth?: string) =>
   exports.default.fetch(new Request(ORIGIN + path, { method, headers: { Authorization: `Bearer ${auth ?? (await token())}` } }));
 
 describe("one route table (O26)", () => {
+  it("allows public health probes but still requires a token elsewhere", async () => {
+    const probe = (path: string, method = "GET") => exports.default.fetch(new Request(ORIGIN + path, { method }));
+    const health = await probe("/health");
+    expect(health.status).toBe(200);
+    expect(await health.text()).toBe("ok");
+    expect((await probe("/health", "HEAD")).status).toBe(200);
+    expect((await probe("/health", "POST")).status).toBe(401);
+    for (const path of ["/me", "/health/details", "/unknown"])
+      expect((await probe(path)).status, path).toBe(401);
+  });
+
   it("answers 404 for every path it doesn't list, and never deletes the account", async () => {
     const misses: [string, string][] = [
       ["DELETE", "/accounts"], ["DELETE", "/account/"], ["DELETE", "/Account"], ["GET", "/account"],

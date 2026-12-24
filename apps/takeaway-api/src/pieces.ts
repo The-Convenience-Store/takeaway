@@ -36,6 +36,8 @@ export interface PieceRecord {
   hold?: string;
   /** This run re-runs a lost piece already billed: Platform covers it, and it bills nothing. */
   free?: boolean;
+  /** An admitted try carried the whole audio its name says: only then may a retry skip the plan. */
+  proven?: boolean;
   /**
    * The failed try this one retries: the same recording, so Platform lets it in on that try's
    * standing, without a plan (a meeting at a trial's end still transcribes). Platform v0.28 takes
@@ -266,6 +268,8 @@ export async function claim(
   const begin = (n: number, free: boolean, retryOf?: string) =>
     save(ctx, {
       retryOf,
+      // Tries stored before this mark have none, and keep their standing.
+      proven: retryOf ? last?.proven : false,
       user: input.user,
       key: input.key,
       n,
@@ -314,7 +318,12 @@ export async function claim(
           await begin(
             last.n + 1,
             false,
-            last.hold && !last.holdGuessed ? id : (last.retryOf ?? id),
+            // Wrong or cut-off audio proves nothing was let in: the next send is new work.
+            last.proven === false
+              ? undefined
+              : last.hold && !last.holdGuessed
+                ? id
+                : (last.retryOf ?? id),
           ),
         );
     // A free re-run that failed is still owed: as for lost.
@@ -362,7 +371,13 @@ export async function started(
   if (await accountGone(ctx)) return false;
   const record = await current(ctx, id);
   if (record?.state !== "uploading") return false;
-  await save(ctx, { ...record, state: "running", soniox, lease: undefined });
+  await save(ctx, {
+    ...record,
+    state: "running",
+    soniox,
+    lease: undefined,
+    proven: true,
+  });
   return true;
 }
 
@@ -406,9 +421,19 @@ export async function notCovered(
 }
 
 /** The uploading request failed before Soniox had a job: the run ends, its hold at zero. */
-export async function uploadFailed(ctx: Ctx, id: string, refused = false) {
+export async function uploadFailed(
+  ctx: Ctx,
+  id: string,
+  refused = false,
+  proven = false,
+) {
   const record = await current(ctx, id);
-  if (record?.state === "uploading") await fail(ctx, record, refused);
+  if (record?.state === "uploading")
+    await fail(
+      ctx,
+      { ...record, proven: proven || record.proven },
+      refused,
+    );
 }
 
 /**

@@ -231,7 +231,7 @@ takeaway-transcript = { workspace = true }
 takeaway-transcription-core = { workspace = true }
 takeaway-user-error = { workspace = true }
 tar = "=0.4.46"
-zstd = { version = "=0.13.3", default-features = false }
+zstd = { version = "=0.13.5", default-features = false }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros", "process", "net", "io-util"] }
 tokio-util = { workspace = true }

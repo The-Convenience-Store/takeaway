@@ -1416,3 +1416,68 @@ fn permanent_unlock_keeps_discard_toast_across_app_relock() {
     access::close(&permanent_session.0);
     access::close(&revealed_session.0);
 }
+
+#[gpui::test]
+fn a_locked_app_keeps_note_titles_out_of_the_menu_bar_and_banner(cx: &mut TestAppContext) {
+    use crate::{meeting::automation::notify, platform::tray::menu_bar_title};
+
+    let _auth = install_fake(true, &[], cx);
+    cx.read(|cx| {
+        let title = title_outside_gate("Dummy private title", cx);
+        assert_eq!(menu_bar_title(&[], 0., true, true, Some(title)), None);
+        let banner = notify::summary_ready_for_locale(&SessionId("s1".into()), title, "n1", "en");
+        assert!(!format!("{banner:?}").contains("Dummy private title"));
+    });
+}
+
+#[gpui::test]
+fn a_note_window_unlock_does_not_open_the_hidden_main_window(cx: &mut TestAppContext) {
+    use gpui::VisualTestContext;
+
+    let fixture = start_locked_app(cx);
+    let session_id = fixture.session_id.clone();
+    let app_entity = fixture.app_entity.clone();
+    cx.update(|cx| {
+        app_entity.update(cx, |app, cx| {
+            app.open_note_window(Some(session_id.clone()), cx)
+        });
+    });
+    wait_until(cx, |cx| {
+        cx.read(|cx| app_entity.read(cx).note_windows.contains_key(&session_id))
+    });
+    let note_window: gpui::AnyWindowHandle =
+        cx.read(|cx| app_entity.read(cx).note_windows[&session_id].into());
+    let name = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        VisualTestContext::from_window(note_window, cx).window_title()
+    };
+    let unlock_from_note_window = |cx: &mut TestAppContext| {
+        let unlock = cx.update(unlock_app);
+        fixture.auth.answer(true, cx);
+        assert!(futures::executor::block_on(unlock));
+    };
+    assert_eq!(name(cx).as_deref(), Some("Locked note"));
+
+    cx.update(main_hidden);
+    assert_eq!(name(cx).as_deref(), Some("Takeaway"));
+    unlock_from_note_window(cx);
+    assert_eq!(name(cx).as_deref(), Some("Locked note"));
+
+    // Showing the main window locks again and asks once.
+    cx.update(main_shown);
+    cx.read(|cx| assert!(app_locked(cx)));
+    assert_eq!(fixture.auth.prompts(), 1);
+    fixture.auth.answer(false, cx);
+
+    // So does closing the last note window while the main window stays hidden.
+    cx.update(main_hidden);
+    unlock_from_note_window(cx);
+    cx.update(|cx| {
+        cx.update_window(note_window, |_, window, _| window.remove_window())
+            .unwrap();
+    });
+    cx.run_until_parked();
+    cx.read(|cx| assert!(app_locked(cx)));
+
+    let _ = futures::executor::block_on(fixture.runtime.shutdown());
+}

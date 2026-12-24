@@ -1,9 +1,62 @@
 use markdown::mdast;
 use serde_json::{Value, json};
 
+/// Deeper than the editor draws; the walks over the tree recurse once per level.
+const MAX_NESTING: usize = 96;
+const TOO_DEEP: &str = "This text is nested too deeply to open";
+
+/// The quote and list markers a line opens with, counted before parsing.
+fn marker_depth(mut line: &str) -> usize {
+    let mut depth = 0;
+    loop {
+        line = line.trim_start_matches([' ', '\t']);
+        let digits = line.len() - line.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        let rest = if let Some(rest) = line.strip_prefix('>') {
+            rest
+        } else {
+            let marker = if (1..=9).contains(&digits) {
+                line[digits..].strip_prefix(['.', ')'])
+            } else {
+                line.strip_prefix(['-', '*', '+'])
+            };
+            match marker {
+                Some(rest) if rest.starts_with([' ', '\t']) => rest,
+                _ => return depth,
+            }
+        };
+        line = rest;
+        depth += 1;
+    }
+}
+
+/// Emphasis and indented lists nest too. A tree past the limit is taken apart level by level,
+/// because dropping it whole also recurses.
+fn check_nesting(root: mdast::Node) -> Result<mdast::Node, String> {
+    let mut stack = vec![(&root, 0)];
+    while let Some((node, depth)) = stack.pop() {
+        if depth > MAX_NESTING {
+            drop(stack);
+            let mut pending = vec![root];
+            while let Some(mut node) = pending.pop() {
+                if let Some(children) = node.children_mut() {
+                    pending.append(children);
+                }
+            }
+            return Err(TOO_DEEP.into());
+        }
+        let children = node.children().into_iter().flatten();
+        stack.extend(children.map(|child| (child, depth + 1)));
+    }
+    Ok(root)
+}
+
 pub fn md_to_tiptap_json(md: &str) -> Result<Value, String> {
-    let mut mdast = markdown::to_mdast(md, &markdown::ParseOptions::gfm())
+    if md.lines().any(|line| marker_depth(line) > MAX_NESTING) {
+        return Err(TOO_DEEP.into());
+    }
+    let mdast = markdown::to_mdast(md, &markdown::ParseOptions::gfm())
         .map_err(|e| format!("Failed to parse markdown: {}", e))?;
+    let mut mdast = check_nesting(mdast)?;
     split_mixed_lists(&mut mdast);
     Ok(mdast_to_tiptap(&mdast))
 }

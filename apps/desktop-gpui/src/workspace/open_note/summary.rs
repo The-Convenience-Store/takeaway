@@ -22,12 +22,16 @@ use crate::{
     ui::{
         input::{InputEvent, TextInput},
         theme::{Theme, radius},
+        writing::{self, Shape},
     },
     workspace::{
         resource_list::Glyph,
         templates::{Library, Template},
     },
 };
+
+mod auto;
+use auto::{AutoSummary, auto_summary};
 
 /// Minimum transcript words and characters for a summary.
 const MIN_WORDS: usize = 5;
@@ -151,64 +155,6 @@ async fn transcript_counts(
 async fn check_eligible(runtime: &RuntimeHandle, session: SessionId) -> Result<()> {
     let (_, words, characters) = transcript_counts(runtime, session).await?;
     eligible(words, characters).map_err(failure)
-}
-
-/// What an uploaded or imported transcript leads to.
-#[derive(Debug, PartialEq)]
-pub(super) enum AutoSummary {
-    Generate,
-    Skip,
-    /// The "No clean notes this time" warning, with its reason.
-    TooShort(String),
-}
-
-/// The enhancer after a transcript lands: only for an empty summary after audio
-/// (`if_empty`), and always after a subtitle import. Without a usable model, or (`if_empty`)
-/// with a summary that has content, nothing is generated.
-pub(super) async fn auto_summary(
-    runtime: &RuntimeHandle,
-    session: SessionId,
-    if_empty: bool,
-    hosted_access: bool,
-) -> Result<AutoSummary> {
-    let model = load_model(runtime)?.receive().await?;
-    if !model.configured || (model.hosted && !hosted_access) {
-        return Ok(AutoSummary::Skip);
-    }
-    if if_empty {
-        let id = session.clone();
-        let rows = runtime
-            .submit(move |services| async move {
-                services
-                    .executor
-                    .execute(
-                        "SELECT s.title, d.body FROM session_documents d JOIN sessions s ON s.id = d.session_id
-                         WHERE d.session_id = ? AND d.kind IN ('summary', 'template_output') AND d.deleted_at IS NULL"
-                            .into(),
-                        vec![json!(id)],
-                    )
-                    .await
-                    .map_err(failure)
-            })?
-            .receive()
-            .await?;
-        let text = |row: &Value, key: &str| row[key].as_str().unwrap_or_default().to_owned();
-        if rows
-            .iter()
-            .any(|row| super::summary_has_content(&text(row, "body"), &text(row, "title")))
-        {
-            return Ok(AutoSummary::Skip);
-        }
-    }
-    let (transcripts, words, characters) = transcript_counts(runtime, session).await?;
-    // The skip reasons.
-    Ok(if transcripts == 0 || words == 0 {
-        AutoSummary::Skip
-    } else if words < MIN_WORDS || characters < MIN_CHARACTERS {
-        AutoSummary::TooShort("Not enough was said to write notes.".to_owned())
-    } else {
-        AutoSummary::Generate
-    })
 }
 
 /// The template's title, else a meaningful stored title.
@@ -374,55 +320,6 @@ fn inline_bold(text: &str) -> StyledText {
     StyledText::new(plain).with_highlights(highlights)
 }
 
-/// The shape of a note while it is written: a heading and a few lines, with a slow, quiet wave
-/// of light running down them. Still when the Mac asks for reduced motion.
-fn writing_lines(colors: Theme) -> impl IntoElement {
-    // Fractions of the column's width: a heading, a paragraph, a gap, a shorter paragraph.
-    const LINES: [(f32, f32); 7] = [
-        (0.42, 14.),
-        (0.94, 10.),
-        (0.88, 10.),
-        (0.71, 10.),
-        (0.0, 6.),
-        (0.9, 10.),
-        (0.58, 10.),
-    ];
-    let still = crate::ui::motion::reduced();
-    div()
-        .w_full()
-        .max_w(px(560.))
-        .flex()
-        .flex_col()
-        .gap(px(9.))
-        .children(
-            LINES
-                .iter()
-                .enumerate()
-                .map(move |(index, &(width, height))| {
-                    let line = div()
-                        .h(px(height))
-                        .w(gpui::relative(width))
-                        .rounded(px(height / 2.))
-                        .bg(colors
-                            .muted_foreground
-                            .opacity(if width == 0. { 0. } else { 0.16 }));
-                    if still || width == 0. {
-                        return line.into_any_element();
-                    }
-                    let offset = index as f32 * 0.11;
-                    line.with_animation(
-                        gpui::ElementId::NamedInteger("writing-line".into(), index as u64),
-                        Animation::new(Duration::from_millis(2200)).repeat(),
-                        move |line, delta| {
-                            let wave = ((delta - offset) * std::f32::consts::TAU).cos() * 0.5 + 0.5;
-                            line.opacity(0.55 + 0.45 * wave)
-                        },
-                    )
-                    .into_any_element()
-                }),
-        )
-}
-
 fn pulse(element: impl IntoElement + 'static, id: &'static str) -> impl IntoElement {
     div().child(element).with_animation(
         id,
@@ -499,7 +396,12 @@ pub enum SummaryEvent {
 #[derive(Clone, Copy)]
 enum SummaryTrigger {
     Manual,
-    Auto { if_empty: bool },
+    Auto {
+        if_empty: bool,
+    },
+    /// Notes for the part transcribed before the hours ran out, remembered so the whole
+    /// transcript can rewrite them.
+    Partial,
 }
 
 enum SummaryOutcome {
@@ -570,8 +472,11 @@ impl SummaryJobs {
             return;
         }
         cx.emit(SummaryEvent::Started(session.clone()));
-        let is_auto = matches!(trigger, SummaryTrigger::Auto { .. });
-        let if_empty = matches!(trigger, SummaryTrigger::Auto { if_empty: true });
+        let is_auto = !matches!(trigger, SummaryTrigger::Manual);
+        let if_empty = matches!(
+            trigger,
+            SummaryTrigger::Auto { if_empty: true } | SummaryTrigger::Partial
+        );
         let stream = Arc::new(Mutex::new((String::new(), String::new())));
         let cancellation = CancellationToken::new();
         let mut job = SummaryJob {
@@ -628,6 +533,9 @@ impl SummaryJobs {
                 &result,
             );
             let saved = result?;
+            if matches!(trigger, SummaryTrigger::Partial) {
+                auto::remember(&runtime, &id, &saved.id, &saved.body).await?;
+            }
             // An untitled note takes its name from the first heading of its clean notes.
             if let Some(heading) = first_heading(&saved.body) {
                 let named = id.clone();
@@ -1183,14 +1091,13 @@ impl NoteView {
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(
-                    div()
-                        .text_sm()
-                        .line_height(px(20.))
-                        .text_color(colors.muted_foreground)
-                        .child(status),
-                )
-                .child(writing_lines(colors))
+                .child(writing::writing(
+                    "summary-writing",
+                    status,
+                    Shape::Notes,
+                    colors,
+                    None,
+                ))
                 .when_some(tip, |view, tip| {
                     view.child(
                         div()
@@ -1258,6 +1165,8 @@ impl NoteView {
                             .child(inline_bold(&text))
                     }),
             )
+            // The rest of the notes, still being written.
+            .child(writing::lines(Shape::Notes, colors).mt_3())
             .into_any_element()
     }
 
@@ -1595,6 +1504,9 @@ fn first_heading(body: &str) -> Option<String> {
 }
 
 #[cfg(test)]
+mod markdown_tests;
+
+#[cfg(test)]
 mod tests {
     #[test]
     fn an_untitled_note_is_named_after_its_first_heading() {
@@ -1607,6 +1519,7 @@ mod tests {
         assert_eq!(super::first_heading("not json"), None);
     }
 
+    use super::auto::partial_notes;
     use super::*;
 
     fn template(id: &str, title: &str, pinned: bool, pin_order: Option<i64>) -> Template {
@@ -1727,6 +1640,21 @@ mod tests {
             decide(session.clone(), true).await.unwrap(),
             AutoSummary::Generate
         );
+        // Notes wait for the whole transcript.
+        sql(
+            "INSERT INTO app_settings(id,value_json) VALUES ('capture_lifecycle_pending:s','{}')",
+            vec![],
+        )
+        .await;
+        assert_eq!(
+            decide(session.clone(), true).await.unwrap(),
+            AutoSummary::Skip
+        );
+        sql(
+            "DELETE FROM app_settings WHERE id = 'capture_lifecycle_pending:s'",
+            vec![],
+        )
+        .await;
         assert_eq!(
             decide(SessionId("short".into()), true).await.unwrap(),
             AutoSummary::TooShort("Not enough was said to write notes.".into())
@@ -1755,27 +1683,37 @@ mod tests {
             decide(session.clone(), true).await.unwrap(),
             AutoSummary::Skip
         );
-        assert_eq!(decide(session, false).await.unwrap(), AutoSummary::Generate);
-        runtime.shutdown().await.unwrap();
-    }
-
-    #[test]
-    fn streamed_markdown_reads_as_headings_bullets_and_paragraphs() {
         assert_eq!(
-            markdown_blocks(
-                "# Decisions\n## Pricing\n- Ship it\n  - Soon\n\nDone.\n## Next steps\n- Call legal"
-            ),
-            [
-                (1, 0, "Decisions".into()),
-                (2, 0, "Pricing".into()),
-                (0, 1, "Ship it".into()),
-                (0, 2, "Soon".into()),
-                (0, 0, "Done.".into()),
-                (0, 0, String::new()),
-                (2, 0, "Next steps".into()),
-                (0, 1, "Call legal".into())
-            ]
+            decide(session.clone(), false).await.unwrap(),
+            AutoSummary::Generate
         );
+        // Notes made from part of a transcript are rewritten only while nobody has edited them.
+        assert_eq!(
+            partial_notes(&runtime, session.clone()).await.unwrap(),
+            None
+        );
+        sql(
+            "INSERT INTO app_settings(id,value_json) VALUES ('partial_notes:s',?)",
+            vec![json!(
+                json!({"document": "d", "body": attachment_only}).to_string()
+            )],
+        )
+        .await;
+        let document = DocumentId("d".into());
+        assert_eq!(
+            partial_notes(&runtime, session.clone()).await.unwrap(),
+            Some((document.clone(), true))
+        );
+        sql(
+            "UPDATE session_documents SET body = 'Mine' WHERE id = 'd'",
+            vec![],
+        )
+        .await;
+        assert_eq!(
+            partial_notes(&runtime, session).await.unwrap(),
+            Some((document, false))
+        );
+        runtime.shutdown().await.unwrap();
     }
 
     #[gpui::test]

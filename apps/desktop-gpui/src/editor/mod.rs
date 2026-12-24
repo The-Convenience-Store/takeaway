@@ -21,6 +21,7 @@ pub mod title;
 pub mod transcript;
 mod transform;
 
+pub(crate) use attachments::drawable;
 pub use attachments::{AttachmentPreview, AttachmentService};
 pub use pane::EditorPane;
 

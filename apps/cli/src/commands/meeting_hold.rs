@@ -137,24 +137,40 @@ pub async fn list(
     } else {
         recording_locations(db)?
     };
-    let mut tx = db.pool().begin().await.map_err(failure)?;
-    let database_ids = takeaway_db_app::list_local_hold_sessions(&mut tx, after, limit)
-        .await
-        .map_err(failure)?;
-    tx.rollback().await.map_err(failure)?;
-    let ids: Vec<_> = database_ids
-        .into_iter()
-        .chain(locations.into_keys().filter(|id| id.as_str() > after))
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .take(limit.clamp(1, 200) as usize)
-        .collect();
+    let ids = hold_ids(db, after, limit, locations.into_keys()).await?;
     output::emit(&output::json(
         "meetings.hold-list",
         &json!({"ids":ids}),
         None,
     )?);
     Ok(())
+}
+
+/// One page of meeting ids from the library and the recording folders.
+async fn hold_ids(
+    db: &takeaway_db_core::Db,
+    after: &str,
+    limit: u32,
+    folders: impl Iterator<Item = String>,
+) -> Result<Vec<String>> {
+    let mut tx = db.pool().begin().await.map_err(failure)?;
+    let database_ids = takeaway_db_app::list_local_hold_sessions(&mut tx, after, limit)
+        .await
+        .map_err(failure)?;
+    let locked: BTreeSet<String> = sqlx::query_scalar("SELECT id FROM sessions WHERE locked != 0")
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(failure)?
+        .into_iter()
+        .collect();
+    tx.rollback().await.map_err(failure)?;
+    Ok(database_ids
+        .into_iter()
+        .chain(folders.filter(|id| id.as_str() > after && !locked.contains(id)))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .take(limit.clamp(1, 200) as usize)
+        .collect())
 }
 
 /// NDJSON preserves raw SQLite cells in bounded chunks in one read transaction.
@@ -293,6 +309,23 @@ mod tests {
             super::export(&db, "locked", true).await,
             Err(crate::Error::NotFound(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn a_locked_meeting_is_not_listed_from_any_source() {
+        let db = takeaway_db_core::Db::connect_memory_plain().await.unwrap();
+        takeaway_db_app::prepare_schema(&db).await.unwrap();
+        for sql in [
+            "INSERT INTO sessions (id, title, locked) VALUES ('locked', 'Private', 1)",
+            "INSERT INTO sessions (id, title) VALUES ('open', 'Shared')",
+            "INSERT INTO session_documents (id, session_id, kind, body_format, body) VALUES ('d', 'locked', 'summary', 'markdown', 'x')",
+            "INSERT INTO app_settings (id, value_json) VALUES ('capture_audio_saved:locked', '1')",
+        ] {
+            sqlx::query(sql).execute(db.pool()).await.unwrap();
+        }
+        let folders = ["locked".to_string(), "orphan".to_string()].into_iter();
+        let ids = super::hold_ids(&db, "", 2, folders).await.unwrap();
+        assert_eq!(ids, ["open", "orphan"]);
     }
 
     #[tokio::test]

@@ -129,48 +129,63 @@ fn task_text(node: &Value) -> String {
 
 /// An assistant's edit rewrites the note from Markdown, which has no task ids. Each checkbox of
 /// `rewritten` takes the ids and the state of the task of `before` that has exactly the same text,
-/// the first one not taken yet, so the page keeps its row, its assignee and its due date. A
-/// checkbox that matches none is a new task and keeps the ids it was given. The assistant's own
-/// tick decides done or open, because the person pressed Apply on it; a task that was open and
-/// stays open keeps its own status, such as in progress. With `keep_state` (a regenerated
-/// summary, where nobody ticked anything) the person's own state stays whatever the AI wrote.
+/// preferring one under the same heading or paragraph (so equal tasks don't swap when sections
+/// move), then the first one not taken yet, so the page keeps its row, assignee and due date. Exact
+/// matches are paired for all tasks first, so a reworded task can never take one. Leftover tasks
+/// are then paired one-to-one by word overlap: lowercased words without punctuation, Dice score
+/// `2*shared/(a+b) >= 0.7` with every word of the shorter one in the longer, best score first and ties by page order. Below that the checkbox is a
+/// new task and keeps the ids it was given, because assigning to the wrong task loses more than a
+/// new row. The assistant's own tick decides done or open, because the person pressed Apply on it;
+/// a task that was open and stays open keeps its own status, such as in progress. With
+/// `keep_state` (a regenerated summary, where nobody ticked anything) the person's own state stays
+/// whatever the AI wrote.
 pub fn carry_task_ids(before: &Value, rewritten: &mut Value, keep_state: bool) {
     struct Old {
         text: String,
+        section: String,
+        words: HashSet<String>,
         task_id: String,
         task_item_id: Option<String>,
         status: &'static str,
         taken: bool,
     }
-    fn collect(node: &Value, found: &mut Vec<Old>) {
-        if node["type"] == "taskItem"
-            && let Some(task_id) = node["attrs"]["taskId"]
-                .as_str()
-                .filter(|id| !id.trim().is_empty())
-        {
-            found.push(Old {
-                text: task_text(node),
-                task_id: task_id.to_owned(),
-                task_item_id: node["attrs"]["taskItemId"]
-                    .as_str()
-                    .filter(|id| !id.trim().is_empty())
-                    .map(str::to_owned),
-                status: status(&node["attrs"]),
-                taken: false,
-            });
+    fn words(text: &str) -> HashSet<String> {
+        text.split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_lowercase)
+            .collect()
+    }
+    /// Every task in page order, with the last heading or paragraph above it.
+    fn tasks<'a>(node: &'a Value, section: &mut String, found: &mut Vec<(&'a Value, String)>) {
+        match node["type"].as_str() {
+            Some("heading" | "paragraph") => {
+                *section = node_text(node).trim().to_owned();
+                return;
+            }
+            Some("taskItem") => found.push((node, section.clone())),
+            _ => {}
         }
+        // A task's own lines are not a heading for the tasks after it.
+        let mut own = section.clone();
+        let section = if node["type"] == "taskItem" {
+            &mut own
+        } else {
+            section
+        };
         for child in node["content"].as_array().into_iter().flatten() {
-            collect(child, found);
+            tasks(child, section, found);
         }
     }
-    fn carry(node: &mut Value, old: &mut [Old], keep_state: bool) {
+    fn carry(
+        node: &mut Value,
+        old: &[Old],
+        matched: &[Option<usize>],
+        next: &mut usize,
+        keep_state: bool,
+    ) {
         if node["type"] == "taskItem" {
-            let text = task_text(node);
-            if let Some(found) = old
-                .iter_mut()
-                .find(|candidate| !candidate.taken && candidate.text == text)
-            {
-                found.taken = true;
+            if let Some(Some(index)) = matched.get(*next) {
+                let found = &old[*index];
                 let checked = node["attrs"]["checked"].as_bool().unwrap_or(false);
                 let attrs = &mut node["attrs"];
                 attrs["taskId"] = json!(found.task_id);
@@ -192,18 +207,95 @@ pub fn carry_task_ids(before: &Value, rewritten: &mut Value, keep_state: bool) {
                     attrs["checked"] = json!(checked);
                 }
             }
+            *next += 1;
         }
         if let Some(children) = node.get_mut("content").and_then(Value::as_array_mut) {
             children
                 .iter_mut()
-                .for_each(|child| carry(child, old, keep_state));
+                .for_each(|child| carry(child, old, matched, next, keep_state));
         }
     }
-    let mut found = Vec::new();
-    collect(before, &mut found);
-    if !found.is_empty() {
-        carry(rewritten, &mut found, keep_state);
+    let mut old_tasks = Vec::new();
+    tasks(before, &mut String::new(), &mut old_tasks);
+    let mut found: Vec<Old> = old_tasks
+        .into_iter()
+        .filter_map(|(node, section)| {
+            let task_id = node["attrs"]["taskId"]
+                .as_str()
+                .filter(|id| !id.trim().is_empty())?;
+            let text = task_text(node);
+            Some(Old {
+                words: words(&text),
+                text,
+                section,
+                task_id: task_id.to_owned(),
+                task_item_id: node["attrs"]["taskItemId"]
+                    .as_str()
+                    .filter(|id| !id.trim().is_empty())
+                    .map(str::to_owned),
+                status: status(&node["attrs"]),
+                taken: false,
+            })
+        })
+        .collect();
+    if found.is_empty() {
+        return;
     }
+    let mut new_tasks = Vec::new();
+    tasks(rewritten, &mut String::new(), &mut new_tasks);
+    let new_tasks: Vec<(String, String)> = new_tasks
+        .into_iter()
+        .map(|(node, section)| (task_text(node), section))
+        .collect();
+    let mut matched: Vec<Option<usize>> = vec![None; new_tasks.len()];
+    for same_section in [true, false] {
+        for (new_index, (text, section)) in new_tasks.iter().enumerate() {
+            if matched[new_index].is_some() {
+                continue;
+            }
+            if let Some(old_index) = found.iter().position(|candidate| {
+                !candidate.taken
+                    && candidate.text == *text
+                    && (!same_section || candidate.section == *section)
+            }) {
+                found[old_index].taken = true;
+                matched[new_index] = Some(old_index);
+            }
+        }
+    }
+    let mut pairs = Vec::new();
+    for (new_index, (text, _)) in new_tasks.iter().enumerate() {
+        if matched[new_index].is_some() {
+            continue;
+        }
+        let new_words = words(text);
+        for (old_index, candidate) in found.iter().enumerate() {
+            if candidate.taken {
+                continue;
+            }
+            let shared = new_words.intersection(&candidate.words).count();
+            let total = new_words.len() + candidate.words.len();
+            if total == 0 {
+                continue;
+            }
+            let score = 2.0 * shared as f64 / total as f64;
+            // Every word of the shorter one must be in the other: "to Riya" turned into
+            // "to Mohan" is a different task, however much else they share.
+            if score >= 0.7 && shared == new_words.len().min(candidate.words.len()) {
+                pairs.push((new_index, old_index, score));
+            }
+        }
+    }
+    pairs.sort_by(|a, b| b.2.total_cmp(&a.2).then(a.0.cmp(&b.0)).then(a.1.cmp(&b.1)));
+    for (new_index, old_index, _) in pairs {
+        if matched[new_index].is_some() || found[old_index].taken {
+            continue;
+        }
+        found[old_index].taken = true;
+        matched[new_index] = Some(old_index);
+    }
+    let mut next = 0;
+    carry(rewritten, &found, &matched, &mut next, keep_state);
 }
 
 fn failure(error: impl std::fmt::Display) -> ServiceError {
@@ -222,8 +314,9 @@ fn task_node_mut<'a>(node: &'a mut Value, id: &str) -> Option<&'a mut Value> {
     if node["type"] == "taskItem" && node["attrs"]["taskId"].as_str() == Some(id) {
         return Some(node);
     }
-    node["content"]
-        .as_array_mut()
+    // `node["content"]` on a mutable value would add `"content": null` to every leaf it passes.
+    node.get_mut("content")
+        .and_then(Value::as_array_mut)
         .into_iter()
         .flatten()
         .find_map(|child| task_node_mut(child, id))
@@ -729,6 +822,19 @@ mod tests {
     }
 
     #[test]
+    fn looking_for_a_task_leaves_the_rest_of_the_note_alone() {
+        let mut doc = list(vec![plain_task("a", "Send the deck", "todo", false)]);
+        doc["content"]
+            .as_array_mut()
+            .unwrap()
+            .insert(0, json!({"type": "horizontalRule"}));
+        let before = doc.clone();
+
+        assert!(task_node_mut(&mut doc, "a").is_some());
+        assert_eq!(doc, before);
+    }
+
+    #[test]
     fn a_rewrite_keeps_the_ids_of_tasks_whose_text_is_unchanged() {
         let before = list(vec![
             plain_task("a", "Send the deck", "todo", false),
@@ -774,18 +880,151 @@ mod tests {
     }
 
     #[test]
-    fn a_reworded_task_is_a_new_task_and_a_removed_one_is_left_out() {
+    fn an_unrelated_new_task_does_not_take_an_old_one() {
         let before = list(vec![
             plain_task("a", "Send the deck", "todo", false),
             plain_task("b", "Book the room", "todo", false),
         ]);
-        let mut after = list(vec![plain_task("n", "Send the final deck", "todo", false)]);
+        // n1 rewords a; n2 is unrelated and must not take the leftover b. b is removed.
+        let mut after = list(vec![
+            plain_task("n1", "Send the final deck", "todo", false),
+            plain_task("n2", "Buy groceries", "todo", false),
+        ]);
+        carry_task_ids(&before, &mut after, false);
+        let found = ids(&after);
+        assert_eq!(found[0].1, "a");
+        assert_eq!(found[1].1, "n2");
+    }
+
+    #[test]
+    fn a_reworded_task_keeps_its_ids_and_state() {
+        let before = list(vec![plain_task("a", "Send the deck", "in_progress", false)]);
+        for (keep_state, expected_status, expected_checked) in
+            [(false, "done", true), (true, "in_progress", false)]
+        {
+            let mut after = list(vec![plain_task("n", "Send the final deck", "todo", true)]);
+            carry_task_ids(&before, &mut after, keep_state);
+            let found = ids(&after);
+            assert_eq!(found[0].1, "a", "keep_state={keep_state}");
+            assert_eq!(found[0].2, expected_status, "keep_state={keep_state}");
+            assert_eq!(
+                after["content"][0]["content"][0]["attrs"]["taskItemId"], "a-item",
+                "keep_state={keep_state}"
+            );
+            assert_eq!(
+                after["content"][0]["content"][0]["attrs"]["checked"], expected_checked,
+                "keep_state={keep_state}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_exact_match_wins_over_a_similar_one_listed_earlier() {
+        let before = list(vec![plain_task("a", "Send the deck", "todo", false)]);
+        let mut after = list(vec![
+            plain_task("n1", "Send the final deck", "todo", false),
+            plain_task("n2", "Send the deck", "todo", false),
+        ]);
         carry_task_ids(&before, &mut after, false);
         let found = ids(&after);
         assert_eq!(
-            found,
-            [("Send the final deck".into(), "n".into(), "todo".into())]
+            found[0].1, "n1",
+            "the similar one cannot take the exact match"
         );
+        assert_eq!(found[1].1, "a");
+    }
+
+    #[test]
+    fn equal_tasks_stay_under_their_own_heading_when_sections_move() {
+        let section = |name: &str, id: &str| {
+            [
+                json!({"type": "heading", "content": [{"type": "text", "text": name}]}),
+                list(vec![plain_task(id, "Follow up", "todo", false)])["content"][0].clone(),
+            ]
+        };
+        let doc = |parts: [[Value; 2]; 2]| json!({"type": "doc", "content": parts.concat()});
+        let before = doc([section("Alice", "a"), section("Bob", "b")]);
+        let mut after = doc([section("Bob", "n1"), section("Alice", "n2")]);
+        carry_task_ids(&before, &mut after, false);
+        let found = ids(&after);
+        assert_eq!((found[0].1.as_str(), found[1].1.as_str()), ("b", "a"));
+    }
+
+    #[test]
+    fn a_task_with_one_word_swapped_is_a_new_task() {
+        let before = list(vec![plain_task(
+            "a",
+            "Send the signed contract to Riya",
+            "done",
+            true,
+        )]);
+        let mut after = list(vec![plain_task(
+            "n1",
+            "Send the signed contract to Mohan",
+            "todo",
+            false,
+        )]);
+        carry_task_ids(&before, &mut after, true);
+        assert_eq!(ids(&after)[0].1, "n1");
+    }
+
+    #[test]
+    fn a_reworded_task_keeps_its_assignee_and_due_date_after_sync() {
+        let directory = tempfile::tempdir().unwrap();
+        let runtime = runtime(&directory);
+        let session = format!("session-{}", uuid::Uuid::new_v4());
+        let document = format!("document-{}", uuid::Uuid::new_v4());
+        let before = list(vec![plain_task("a", "Send the deck", "in_progress", false)]);
+        run(
+            &runtime,
+            "INSERT INTO sessions (id, title, locked) VALUES (?, 'Fixture', 0)",
+            vec![json!(session)],
+        );
+        run(
+            &runtime,
+            "INSERT INTO session_documents (id, session_id, kind, body) VALUES (?, ?, 'note', ?)",
+            vec![json!(document), json!(session), json!(before.to_string())],
+        );
+        let snapshot = block_on(
+            runtime
+                .load_document(document.clone().into(), None, CancellationToken::new())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+        .unwrap();
+        sync(&runtime, &snapshot, &before.to_string()).unwrap();
+        run(
+            &runtime,
+            "UPDATE action_items SET assignee_human_id = 'human-1', due_at = '2026-12-30T00:00:00Z' WHERE id = 'a'",
+            vec![],
+        );
+        let mut after = list(vec![plain_task(
+            "new",
+            "Send the final deck",
+            "todo",
+            false,
+        )]);
+        carry_task_ids(&before, &mut after, true);
+        assert_eq!(ids(&after)[0].1, "a");
+        run(
+            &runtime,
+            "UPDATE session_documents SET body = ? WHERE id = ?",
+            vec![json!(after.to_string()), json!(document)],
+        );
+        sync(&runtime, &snapshot, &after.to_string()).unwrap();
+        let rows = run(
+            &runtime,
+            "SELECT id, text, assignee_human_id, due_at, deleted_at IS NOT NULL AS deleted FROM action_items WHERE source_type = 'session_raw_note' AND source_id = ?",
+            vec![json!(session)],
+        );
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["id"], "a");
+        assert_eq!(rows[0]["text"], "Send the final deck");
+        assert_eq!(rows[0]["assignee_human_id"], "human-1");
+        assert_eq!(rows[0]["due_at"], "2026-12-30T00:00:00Z");
+        assert_eq!(rows[0]["deleted"], 0);
+        block_on(runtime.shutdown()).unwrap();
     }
 
     #[test]

@@ -16,6 +16,7 @@ pub(crate) mod home;
 mod icon_picker;
 mod invite;
 mod layout;
+pub(crate) mod leftovers;
 mod library;
 pub mod mutations;
 pub mod navigation;

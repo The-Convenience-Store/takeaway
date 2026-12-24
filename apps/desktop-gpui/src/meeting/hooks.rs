@@ -106,6 +106,9 @@ fn current_request() -> Option<ConsentRequest> {
 }
 
 fn answer_consent(request_id: u64, decision: HookDecision, cx: &mut App) {
+    if crate::application::lock::is_gated(cx) {
+        return;
+    }
     let prompt = {
         let mut pending = pending_prompts()
             .lock()
@@ -308,6 +311,10 @@ fn trigger_phrase(trigger: &str) -> &'static str {
 
 /// The sheet asking whether a user hook may run, when one is waiting for an answer.
 pub fn consent_sheet(window: &Window, cx: &App) -> Option<AnyElement> {
+    // The request stays queued until the owner unlocks.
+    if crate::application::lock::is_gated(cx) {
+        return None;
+    }
     let request = current_request()?;
     let request_id = request.id;
     let colors = theme(window);
@@ -796,8 +803,62 @@ mod tests {
         assert!(asked.load(Ordering::SeqCst), "a changed command asks again");
     }
 
+    /// The consent queue is process-wide; tests that fill it take turns.
+    static QUEUE: Mutex<()> = Mutex::new(());
+
+    struct AvailableAuth;
+
+    impl crate::platform::device_auth::DeviceAuth for AvailableAuth {
+        fn available(&self) -> bool {
+            true
+        }
+
+        fn authenticate(&self, _: &str) -> oneshot::Receiver<bool> {
+            oneshot::channel().1
+        }
+    }
+
+    #[gpui::test]
+    fn a_locked_app_shows_no_consent_sheet_and_takes_no_answer(cx: &mut gpui::TestAppContext) {
+        use crate::{application::lock, platform::device_auth};
+
+        let _queue = QUEUE.lock().unwrap_or_else(|poison| poison.into_inner());
+        let (reply, mut decision) = oneshot::channel();
+        let id = next_prompt_id();
+        {
+            let mut pending = pending_prompts()
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            pending.clear();
+            pending.push_back(ConsentPrompt {
+                id,
+                trigger: "afterListeningStopped".to_owned(),
+                command: "echo dummy".to_owned(),
+                reply,
+            });
+        }
+        // Lock available with the setting still unread gates the app.
+        cx.update(|cx| {
+            cx.set_global(device_auth::Installed(std::sync::Arc::new(AvailableAuth)));
+            lock::refresh_availability(cx);
+        });
+        let window = cx.add_empty_window();
+        window.update(|window, cx| {
+            assert!(lock::is_gated(cx));
+            assert!(consent_sheet(window, cx).is_none());
+            answer_consent(id, HookDecision::AlwaysAllow, cx);
+        });
+        assert!(matches!(decision.try_recv(), Ok(None)));
+        assert_eq!(current_request().map(|request| request.id), Some(id));
+        pending_prompts()
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clear();
+    }
+
     #[gpui::test]
     fn a_stale_consent_click_cannot_answer_the_next_queued_prompt(cx: &mut gpui::TestAppContext) {
+        let _queue = QUEUE.lock().unwrap_or_else(|poison| poison.into_inner());
         let (first_reply, mut first_decision) = oneshot::channel();
         let (second_reply, mut second_decision) = oneshot::channel();
         {

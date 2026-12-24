@@ -554,6 +554,16 @@ impl RuntimeHandle {
     }
 
     pub fn save_document(&self, input: SaveDocument) -> Result<Reply<DocumentSnapshot>> {
+        self.write_document(input, false)
+    }
+
+    /// A save by the AI. The text it replaces is kept as a version even inside the ten minutes
+    /// in which typing adds none.
+    pub fn replace_document(&self, input: SaveDocument) -> Result<Reply<DocumentSnapshot>> {
+        self.write_document(input, true)
+    }
+
+    fn write_document(&self, input: SaveDocument, keep: bool) -> Result<Reply<DocumentSnapshot>> {
         if input.body.len() > MAX_DOCUMENT_BYTES {
             return Err(ServiceError::Unsupported(
                 "Document exceeds the 16 MiB save limit; original preserved.".into(),
@@ -581,6 +591,16 @@ impl RuntimeHandle {
                 snapshot.observed_seq =
                     Some(services.observe_document(&snapshot.id, &snapshot.session_id));
                 return Ok(snapshot);
+            }
+            if keep {
+                services.executor.execute(
+                    "INSERT INTO session_document_versions (id, document_id, session_id, body_format, body, source) SELECT lower(hex(randomblob(16))), id, session_id, body_format, body, 'local' FROM session_documents WHERE id = ? AND session_id = ? AND body = ? AND body_format = ? AND updated_at = ? AND deleted_at IS NULL AND body <> '' AND body <> ? AND NOT EXISTS (SELECT 1 FROM session_document_versions AS kept WHERE kept.document_id = session_documents.id AND kept.body = session_documents.body)".into(),
+                    vec![json!(input.base.id), json!(input.base.session_id), json!(input.base.body), json!(input.base.body_format), json!(input.base.updated_at), json!(input.body)],
+                ).await.map_err(failure)?;
+                services.executor.execute(
+                    "DELETE FROM session_document_versions WHERE document_id = ?1 AND id NOT IN (SELECT id FROM session_document_versions WHERE document_id = ?1 ORDER BY created_at DESC, id DESC LIMIT 50)".into(),
+                    vec![json!(input.base.id)],
+                ).await.map_err(failure)?;
             }
             let row = services.executor.execute(
                 "UPDATE session_documents SET body = ?, body_format = 'prosemirror_json', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND session_id = ? AND body = ? AND body_format = ? AND updated_at = ? AND deleted_at IS NULL AND EXISTS (SELECT 1 FROM sessions WHERE id = session_documents.session_id AND deleted_at IS NULL) RETURNING id, session_id, body_format, body, updated_at".into(),

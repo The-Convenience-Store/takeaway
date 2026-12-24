@@ -1,4 +1,5 @@
 pub mod a11y;
+pub mod ask_room;
 pub mod assets;
 pub mod caret;
 pub mod input;
@@ -7,6 +8,7 @@ pub mod scroll;
 pub mod selectable_text;
 pub mod text;
 pub mod theme;
+pub mod writing;
 
 use gpui::{App, FocusHandle, Window};
 

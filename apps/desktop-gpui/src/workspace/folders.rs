@@ -52,7 +52,7 @@ pub fn material_command(
         let executor=&services.executor;
         let exists=executor.execute("SELECT id FROM folders WHERE path=? AND deleted_at IS NULL".into(),vec![json!(folder)]).await.map_err(failure)?;
         if exists.is_empty() {return Err(ServiceError::Conflict);}
-        match command {
+        let done = match command {
             MaterialCommand::Remove(id)=>transaction(executor,vec![statement(format!("UPDATE folder_attachments SET deleted_at={NOW},updated_at={NOW} WHERE id=? AND folder_path=? AND deleted_at IS NULL"),vec![json!(id),json!(folder)],Some(1))]).await,
             MaterialCommand::Import(path)=>{
                 let name=path.file_name().and_then(|name| name.to_str()).ok_or_else(|| failure("Invalid material filename"))?;
@@ -67,7 +67,9 @@ pub fn material_command(
                 if result.is_err() {fs.folder_attachment_remove(&folder,&saved.attachment_id).map_err(failure)?;}
                 result
             }
-        }
+        };
+        super::leftovers::materials(executor, &services.vault).await?;
+        done
     })
 }
 
@@ -222,8 +224,7 @@ async fn remove(executor: &DbExecutor, vault: &Path, base: Value) -> Result<()> 
         rollback_moves(&fs, &moved)?;
         return Err(error);
     }
-    // Keep material files for recovery of the soft-deleted catalog rows.
-    Ok(())
+    super::leftovers::materials(executor, vault).await
 }
 
 /// A capture's lifecycle marker lives from start until finalization catalogues the audio, which is

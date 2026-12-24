@@ -13,11 +13,9 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use desktop_runtime::{Result, ServiceError};
 use reqwest::{StatusCode, Url};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use takeaway_desktop_identity::Channel;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -202,6 +200,10 @@ pub struct Allowance {
     pub trial: Option<TrialTier>,
 }
 
+mod ids;
+mod switch;
+use ids::{pkce, trial_device};
+
 /// When checkout opened and the plan and status then.
 type PendingCheckout = Option<(std::time::Instant, Option<(String, String)>)>;
 
@@ -222,31 +224,6 @@ fn refusal(body: &serde_json::Value) -> Option<&'static str> {
 pub struct Period {
     #[serde(default)]
     pub end: String,
-}
-
-/// Platform's fixed public salt for the one-trial-per-Mac key.
-const TRIAL_DEVICE_SALT: &str = "takeaway-trial-v1:";
-
-/// The Mac's trial key: lower-case hex sha256 of the salt and its IOPlatformUUID. The raw ID is
-/// never stored, logged or sent.
-fn trial_device(machine_uid: &str) -> Option<String> {
-    let machine_uid = machine_uid.trim();
-    (!machine_uid.is_empty()).then(|| {
-        Sha256::digest(format!("{TRIAL_DEVICE_SALT}{machine_uid}"))
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect()
-    })
-}
-
-/// The PKCE pair: a random verifier and its SHA-256 challenge, both base64url.
-fn pkce() -> (String, String) {
-    let mut bytes = [0u8; 32];
-    bytes[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
-    bytes[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
-    let verifier = URL_SAFE_NO_PAD.encode(bytes);
-    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-    (verifier, challenge)
 }
 
 /// What the browser brought back to the loopback listener.
@@ -327,6 +304,10 @@ pub struct Platform {
     /// One refresh at a time: the platform may rotate the refresh token on use, so a second
     /// concurrent refresh would spend a dead token and sign the person out.
     refreshing: Mutex<()>,
+    /// Counts sign-ins and sign-outs: an answer asked for under an earlier one is dropped.
+    sessions: std::sync::atomic::AtomicU64,
+    /// The server ended the session: signed out, but not by the person.
+    refused: std::sync::atomic::AtomicBool,
     /// One sign-in at a time.
     signing_in: Mutex<()>,
     /// The waiting sign-in's page, without a provider, so a second click can open it again.
@@ -408,6 +389,8 @@ impl Platform {
                 .unwrap_or_default(),
             tokens: Mutex::new(tokens),
             refreshing: Mutex::new(()),
+            refused: Default::default(),
+            sessions: Default::default(),
             signing_in: Mutex::new(()),
             sign_in_url: std::sync::Mutex::new(None),
             account: watch::channel(account).0,
@@ -491,12 +474,7 @@ impl Platform {
                 ("resource", &self.config.audience),
             ])
             .await?;
-        {
-            // A refresh still in flight for the old sign-in must not overwrite this one.
-            let _refreshing = self.refreshing.lock().await;
-            let _session = self.session_lock().await;
-            self.keep(Some(tokens)).await;
-        }
+        self.switched(tokens).await;
         self.refresh_account().await
     }
 
@@ -662,6 +640,11 @@ impl Platform {
         self.tokens.try_lock().is_ok_and(|tokens| tokens.is_none())
     }
 
+    /// Whether the last sign-out was the server ending the session.
+    pub fn session_refused(&self) -> bool {
+        self.refused.load(std::sync::atomic::Ordering::Acquire)
+    }
+
     /// A token that is good for at least a minute, refreshed when it is about to run out.
     pub async fn access_token(&self) -> Result<String> {
         self.renewed_token(None).await
@@ -763,19 +746,14 @@ impl Platform {
                         current.refresh_token = issued;
                         continue;
                     }
+                    self.refused
+                        .store(true, std::sync::atomic::Ordering::Release);
                     self.forget().await;
                     // The account refused the session itself: the one sign-out.
                     return Err(ServiceError::SignedOut(error.to_string().into()));
                 }
             }
         }
-    }
-
-    async fn forget(&self) {
-        *self.google.lock().await = None;
-        *self.outlook.lock().await = None;
-        self.keep(None).await;
-        self.account.send_replace(Account::default());
     }
 
     /// The person's referral link and what it has earned.
@@ -875,6 +853,7 @@ impl Platform {
             });
             return Ok(());
         }
+        let asked = self.session_number();
         // Independent reads, fetched together; `/me`'s error still wins, as when they ran in turn.
         let (me, allowance) = tokio::join!(
             self.api::<Me>(reqwest::Method::GET, "/me"),
@@ -901,7 +880,7 @@ impl Platform {
         }
         // Held while publishing, so a sign-out during the load can't be undone by it.
         let tokens = self.tokens.lock().await;
-        if tokens.is_some() {
+        if tokens.is_some() && asked == self.session_number() {
             let account = account_from(&me, &allowance);
             if !account.claims.as_ref().is_some_and(Claims::small_trial) {
                 self.grow_pending
@@ -919,6 +898,8 @@ impl Platform {
             }
             drop(checkout);
             self.account.send_replace(account);
+            self.refused
+                .store(false, std::sync::atomic::Ordering::Release);
         }
         Ok(())
     }
@@ -1017,6 +998,8 @@ impl Platform {
                 .send()
                 .await;
         }
+        self.refused
+            .store(false, std::sync::atomic::Ordering::Release);
         self.forget().await;
         Ok(())
     }
@@ -1048,54 +1031,6 @@ impl Platform {
             Err(StatusCode::NOT_FOUND) => Ok(OutlookCalendar::Unavailable),
             Err(_) => Err(failure("Outlook calendar didn't answer. Try again soon.")),
         }
-    }
-
-    /// The calendar token at `path`, cached in `slot`, or the platform's refusal. Not signed in
-    /// counts as a 401.
-    async fn calendar_token(
-        &self,
-        slot: &Mutex<Option<(String, u64)>>,
-        path: &str,
-    ) -> Result<std::result::Result<String, StatusCode>> {
-        if let Some((token, expires_at)) = slot.lock().await.as_ref()
-            && *expires_at > now() + 60
-        {
-            return Ok(Ok(token.clone()));
-        }
-        // The slot stays unlocked from here: a refused refresh forgets the sign-in, which clears
-        // this slot, and would wait forever on a lock held across it.
-        let Ok(access) = self.access_token().await else {
-            return Ok(Err(StatusCode::UNAUTHORIZED));
-        };
-        let url = self
-            .config
-            .issuer
-            .join(path)
-            .map_err(|_| failure("Invalid sign-in address"))?;
-        let response = self
-            .client
-            .post(url)
-            .bearer_auth(access)
-            .send()
-            .await
-            .map_err(|_| failure("Takeaway couldn't reach its server. Check your connection."))?;
-        if !response.status().is_success() {
-            return Ok(Err(response.status()));
-        }
-        #[derive(serde::Deserialize)]
-        struct Granted {
-            access_token: String,
-            expires_at: u64,
-        }
-        let granted: Granted = response
-            .json()
-            .await
-            .map_err(|_| failure("Takeaway's server sent an answer it couldn't read."))?;
-        // A sign-out that landed meanwhile must not leave this token cached.
-        if self.tokens.lock().await.is_some() {
-            *slot.lock().await = Some((granted.access_token.clone(), granted.expires_at));
-        }
-        Ok(Ok(granted.access_token))
     }
 
     /// Google rejected the token: it was revoked, so ask the platform again next time.
@@ -1234,7 +1169,12 @@ async fn wait_for_code(listener: &TcpListener, state: &str) -> Result<String> {
 }
 
 #[cfg(test)]
+mod refused_tests;
+
+#[cfg(test)]
 mod tests {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    use sha2::{Digest, Sha256};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use futures::future::BoxFuture;
@@ -1246,7 +1186,7 @@ mod tests {
     use super::*;
 
     #[derive(Default)]
-    struct MemoryStore(
+    pub(super) struct MemoryStore(
         std::sync::Mutex<Option<String>>,
         std::sync::atomic::AtomicBool,
         /// Set once the session is removed.
@@ -1281,7 +1221,7 @@ mod tests {
         })
     }
 
-    async fn platform(server: &MockServer, store: Arc<MemoryStore>) -> Arc<Platform> {
+    pub(super) async fn platform(server: &MockServer, store: Arc<MemoryStore>) -> Arc<Platform> {
         let config = Config::new(&server.uri(), &server.uri(), None).unwrap();
         Platform::new(config, store).await
     }
@@ -2270,6 +2210,10 @@ mod tests {
                 .is_err()
         );
         assert!(!platform.account().signed_in());
+        // Not the person's doing, so a recording in progress goes on.
+        assert!(platform.session_refused());
+        platform.sign_out().await.unwrap();
+        assert!(!platform.session_refused());
     }
 
     /// A refresh the account refuses while another process keeps rotating the session: each read

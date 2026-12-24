@@ -1,6 +1,9 @@
 //! Delete with undo: a note is
 //! tombstoned at once, an Undo toast restores it for five seconds, then it is purged with its files.
 
+mod purge;
+use purge::purge;
+
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -158,6 +161,13 @@ pub(crate) fn finalize(
         .map_err(failure)??;
         if clear_recovery_marker {
             purge(services.db.pool(), &id.0).await?;
+            // A recording that still waited for approval has no job row left to remove it.
+            takeaway_agent_access::cleanup_recording_imports(
+                services.db.pool(),
+                &services.vault.to_string_lossy(),
+            )
+            .await
+            .map_err(failure)?;
             services
                 .executor
                 .execute(
@@ -172,32 +182,6 @@ pub(crate) fn finalize(
         }
         Ok(())
     })
-}
-
-async fn purge(pool: &sqlx::SqlitePool, id: &str) -> Result<()> {
-    use sqlx::Connection as _;
-    let mut connection = pool.acquire().await.map_err(failure)?;
-    sqlx::query("PRAGMA secure_delete=ON")
-        .execute(&mut *connection)
-        .await
-        .map_err(failure)?;
-    let mut tx = connection
-        .begin_with("BEGIN IMMEDIATE")
-        .await
-        .map_err(failure)?;
-    let deleted: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM sessions WHERE id = ? AND deleted_at IS NOT NULL)",
-    )
-    .bind(id)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(failure)?;
-    if deleted {
-        takeaway_db_app::purge_local_session(&mut tx, id)
-            .await
-            .map_err(failure)?;
-    }
-    tx.commit().await.map_err(failure)
 }
 
 /// Notes deleted together, restored together by one Undo.
@@ -1555,7 +1539,7 @@ mod tests {
                             .await
                             .map_err(failure)?;
                         sqlx::query(
-                            "INSERT INTO chat_messages (id, chat_group_id, content) VALUES ('m1', ?, 'Private answer')",
+                            "INSERT INTO chat_messages (id, chat_group_id, content, parts_json) VALUES ('m1', ?1, 'Private answer', '[]'), ('m2', 'other-chat', '', json_array(?1))",
                         )
                         .bind(session_id.as_ref())
                         .execute(services.db.pool())
@@ -1668,7 +1652,7 @@ mod tests {
                         sqlx::query_scalar::<_, i64>(
                             "SELECT (SELECT count(*) FROM sessions WHERE id = ?1)
                                   + (SELECT count(*) FROM chat_groups WHERE id = ?1)
-                                  + (SELECT count(*) FROM chat_messages WHERE chat_group_id = ?1)",
+                                  + (SELECT count(*) FROM chat_messages WHERE chat_group_id IN (?1, 'other-chat'))",
                         )
                         .bind(session_id.as_ref())
                         .fetch_one(services.db.pool())
@@ -1681,6 +1665,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(left, 0, "finalizing deletion purges the note and its chat");
+        for file in std::fs::read_dir(_directory.path()).unwrap().flatten() {
+            if file.file_type().unwrap().is_file() {
+                let bytes = std::fs::read(file.path()).unwrap();
+                assert!(!bytes.windows(14).any(|part| part == b"Private answer"));
+            }
+        }
         shut_down(&runtime, cx);
     }
 

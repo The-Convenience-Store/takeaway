@@ -33,6 +33,7 @@ mod zoom;
 pub use language::*;
 #[cfg(feature = "list")]
 pub use list::*;
+pub use meeting_ax::platform::app_running;
 pub use meeting_ax::*;
 #[cfg(feature = "mic")]
 pub use mic::*;

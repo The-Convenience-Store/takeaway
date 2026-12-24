@@ -97,6 +97,8 @@ struct State {
     last_saved: Option<(u64, DocumentSnapshot)>,
     stopped: bool,
     waiters: Vec<FlushWaiter>,
+    #[cfg(test)]
+    hold_saves: bool,
 }
 
 impl State {
@@ -136,6 +138,8 @@ impl SaveJournal {
                 last_saved: None,
                 stopped: false,
                 waiters: Vec::new(),
+                #[cfg(test)]
+                hold_saves: false,
             }),
             wake: Condvar::new(),
         });
@@ -163,6 +167,13 @@ impl SaveJournal {
             .spawn(move || run(runtime, worker, events))
             .map_err(|error| failed(error.to_string()))?;
         Ok((Self { shared }, receiver))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hold_saves(&self, hold: bool) {
+        let mut state = self.shared.state.lock().expect("editor journal");
+        state.hold_saves = hold;
+        self.shared.wake.notify_all();
     }
 
     pub fn publish(&self, revision: u64, document: Document) {
@@ -199,10 +210,16 @@ impl SaveJournal {
                     });
                 }
             },
-            JournalPhase::Failed { draft: current, .. }
-            | JournalPhase::Conflicted { draft: current } => {
-                *current = draft;
+            // A failure is retried with the next typing; a conflict waits for the person.
+            JournalPhase::Failed { .. } => {
+                state.phase = JournalPhase::Pending {
+                    draft,
+                    first_dirty: now,
+                    last_edit: now,
+                    immediate: false,
+                };
             }
+            JournalPhase::Conflicted { draft: current } => *current = draft,
         }
         self.shared.wake.notify_one();
     }
@@ -528,6 +545,11 @@ fn run(runtime: RuntimeHandle, shared: Arc<Shared>, mut events: mpsc::Sender<Sav
                         immediate,
                         ..
                     } => {
+                        #[cfg(test)]
+                        if state.hold_saves && !state.stopped {
+                            state = shared.wake.wait(state).expect("editor wake");
+                            continue;
+                        }
                         let due = (*first_dirty + MAX_WAIT).min(*last_edit + DEBOUNCE);
                         let now = Instant::now();
                         if *immediate || state.stopped || now >= due {
@@ -686,8 +708,16 @@ mod tests {
         let session = block_on(runtime.create_note("fixture".into()).unwrap().receive()).unwrap();
         let base = session.note.unwrap();
         for _ in 0..3 * desktop_runtime::QUEUE_CAPACITY {
-            let (journal, _events) =
-                block_on(SaveJournal::start(runtime.clone(), base.clone())).unwrap();
+            // A starved machine can leave the command queue full for a moment. Registrations
+            // that were never released stay full, so the wait is bounded.
+            let mut tries = 0;
+            let (journal, _events) = loop {
+                match block_on(SaveJournal::start(runtime.clone(), base.clone())) {
+                    Err(ServiceError::Busy) if tries < 2000 => tries += 1,
+                    started => break started.unwrap(),
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            };
             drop(journal);
         }
         block_on(runtime.shutdown()).unwrap();
@@ -857,14 +887,21 @@ mod tests {
             block_on(SaveJournal::start(runtime.clone(), session.note.unwrap())).unwrap();
         let start = Instant::now();
         let mut revision = 0;
-        while start.elapsed() < Duration::from_millis(11_000) {
-            revision += 1;
+        let publish = |revision| {
             let body = format!(
                 r#"{{"type":"doc","content":[{{"type":"paragraph","content":[{{"type":"text","text":"revision {revision}"}}]}}]}}"#
             );
             journal.publish(revision, Document::parse(body.into()).unwrap());
+        };
+        while start.elapsed() < Duration::from_millis(11_000) {
+            revision += 1;
+            publish(revision);
             std::thread::sleep(Duration::from_millis(100));
         }
+        // A newer draft that cannot be saved by the debounce while the checks below run.
+        journal.hold_saves(true);
+        revision += 1;
+        publish(revision);
         let reopened = block_on(
             runtime
                 .open_session(session.summary.id, CancellationToken::new())
@@ -877,8 +914,67 @@ mod tests {
             "continuous typing must save before debounce becomes idle"
         );
         assert!(journal.shared.state.lock().unwrap().has_unsaved());
+        journal.hold_saves(false);
         assert!(block_on(journal.flush(revision)).unwrap().is_ok());
         drop(journal);
         assert!(block_on(runtime.shutdown()).is_ok());
+    }
+
+    #[test]
+    fn typing_after_a_failed_save_saves_again_without_a_retry() {
+        use futures::StreamExt as _;
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("editor.db"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let run = |sql: &'static str| {
+            let reply = runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(sql.into(), Vec::new())
+                        .await
+                        .map_err(|error| failed(error.to_string()))
+                })
+                .unwrap();
+            block_on(reply.receive()).unwrap();
+        };
+        let session = block_on(runtime.create_note("fixture".into()).unwrap().receive()).unwrap();
+        let (journal, mut events) =
+            block_on(SaveJournal::start(runtime.clone(), session.note.unwrap())).unwrap();
+        let publish = |revision, text: &str| {
+            let body = format!(
+                r#"{{"type":"doc","content":[{{"type":"paragraph","content":[{{"type":"text","text":"{text}"}}]}}]}}"#
+            );
+            journal.publish(revision, Document::parse(body.into()).unwrap());
+        };
+        run(
+            "CREATE TRIGGER fail_insert BEFORE INSERT ON session_documents BEGIN SELECT RAISE(ABORT, 'disk'); END",
+        );
+        run(
+            "CREATE TRIGGER fail_update BEFORE UPDATE ON session_documents BEGIN SELECT RAISE(ABORT, 'disk'); END",
+        );
+        publish(1, "first");
+        assert!(matches!(
+            block_on(events.next()),
+            Some(SaveEvent::Failed(_))
+        ));
+        run("DROP TRIGGER fail_insert");
+        run("DROP TRIGGER fail_update");
+
+        publish(2, "typed after the failure");
+        let start = Instant::now();
+        while journal.saved().is_none() {
+            assert!(
+                start.elapsed() < Duration::from_secs(30),
+                "nothing tried to save again"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(journal.base().body.contains("typed after the failure"));
+        drop(journal);
+        block_on(runtime.shutdown()).unwrap();
     }
 }

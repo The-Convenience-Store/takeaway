@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use desktop_runtime::{
     DocumentSnapshot, OpenSession, Result, RuntimeHandle, ServiceError, SessionId,
@@ -24,6 +24,8 @@ use crate::{
 /// its chat. Navigation, meeting and product requests go to the main window.
 pub struct NoteWindow {
     id: SessionId,
+    /// The note's title; the window's name unless the app is locked.
+    title: Arc<str>,
     window: gpui::AnyWindowHandle,
     app: Option<WeakEntity<crate::application::ApplicationView>>,
     runtime: RuntimeHandle,
@@ -44,6 +46,15 @@ pub struct NoteWindow {
     widened: Option<Pixels>,
     editor_subscriptions: Vec<Subscription>,
     _subscriptions: Vec<Subscription>,
+}
+
+/// macOS lists window names outside the lock screen, so a locked app uses a neutral one.
+fn name_window(title: &str, window: &mut Window, cx: &gpui::App) {
+    window.set_window_title(if crate::application::lock::is_gated(cx) {
+        "Takeaway"
+    } else {
+        title
+    });
 }
 
 /// The note surface's minimum width and the right panel's minimum.
@@ -76,13 +87,18 @@ impl NoteWindow {
             chat.set_route(Route::Session(id.clone()), cx);
             chat
         });
-        window.set_window_title(&session.summary.title);
+        let title = session.summary.title.clone();
+        name_window(&title, window, cx);
         let root = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             let _ = root.update(cx, |this, cx| this.close(window, cx));
             false
         });
         let subscriptions = vec![
+            cx.observe_global_in::<crate::application::lock::AppLock>(
+                window,
+                |this, window, cx| name_window(&this.title, window, cx),
+            ),
             cx.on_focus_lost(window, |this, window, cx| {
                 if this.paused || this.closing {
                     this.focus.focus(window, cx);
@@ -107,7 +123,8 @@ impl NoteWindow {
                 window,
                 |this, _, event: &NoteEvent, window, cx| match event {
                     NoteEvent::TitleUpdated(session) => {
-                        window.set_window_title(&session.summary.title);
+                        this.title = session.summary.title.clone();
+                        name_window(&this.title, window, cx);
                         if std::mem::take(&mut this.close_after_title) {
                             this.close(window, cx);
                         }
@@ -131,6 +148,7 @@ impl NoteWindow {
         note.update(cx, |note, cx| note.show(session, cx));
         Self {
             id,
+            title,
             window: window.window_handle(),
             app: None,
             runtime,
@@ -465,7 +483,14 @@ impl Render for NoteWindow {
                                 .bg(colors.card)
                                 .border_1()
                                 .border_color(colors.border)
-                                .child(div().flex_1().min_h_0().child(self.note.clone()))
+                                .child(div().flex_1().min_h_0().child(
+                                    crate::ui::ask_room::above_ask_box(
+                                        &self.chat,
+                                        self.note.clone(),
+                                        window,
+                                        cx,
+                                    ),
+                                ))
                                 .when(!self.status.is_empty(), |card| {
                                     card.child(
                                         div()

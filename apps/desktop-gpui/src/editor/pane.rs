@@ -2471,9 +2471,9 @@ impl EditorPane {
         let epoch = self.attachment_epoch;
         let request_id = id.clone();
         let cancel = self.attachment_cancel.clone();
-        let job = cx
-            .background_executor()
-            .spawn(async move { service.resolve(session, request_id, cancel).await });
+        let job = cx.background_executor().spawn(async move {
+            super::attachments::shown(service.resolve(session, request_id, cancel).await?)
+        });
         #[cfg(test)]
         {
             self.attachment_tasks_pending += 1;

@@ -309,6 +309,8 @@ pub fn step(rows: &[Row], selected: Option<usize>, movement: Move) -> Option<usi
     let items = (0..rows.len())
         .filter(|&index| rows[index].selectable())
         .collect::<Vec<_>>();
+    // The pointer can leave a row of the last frame selected.
+    let selected = selected.filter(|selected| items.contains(selected));
     let position = selected.and_then(|selected| items.iter().position(|&index| index == selected));
     let by = |offset: isize| {
         let target = position.map_or(offset - 1, |position| position as isize + offset);

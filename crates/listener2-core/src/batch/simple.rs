@@ -4,7 +4,7 @@ mod hosted;
 mod local;
 
 pub(super) use direct::{CHANNEL_SPLIT_METADATA_KEY, run_direct_batch_for_adapter_kind};
-pub use hosted::{FRESH_TOKEN, RETRANSCRIBE, TokenSource};
+pub use hosted::{FRESH_TOKEN, MEETING_PIECE, RETRANSCRIBE, TokenSource};
 pub(super) use local::{
     ChannelCollapse, ResampledChannelFile, resample_audio_to_channel_files_until,
     resample_audio_to_channel_files_with, run_apple_speech_batch, run_soniqo_batch,

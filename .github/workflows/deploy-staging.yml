@@ -109,6 +109,19 @@ jobs:
         run: |
           command -v zstd || brew install zstd
           zstd --version
+      # Cargo build scripts, Swift and Node run here, so this step gets no signing secret, no
+      # upload secret and no keychain. POSTHOG_API_KEY is a public project key that ships inside
+      # the app.
+      # shortcut: a build script can still leave files that later steps run; move signing to its
+      # own job on a fresh runner if the dependency tree stops being trusted.
+      - name: Build the staging Mac app
+        env:
+          APP_VERSION: ${{ inputs.version }}
+          TAKEAWAY_ISSUER_URL: ${{ secrets.TAKEAWAY_STAGING_ISSUER_URL }}
+          TAKEAWAY_API_URL: ${{ secrets.TAKEAWAY_STAGING_API_URL }}
+          STAGING_DOWNLOADS: ${{ vars.TAKEAWAY_STAGING_DOWNLOADS_URL }}
+          POSTHOG_API_KEY: ${{ secrets.POSTHOG_API_KEY }}
+        run: apps/desktop-gpui/packaging/publish-staging.sh build
       # The Developer ID certificate lives in a throwaway keychain for this run only, so
       # updates keep the app's permissions and keychain access.
       - name: Import the Developer ID certificate
@@ -127,22 +140,24 @@ jobs:
           rm -f "$RUNNER_TEMP/developer-id.p12"
           security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain"
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
-      - name: Build and publish the staging Mac app
+      - name: Sign the staging Mac app
         env:
-          APP_VERSION: ${{ inputs.version }}
           APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          UPDATER_SIGNING_PRIVATE_KEY: ${{ secrets.TAKEAWAY_STAGING_UPDATER_KEY }}
+        run: apps/desktop-gpui/packaging/publish-staging.sh sign
+      - name: Remove the signing keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+      - name: Publish the staging Mac app
+        env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          TAKEAWAY_ISSUER_URL: ${{ secrets.TAKEAWAY_STAGING_ISSUER_URL }}
-          TAKEAWAY_API_URL: ${{ secrets.TAKEAWAY_STAGING_API_URL }}
-          POSTHOG_API_KEY: ${{ secrets.POSTHOG_API_KEY }}
           STAGING_BUCKET: ${{ vars.TAKEAWAY_STAGING_BUCKET }}
           STAGING_DOWNLOADS: ${{ vars.TAKEAWAY_STAGING_DOWNLOADS_URL }}
-          UPDATER_SIGNING_PRIVATE_KEY: ${{ secrets.TAKEAWAY_STAGING_UPDATER_KEY }}
-        run: apps/desktop-gpui/packaging/publish-staging.sh
+        run: apps/desktop-gpui/packaging/publish-staging.sh upload
       # shortcut: GitHub keeps artifacts at most 90 days; copy older releases' symbols to R2 if
       # crash reports from them still need reading.
       - name: Keep the crash symbols
@@ -152,6 +167,3 @@ jobs:
           path: apps/desktop-gpui/target/dsym/*.dSYM.zip
           if-no-files-found: error
           retention-days: 90
-      - name: Remove the signing keychain
-        if: always()
-        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true

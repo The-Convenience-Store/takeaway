@@ -7,7 +7,13 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 
 import { alertOnErrors } from "./errors";
 import { llmRoute } from "./llm";
-import { platform, signIn, tooMany, unboundedBody } from "./metering";
+import {
+  platform,
+  readBodyText,
+  signIn,
+  tooMany,
+  unboundedBody,
+} from "./metering";
 import {
   type AccessClaims,
   type Jwks,
@@ -35,6 +41,10 @@ const MAX_INVITES_BODY_BYTES = 16 * 1024;
 const MAX_DISCONNECT_BODY_BYTES = 1024;
 /** {"device": "<64 hex>"}, with room to spare. */
 const MAX_TRIAL_BODY_BYTES = 1024;
+/** A JSON-RPC request over the connector is small; cap the body before parsing it. */
+const MAX_MCP_BODY_BYTES = 16 * 1024;
+/** An email address is at most 254 characters. */
+const MAX_EMAIL_LENGTH = 254;
 
 /** Only the platform binds to this. It has no public route. */
 export class PlatformHooks extends WorkerEntrypoint<Env> implements Hooks {
@@ -68,13 +78,21 @@ export class McpHandler extends WorkerEntrypoint<Env> {
   async fetch(req: Request): Promise<Response> {
     if (req.method !== "POST")
       return new Response(null, { status: 405, headers: { Allow: "POST" } });
-    const call = await req
-      .json<{
-        id?: unknown;
-        method?: string;
-        params?: { protocolVersion?: string };
-      }>()
-      .catch(() => null);
+    const text = await readBodyText(req, MAX_MCP_BODY_BYTES);
+    if (text instanceof Response) return text;
+    type McpCall = {
+      id?: unknown;
+      method?: unknown;
+      params?: { protocolVersion?: unknown };
+    };
+    let call: McpCall | null = null;
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
+        call = parsed as McpCall;
+    } catch {
+      call = null;
+    }
     const reply = (body: object) =>
       Response.json({ jsonrpc: "2.0", id: call?.id ?? null, ...body });
     if (!call || typeof call.method !== "string")
@@ -84,7 +102,10 @@ export class McpHandler extends WorkerEntrypoint<Env> {
       case "initialize":
         return reply({
           result: {
-            protocolVersion: call.params?.protocolVersion ?? "2025-06-18",
+            protocolVersion:
+              typeof call.params?.protocolVersion === "string"
+                ? call.params.protocolVersion
+                : "2025-06-18",
             capabilities: { tools: {} },
             serverInfo: { name: "takeaway", version: "0.1.0" },
           },
@@ -111,7 +132,11 @@ export function inviteEmails(body: unknown): string[] | null {
   const emails = [
     ...new Set(list.map((email: string) => email.trim().toLowerCase())),
   ];
-  return emails.every((email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+  return emails.every(
+    (email) =>
+      email.length <= MAX_EMAIL_LENGTH &&
+      /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email),
+  )
     ? emails
     : null;
 }
@@ -282,10 +307,17 @@ const ROUTES: Record<string, Route> = {
     run: async (c) => {
       const refused = unboundedBody(c.req, MAX_DISCONNECT_BODY_BYTES);
       if (refused) return refused;
-      const { clientId } =
-        ((await c.req.json().catch(() => null)) as {
-          clientId?: unknown;
-        } | null) ?? {};
+      const text = await readBodyText(c.req, MAX_DISCONNECT_BODY_BYTES);
+      if (text instanceof Response) return text;
+      let body: unknown = null;
+      try {
+        body = JSON.parse(text);
+      } catch {
+        body = null;
+      }
+      const { clientId } = (body && typeof body === "object" ? body : {}) as {
+        clientId?: unknown;
+      };
       if (typeof clientId !== "string" || !clientId || clientId.length > 200)
         return new Response("expected { clientId }", { status: 400 });
       return assistantsAnswer(() =>
@@ -310,7 +342,15 @@ const ROUTES: Record<string, Route> = {
     run: async (c) => {
       const refused = unboundedBody(c.req, MAX_INVITES_BODY_BYTES);
       if (refused) return refused;
-      const emails = inviteEmails(await c.req.json().catch(() => null));
+      const text = await readBodyText(c.req, MAX_INVITES_BODY_BYTES);
+      if (text instanceof Response) return text;
+      let parsed: unknown = null;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        parsed = null;
+      }
+      const emails = inviteEmails(parsed);
       if (!emails)
         return new Response(
           `expected { emails: [...] }, at most ${MAX_INVITES}`,
@@ -339,9 +379,20 @@ const ROUTES: Record<string, Route> = {
       // {"device": "<64 hex>"} at most, or no body at all from older apps.
       const refused = c.req.body && unboundedBody(c.req, MAX_TRIAL_BODY_BYTES);
       if (refused) return refused;
-      const body = (await c.req.json().catch(() => ({}))) as {
-        device?: unknown;
-      } | null;
+      let body: { device?: unknown } | null = {};
+      if (c.req.body) {
+        const text = await readBodyText(c.req, MAX_TRIAL_BODY_BYTES);
+        if (text instanceof Response) return text;
+        try {
+          const parsed: unknown = JSON.parse(text);
+          body =
+            parsed && typeof parsed === "object"
+              ? (parsed as { device?: unknown })
+              : {};
+        } catch {
+          body = {};
+        }
+      }
       // Already a hash; anything else is dropped, as Platform would.
       const device =
         typeof body?.device === "string" && /^[0-9a-f]{64}$/.test(body.device)
@@ -361,7 +412,8 @@ const ROUTES: Record<string, Route> = {
     run: async (c) => {
       const deleted = await platform(c.env).deleteAccount(c.token);
       // A deleted account takes its reports with it.
-      c.ctx.waitUntil(dropReports(c.env, c.claims.sub));
+      if (deleted.status !== "owns_team")
+        c.ctx.waitUntil(dropReports(c.env, c.claims.sub));
       return Response.json(deleted);
     },
   },
@@ -387,6 +439,18 @@ export function routeFor(
     jobId,
   };
 }
+
+/**
+ * False only when the limiter says so. A limiter that fails lets a signed-in person through and is
+ * logged: it only slows abuse, while plan hours and billing holds are checked after it.
+ */
+const withinLimit = (limiter: RateLimit, key: string) =>
+  Promise.resolve()
+    .then(() => limiter.limit({ key }))
+    .then(
+      (answer) => answer.success,
+      () => (console.error("rate limiter failed"), true),
+    );
 
 /** Runs a route behind its sign-out check. */
 export async function runChecked(route: Route, c: Call): Promise<Response> {
@@ -415,6 +479,8 @@ export async function runChecked(route: Route, c: Call): Promise<Response> {
 export default alertOnErrors({
   async fetch(req, env, ctx): Promise<Response> {
     const path = new URL(req.url).pathname;
+    if (path === "/health" && (req.method === "GET" || req.method === "HEAD"))
+      return new Response(req.method === "HEAD" ? null : "ok");
     // Soniox's callback carries its own secret, not a person's token.
     if (req.method === "POST" && path === "/soniox/webhook")
       return sonioxCallback(req, env, ctx);
@@ -442,8 +508,7 @@ export default alertOnErrors({
       });
     }
     const limiter = route.limiter?.(env);
-    if (limiter && !(await limiter.limit({ key: claims.sub })).success)
-      return tooMany();
+    if (limiter && !(await withinLimit(limiter, claims.sub))) return tooMany();
     return runChecked(route, { req, env, ctx, claims, token, jobId });
   },
 

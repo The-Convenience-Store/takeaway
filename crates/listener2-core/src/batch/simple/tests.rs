@@ -11,7 +11,7 @@ use tokio::sync::Notify;
 
 use crate::batch::TARGET_SAMPLE_RATE;
 
-use super::super::BatchParams;
+use super::super::{BatchParams, BatchRunOutput};
 use super::*;
 
 #[derive(Clone, Default)]
@@ -109,9 +109,11 @@ static RATE_LIMITED_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::A
 const RATE_LIMITED_FAILURES: usize = 2;
 
 #[derive(Clone, Default)]
-struct RateLimitedAdapter;
+struct RateLimitedAdapter<const HOSTED_SERVICE: bool = false>;
 
-impl BatchSttAdapter for RateLimitedAdapter {
+impl<const HOSTED_SERVICE: bool> BatchSttAdapter for RateLimitedAdapter<HOSTED_SERVICE> {
+    const HOSTED: bool = HOSTED_SERVICE;
+
     fn provider_name(&self) -> &'static str {
         "rate-limited"
     }
@@ -574,10 +576,9 @@ async fn direct_provider_timeout_cancels_non_responding_request() {
 
 #[tokio::test(start_paused = true)]
 async fn rate_limited_direct_request_is_retried_until_it_succeeds() {
-    RATE_LIMITED_CALLS.store(0, std::sync::atomic::Ordering::SeqCst);
     let audio = tempfile::Builder::new().suffix(".wav").tempfile().unwrap();
     write_test_wav(audio.path());
-    let params = BatchParams {
+    let params = || BatchParams {
         session_id: "rate-limit-test".to_string(),
         provider: super::super::BatchProvider::GoogleGenerativeAi,
         file_path: audio.path().to_string_lossy().into_owned(),
@@ -592,30 +593,51 @@ async fn rate_limited_direct_request_is_retried_until_it_succeeds() {
         known_speakers: vec![],
         trim_pauses: false,
     };
+    let waited = Duration::from_secs(7 * RATE_LIMITED_FAILURES as u64);
+    // One after the other in one test: they share the call counter.
+    let retried = |ran: (crate::Result<BatchRunOutput>, Duration)| {
+        let (output, took) = ran;
+        assert_eq!(
+            output.unwrap().response.results.channels[0].alternatives[0].transcript,
+            "recovered"
+        );
+        assert_eq!(
+            RATE_LIMITED_CALLS.load(std::sync::atomic::Ordering::SeqCst),
+            RATE_LIMITED_FAILURES + 1
+        );
+        assert_eq!(
+            took, waited,
+            "waits the server's retryDelay before each retry"
+        );
+    };
+    // An own key, and a person's file on the hosted service, wait inside the upload.
+    retried(rate_limited_run::<false>(params()).await);
+    retried(rate_limited_run::<true>(params()).await);
+    // A recorded meeting's piece goes straight back to the retry loop.
+    let (output, took) = super::super::MEETING_PIECE
+        .scope((), rate_limited_run::<true>(params()))
+        .await;
+    assert!(output.is_err());
+    assert_eq!(
+        RATE_LIMITED_CALLS.load(std::sync::atomic::Ordering::SeqCst),
+        1
+    );
+    assert_eq!(took, Duration::ZERO);
+}
 
+async fn rate_limited_run<const HOSTED: bool>(
+    params: BatchParams,
+) -> (crate::Result<BatchRunOutput>, Duration) {
+    RATE_LIMITED_CALLS.store(0, std::sync::atomic::Ordering::SeqCst);
     let started = tokio::time::Instant::now();
-    let output = run_direct_batch_with_timeout::<RateLimitedAdapter>(
+    let output = run_direct_batch_with_timeout::<RateLimitedAdapter<HOSTED>>(
         "rate-limited",
         params,
         speech_interface::ListenParams::default(),
         DIRECT_BATCH_TIMEOUT_FLOOR,
     )
-    .await
-    .unwrap();
-
-    assert_eq!(
-        RATE_LIMITED_CALLS.load(std::sync::atomic::Ordering::SeqCst),
-        RATE_LIMITED_FAILURES + 1
-    );
-    assert_eq!(
-        output.response.results.channels[0].alternatives[0].transcript,
-        "recovered"
-    );
-    assert_eq!(
-        started.elapsed(),
-        Duration::from_secs(7 * RATE_LIMITED_FAILURES as u64),
-        "waits the server-provided retryDelay before each retry"
-    );
+    .await;
+    (output, started.elapsed())
 }
 
 #[test]

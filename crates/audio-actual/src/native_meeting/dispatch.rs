@@ -271,6 +271,11 @@ impl Dispatcher {
                     line.get("code").unwrap_or("capture_failed"),
                     line.get("message").unwrap_or("the native helper failed")
                 );
+                // The code only: it says which limit gave up.
+                tracing::warn!(
+                    code = line.get("code").unwrap_or("capture_failed"),
+                    "native_meeting_helper_failed"
+                );
                 if !self.started {
                     out.push(Output::Started(Err(start_error(line, message.clone()))));
                 }

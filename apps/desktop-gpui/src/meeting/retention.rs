@@ -4,7 +4,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use desktop_runtime::{Result, RuntimeHandle, ServiceError, SessionId};
+use desktop_runtime::{CancellationToken, Result, RuntimeHandle, ServiceError, SessionId};
 use serde_json::{Value, json};
 use tokio::sync::OwnedMutexGuard;
 
@@ -32,11 +32,39 @@ impl SessionAudioLocks {
 pub struct Activities {
     state: Arc<Mutex<ActivityState>>,
     audio_locks: SessionAudioLocks,
+    /// Where the service last answered busy, so the next pass starts somewhere else and one
+    /// piece that is always refused holds nothing else back.
+    pub(super) busy_pieces: Arc<Mutex<std::collections::HashMap<SessionId, (u64, u64)>>>,
+    pub(super) busy_note: Arc<Mutex<Option<SessionId>>>,
+}
+
+#[cfg(test)]
+mod takeover_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_new_recording_takes_the_note_from_recovery() {
+        let activities = Activities::default();
+        let note = SessionId("note".into());
+        let (lease, stop) = activities.acquire_for_recovery(note.clone()).unwrap();
+        tokio::spawn(async move {
+            stop.cancelled().await;
+            drop(lease);
+        });
+        let recording = activities.take_from_recovery(note.clone()).await.unwrap();
+        assert!(matches!(
+            activities.take_from_recovery(note).await,
+            Err(ServiceError::Busy)
+        ));
+        drop(recording);
+    }
 }
 
 #[derive(Default)]
 struct ActivityState {
     sessions: HashSet<SessionId>,
+    /// The leases recovery holds, which a new recording may take over.
+    recovering: HashMap<SessionId, CancellationToken>,
     frozen: bool,
 }
 
@@ -79,6 +107,41 @@ impl Activities {
         })
     }
 
+    /// A lease for recovery, which stops when the token is cancelled.
+    pub fn acquire_for_recovery(
+        &self,
+        session: SessionId,
+    ) -> Result<(Activity, CancellationToken)> {
+        let activity = self.acquire(session.clone())?;
+        let token = CancellationToken::new();
+        let mut state = self.state.lock().map_err(failure)?;
+        state.recovering.insert(session, token.clone());
+        Ok((activity, token))
+    }
+
+    /// A lease for a new recording: recovery holding the note is told to stop and waited for.
+    /// What it had not finished stays on disk for the next pass.
+    pub async fn take_from_recovery(&self, session: SessionId) -> Result<Activity> {
+        let take = async {
+            loop {
+                match self.acquire(session.clone()) {
+                    Err(ServiceError::Busy) => {
+                        let state = self.state.lock().map_err(failure)?;
+                        let Some(token) = state.recovering.get(&session) else {
+                            return Err(ServiceError::Busy);
+                        };
+                        token.cancel();
+                    }
+                    other => return other,
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), take)
+            .await
+            .unwrap_or(Err(ServiceError::Busy))
+    }
+
     pub fn startup(&self) -> Result<StartupLease> {
         let mut state = self.state.lock().map_err(failure)?;
         if state.frozen || !state.sessions.is_empty() {
@@ -107,12 +170,13 @@ impl Drop for StartupLease {
 
 impl Drop for Activity {
     fn drop(&mut self) {
-        self.registry
+        let mut state = self
+            .registry
             .state
             .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .sessions
-            .remove(&self.session);
+            .unwrap_or_else(|poison| poison.into_inner());
+        state.sessions.remove(&self.session);
+        state.recovering.remove(&self.session);
     }
 }
 

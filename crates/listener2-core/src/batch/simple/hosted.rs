@@ -28,6 +28,17 @@ tokio::task_local! {
     pub static RETRANSCRIBE: bool;
 }
 
+tokio::task_local! {
+    /// Set around a recorded meeting's piece: its app's retry loop waits out a rate limit, so
+    /// the upload hands the refusal back at once.
+    pub static MEETING_PIECE: ();
+}
+
+/// Whether to sleep out a rate limit inside the upload.
+pub(super) fn waits_out_rate_limit<A: BatchSttAdapter>() -> bool {
+    !A::HOSTED || MEETING_PIECE.try_with(|_| ()).is_err()
+}
+
 /// Where a hosted run gets a fresh access token: speech-client's, so its status checks share it.
 pub use speech_client::{FRESH_TOKEN, TokenSource};
 

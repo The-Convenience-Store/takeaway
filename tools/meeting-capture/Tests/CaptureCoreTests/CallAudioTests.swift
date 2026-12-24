@@ -357,40 +357,6 @@ final class CallAudioRecoveryTests: XCTestCase {
     return buffer
   }
 
-  /// A full disk is not a bad buffer from a device mid-change: the recording stops and says
-  /// why, instead of going on with a call track it can no longer write.
-  func testAFullDiskEndsTheRecording() throws {
-    let output = try AudioOutput(
-      directory: directory, captureID: "capture", processID: 10, bundleID: "com.example",
-      microphoneID: nil)
-    try output.started(EventLine("started"))
-    // No file may grow past 64 KB, as on a full disk: about a third of a second of the call.
-    let previousSignal = signal(SIGXFSZ, SIG_IGN)
-    var previous = rlimit()
-    getrlimit(RLIMIT_FSIZE, &previous)
-    var limit = previous
-    limit.rlim_cur = 64 * 1024
-    setrlimit(RLIMIT_FSIZE, &limit)
-    defer {
-      setrlimit(RLIMIT_FSIZE, &previous)
-      signal(SIGXFSZ, previousSignal)
-    }
-    let start = captureHostTime()
-    for second in 0..<10 {
-      output.appendRemote(tone(), hostTime: start + Double(second) * 0.1)
-    }
-    try output.end()
-    XCTAssertTrue(output.error is AudioWriteError, "\(String(describing: output.error))")
-  }
-
-  func tone() -> AVAudioPCMBuffer {
-    let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
-    let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4800)!
-    buffer.frameLength = 4800
-    buffer.floatChannelData![0].initialize(repeating: 0.25, count: 4800)
-    return buffer
-  }
-
   func testCallBuffersReachTheRemoteTrack() async throws {
     let fake = FakeBackend()
     let (audio, output) = try capture(fake)

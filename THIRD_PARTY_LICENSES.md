@@ -15,20 +15,20 @@ order: MIT, Apache-2.0, BSD-3-Clause, BSD-2-Clause, ISC, Zlib, 0BSD, MIT-0, Unli
 
 | Licence | Rust crates | Swift packages |
 | --- | --- | --- |
-| MIT | 828 | 6 |
-| Apache-2.0 | 66 | 34 |
+| MIT | 789 | 6 |
+| Apache-2.0 | 65 | 34 |
 | Unicode-3.0 | 58 | 0 |
+| BSD-3-Clause | 17 | 0 |
 | MPL-2.0 | 17 | 0 |
-| BSD-3-Clause | 14 | 0 |
 | BSD-2-Clause | 7 | 0 |
 | Zlib | 4 | 0 |
 | 0BSD | 2 | 0 |
 | Apache-2.0 AND ISC | 2 | 0 |
-| CDLA-Permissive-2.0 | 2 | 0 |
 | ISC | 2 | 0 |
 | LGPL-3.0 | 2 | 0 |
 | MIT AND BSD-3-Clause | 2 | 0 |
 | CC0-1.0 | 1 | 0 |
+| CDLA-Permissive-2.0 | 1 | 0 |
 | MIT AND Apache-2.0 | 1 | 0 |
 | MIT AND Apache-2.0 AND BSD-3-Clause AND ISC | 1 | 0 |
 | MIT AND Unicode-3.0 | 1 | 0 |
@@ -36,7 +36,7 @@ order: MIT, Apache-2.0, BSD-3-Clause, BSD-2-Clause, ISC, Zlib, 0BSD, MIT-0, Unli
 
 ## Rust crates
 
-### MIT (828)
+### MIT (789)
 
 ```text
 accesskit 0.24.1 (MIT OR Apache-2.0)
@@ -45,30 +45,6 @@ accesskit_consumer 0.38.0 (MIT OR Apache-2.0)
     Copyright the accesskit_consumer authors (The AccessKit contributors), per its manifest
 accesskit_macos 0.26.3 (MIT OR Apache-2.0)
     Copyright the accesskit_macos authors (The AccessKit contributors), per its manifest
-actix-codec 0.5.2 (MIT OR Apache-2.0)
-    Copyright 2017-NOW Actix Team
-    Copyright (c) 2017-NOW Actix Team
-actix-http 3.12.1 (MIT OR Apache-2.0)
-    Copyright 2017-NOW Actix Team
-    Copyright (c) 2017-NOW Actix Team
-actix-router 0.5.4 (MIT OR Apache-2.0)
-    Copyright 2017-NOW Actix Team
-    Copyright (c) 2017-NOW Actix Team
-actix-rt 2.11.0 (MIT OR Apache-2.0)
-    Copyright 2017-NOW Actix Team
-    Copyright (c) 2017-NOW Actix Team
-actix-server 2.6.0 (MIT OR Apache-2.0)
-    Copyright 2017-NOW Actix Team
-    Copyright (c) 2017-NOW Actix Team
-actix-service 2.0.3 (MIT OR Apache-2.0)
-    Copyright 2017-NOW Actix Team
-    Copyright (c) 2017-NOW Actix Team
-actix-utils 3.0.1 (MIT OR Apache-2.0)
-    Copyright 2017-NOW Actix Team
-    Copyright (c) 2017-NOW Actix Team
-actix-web 4.13.0 (MIT OR Apache-2.0)
-    Copyright 2017-NOW Actix Team
-    Copyright (c) 2017-NOW Actix Team
 addr2line 0.25.1 (Apache-2.0 OR MIT)
     Copyright (c) 2016-2018 The gimli Developers
 adler2 2.0.1 (0BSD OR MIT OR Apache-2.0)
@@ -95,7 +71,7 @@ anstyle-parse 1.0.0 (MIT OR Apache-2.0)
     Copyright (c) Individual contributors
 anstyle-query 1.1.5 (MIT OR Apache-2.0)
     Copyright (c) Individual contributors
-anyhow 1.0.102 (MIT OR Apache-2.0)
+anyhow 1.0.103 (MIT OR Apache-2.0)
     Copyright the anyhow authors (David Tolnay), per its manifest
 apple-native-keyring-store 1.0.1 (MIT OR Apache-2.0)
     Copyright [2017] [keyring developers]
@@ -236,16 +212,13 @@ byteorder-lite 0.1.0 (Unlicense OR MIT)
     Copyright (c) 2015 Andrew Gallant
 bytes 1.11.1
     Copyright (c) 2018 Carl Lerche
-bytestring 1.5.0 (MIT OR Apache-2.0)
-    Copyright 2017-NOW Actix Team
-    Copyright (c) 2017-NOW Actix Team
 cast 0.3.0 (MIT OR Apache-2.0)
     Copyright (c) 2014-2017 Jorge Aparicio
 census 0.4.2
     Copyright (c) 2018 by Quickwit, Inc.
 cfg-if 1.0.4 (MIT OR Apache-2.0)
     Copyright (c) 2014 Alex Crichton
-chacha20 0.10.0 (MIT OR Apache-2.0)
+chacha20 0.10.2 (MIT OR Apache-2.0)
     Copyright (c) 2019-2026 The RustCrypto Project Developers
 chardetng 0.1.17 (Apache-2.0 OR MIT)
     Copyright Mozilla Foundation
@@ -360,7 +333,7 @@ crossbeam-channel 0.5.15 (MIT OR Apache-2.0)
     Copyright (c) 2009 The Go Authors. All rights reserved.
 crossbeam-deque 0.8.6 (MIT OR Apache-2.0)
     Copyright (c) 2019 The Crossbeam Project Developers
-crossbeam-epoch 0.9.18 (MIT OR Apache-2.0)
+crossbeam-epoch 0.9.20 (MIT OR Apache-2.0)
     Copyright (c) 2019 The Crossbeam Project Developers
 crossbeam-queue 0.3.12 (MIT OR Apache-2.0)
     Copyright (c) 2019 The Crossbeam Project Developers
@@ -429,8 +402,6 @@ data-url 0.3.2 (MIT OR Apache-2.0)
     Copyright (c) 2013-2025 The rust-url developers
 der 0.7.10 (Apache-2.0 OR MIT)
     Copyright (c) 2020-2023 The RustCrypto Project Developers
-der 0.8.0 (Apache-2.0 OR MIT)
-    Copyright (c) 2020-2025 The RustCrypto Project Developers
 deranged 0.5.8 (MIT OR Apache-2.0)
     Copyright 2024 Jacob Pratt et al.
     Copyright (c) 2024 Jacob Pratt et al.
@@ -498,7 +469,7 @@ etagere 0.2.15 (MIT/Apache-2.0)
     Copyright (c) 2020 Nicolas Silva
 euclid 0.22.14 (MIT OR Apache-2.0)
     Copyright (c) 2012-2013 Mozilla Foundation
-event-listener 5.4.1 (Apache-2.0 OR MIT)
+event-listener 5.4.2 (Apache-2.0 OR MIT)
     Copyright the event-listener authors (Stjepan Glavina, John Nunley), per its manifest
 event-listener-strategy 0.5.4 (Apache-2.0 OR MIT)
     Copyright the event-listener-strategy authors (John Nunley), per its manifest
@@ -525,8 +496,6 @@ fdeflate 0.3.7 (MIT OR Apache-2.0)
     Copyright the fdeflate authors (The image-rs Developers), per its manifest
 filetime 0.2.27 (MIT/Apache-2.0)
     Copyright (c) 2014 Alex Crichton
-findshlibs 0.10.2 (MIT OR Apache-2.0)
-    Copyright (c) 2015 The Rust Project Developers
 fixedbitset 0.5.7 (MIT OR Apache-2.0)
     Copyright (c) 2015-2017
 flate2 1.1.9 (MIT OR Apache-2.0)
@@ -556,7 +525,7 @@ foreign-types-macros 0.2.3 (MIT/Apache-2.0)
     Copyright (c) 2017 The foreign-types Developers
 foreign-types-shared 0.3.1 (MIT/Apache-2.0)
     Copyright (c) 2017 The foreign-types Developers
-form_urlencoded 1.2.2 (MIT OR Apache-2.0)
+form_urlencoded 1.2.3 (MIT OR Apache-2.0)
     Copyright (c) 2013-2016 The rust-url developers
 fraction 0.15.3 (MIT/Apache-2.0)
     Copyright (c) 2014 The Rust Project Developers
@@ -651,8 +620,6 @@ globset 0.4.18 (Unlicense OR MIT)
     Copyright (c) 2015 Andrew Gallant
 globwalk 0.9.1
     Copyright (c) 2017 Gilad Naaman
-h2 0.4.13
-    Copyright (c) 2017 h2 authors
 h2 0.4.21
     Copyright (c) 2017 h2 authors
 half 2.7.1 (MIT OR Apache-2.0)
@@ -671,7 +638,7 @@ hashlink 0.10.0 (MIT OR Apache-2.0)
     Copyright the hashlink authors (kyren), per its manifest
 hayagriva 0.9.1 (MIT OR Apache-2.0)
     Copyright [2021] [Martin Haug, Laurenz Mädje, and Hayagriva Contributors]
-heapless 0.9.3 (MIT OR Apache-2.0)
+heapless 0.9.4 (MIT OR Apache-2.0)
     Copyright (c) 2017 Jorge Aparicio
 heck 0.5.0 (MIT OR Apache-2.0)
     Copyright (c) 2015 The Rust Project Developers
@@ -685,16 +652,10 @@ hmac 0.12.1 (MIT OR Apache-2.0)
     Copyright (c) 2017 Artyom Pavlov
 home 0.5.12 (MIT OR Apache-2.0)
     Copyright the home authors (Brian Anderson), per its manifest
-hostname 0.4.2
-    Copyright (c) 2016 fengcen
-    Copyright (c) 2019 svartalf
 html5ever 0.38.0 (MIT OR Apache-2.0)
     Copyright (c) 2014 The html5ever Project Developers
 htmlescape 0.3.1 (Apache-2.0 / MIT / MPL-2.0)
     Copyright the htmlescape authors (Viktor Dahl), per its manifest
-http 0.2.12 (MIT OR Apache-2.0)
-    Copyright 2017 http-rs authors
-    Copyright (c) 2017 http-rs authors
 http 1.4.0 (MIT OR Apache-2.0)
     Copyright 2017 http-rs authors
     Copyright (c) 2017 http-rs authors
@@ -717,8 +678,6 @@ hyper 1.9.0
 hyper-rustls 0.27.9 (Apache-2.0 OR ISC OR MIT)
     Copyright (c) 2016, Joseph Birr-Pixton <jpixton@gmail.com>
     Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
-hyper-tls 0.6.0 (MIT/Apache-2.0)
-    Copyright (c) 2017 Sean McArthur
 hyper-util 0.1.20
     Copyright (c) 2023-2025 Sean McArthur
 hypher 0.1.7 (MIT OR Apache-2.0)
@@ -742,9 +701,6 @@ imagesize 0.13.0
     Copyright (c) 2017 Maiddog
 imagesize 0.14.0
     Copyright (c) 2017 Maiddog
-impl-more 0.1.9 (MIT OR Apache-2.0)
-    Copyright 2022-NOW Rob Ede
-    Copyright (c) 2022-NOW Rob Ede
 indenter 0.3.4 (MIT OR Apache-2.0)
     Copyright the indenter authors (Jane Lusby), per its manifest
 indexmap 2.14.0 (Apache-2.0 OR MIT)
@@ -797,8 +753,6 @@ kurbo 0.12.0 (Apache-2.0 OR MIT)
     Copyright (c) 2018 Raph Levien
 kurbo 0.13.1 (Apache-2.0 OR MIT)
     Copyright (c) 2018 Raph Levien
-language-tags 0.3.2 (MIT/Apache-2.0)
-    Copyright (c) 2015 Pyfisch
 lazy_static 1.5.0 (MIT OR Apache-2.0)
     Copyright (c) 2010 The Rust Project Developers
 levenshtein_automata 0.2.1
@@ -827,9 +781,6 @@ linktime-proc-macro 0.2.3 (Apache-2.0 OR MIT)
     Copyright the linktime-proc-macro authors (Matt Mastracci), per its manifest
 lipsum 0.9.1
     Copyright (c) 2017 Martin Geisler
-local-waker 0.1.4 (MIT OR Apache-2.0)
-    Copyright 2017-NOW Actix Team
-    Copyright (c) 2017-NOW Actix Team
 lock_api 0.4.14 (MIT OR Apache-2.0)
     Copyright (c) 2016 The Rust Project Developers
 log 0.4.29 (MIT OR Apache-2.0)
@@ -875,7 +826,7 @@ measure_time 0.9.0
     Copyright (c) 2016 The humantime Developers
 memchr 2.8.0 (Unlicense OR MIT)
     Copyright (c) 2015 Andrew Gallant
-memmap2 0.9.10 (MIT OR Apache-2.0)
+memmap2 0.9.12 (MIT OR Apache-2.0)
     Copyright [2015] [Dan Burkert]
     Copyright (c) 2020 Yevhenii Reizner
     Copyright (c) 2015 Dan Burkert
@@ -1082,8 +1033,6 @@ pdf-writer 0.14.0 (MIT OR Apache-2.0)
     Copyright the pdf-writer authors (Laurenz, Martin Haug), per its manifest
 pem-rfc7468 0.7.0 (Apache-2.0 OR MIT)
     Copyright (c) 2021 The RustCrypto Project Developers
-pem-rfc7468 1.0.0 (Apache-2.0 OR MIT)
-    Copyright (c) 2021-2025 The RustCrypto Project Developers
 percent-encoding 2.3.2 (MIT OR Apache-2.0)
     Copyright (c) 2013-2025 The rust-url developers
 pest 2.8.6 (MIT OR Apache-2.0)
@@ -1116,13 +1065,13 @@ pin-project 1.1.11 (Apache-2.0 OR MIT)
     Copyright the pin-project contributors; no copyright line published, see https://github.com/taiki-e/pin-project
 pin-project-internal 1.1.11 (Apache-2.0 OR MIT)
     Copyright the pin-project-internal contributors; no copyright line published, see https://github.com/taiki-e/pin-project
-pin-project-lite 0.2.17 (Apache-2.0 OR MIT)
+pin-project-lite 0.2.19 (Apache-2.0 OR MIT)
     Copyright the pin-project-lite contributors; no copyright line published, see https://github.com/taiki-e/pin-project-lite
 pkcs1 0.7.5 (Apache-2.0 OR MIT)
     Copyright (c) 2021-2023 The RustCrypto Project Developers
 pkcs8 0.10.2 (Apache-2.0 OR MIT)
     Copyright (c) 2020-2023 The RustCrypto Project Developers
-plist 1.8.0
+plist 1.10.0
     Copyright (c) 2015 Edward Barnard
 plotters 0.3.7
     Copyright the plotters authors (Hao Hou), per its manifest
@@ -1182,7 +1131,7 @@ proptest-macro 0.6.0 (MIT OR Apache-2.0)
     Copyright (c) 2016 FullContact, Inc
 psm 0.1.30 (MIT OR Apache-2.0)
     Copyright © 2018, Simonas Kazlauskas
-pulldown-cmark 0.13.3
+pulldown-cmark 0.13.6
     Copyright 2015 Google Inc. All rights reserved.
 qcms 0.3.0
     Copyright the qcms authors (Jeff Muizelaar, Benoit Girard, Andrew Osmond), per its manifest
@@ -1194,11 +1143,13 @@ quick-error 2.0.1 (MIT/Apache-2.0)
     Copyright (c) 2015 The quick-error Developers
 quick-xml 0.38.4
     Copyright (c) 2016 Johann Tuffe
+quick-xml 0.41.0
+    Copyright (c) 2016 Johann Tuffe
 quinn 0.11.9 (MIT OR Apache-2.0)
     Copyright (c) 2018 The quinn Developers
-quinn-proto 0.11.17 (MIT OR Apache-2.0)
+quinn-proto 0.11.19 (MIT OR Apache-2.0)
     Copyright (c) 2018 The quinn Developers
-quinn-udp 0.5.14 (MIT OR Apache-2.0)
+quinn-udp 0.5.16 (MIT OR Apache-2.0)
     Copyright (c) 2018 The quinn Developers
 quote 1.0.45 (MIT OR Apache-2.0)
     Copyright the quote authors (David Tolnay), per its manifest
@@ -1281,14 +1232,9 @@ regex 1.12.3 (MIT OR Apache-2.0)
     Copyright (c) 2014 The Rust Project Developers
 regex-automata 0.4.14 (MIT OR Apache-2.0)
     Copyright (c) 2014 The Rust Project Developers
-regex-lite 0.1.9 (MIT OR Apache-2.0)
-    Copyright (c) 2014 The Rust Project Developers
 regex-syntax 0.8.10 (MIT OR Apache-2.0)
     Copyright (c) 2014 The Rust Project Developers
     Copyright © 1991-2018 Unicode, Inc. All rights reserved.
-reqwest 0.12.28 (MIT OR Apache-2.0)
-    Copyright 2016 Sean McArthur
-    Copyright (c) 2016-2025 Sean McArthur
 reqwest 0.13.2 (MIT OR Apache-2.0)
     Copyright 2016 Sean McArthur
     Copyright (c) 2016-2026 Sean McArthur
@@ -1314,7 +1260,7 @@ roxmltree 0.21.2 (MIT OR Apache-2.0)
     Copyright (c) 2018 Yevhenii Reizner
 rsa 0.9.10 (MIT OR Apache-2.0)
     Copyright the rsa authors (RustCrypto Developers, dignifiedquire), per its manifest
-rtrb 0.3.3 (MIT OR Apache-2.0)
+rtrb 0.3.5 (MIT OR Apache-2.0)
     Copyright the rtrb authors (Stjepan Glavina, Matthias Geier), per its manifest
 rubato 1.0.1
     Copyright (c) 2020 Henrik Enquist
@@ -1330,7 +1276,7 @@ rustc-hash 2.1.2 (Apache-2.0 OR MIT)
     Copyright the rustc-hash authors (The Rust Project Developers), per its manifest
 rustfft 6.4.1 (MIT OR Apache-2.0)
     Copyright (c) 2015 The RustFFT Developers
-rustix 1.1.4 (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)
+rustix 1.1.6 (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)
     Copyrights in the `rustix` project are retained by their contributors.
 rustls 0.23.46 (Apache-2.0 OR ISC OR MIT)
     Copyright (c) 2016, Joseph Birr-Pixton <jpixton@gmail.com>
@@ -1377,8 +1323,8 @@ serde_derive 1.0.228 (MIT OR Apache-2.0)
     Copyright the serde_derive authors (Erick Tryzelaar, David Tolnay), per its manifest
 serde_derive_internals 0.29.1 (MIT OR Apache-2.0)
     Copyright the serde_derive_internals authors (Erick Tryzelaar, David Tolnay), per its manifest
-serde_json 1.0.149 (MIT OR Apache-2.0)
-    Copyright the serde_json authors (Erick Tryzelaar, David Tolnay), per its manifest
+serde_json 1.0.157 (MIT OR Apache-2.0)
+    Copyright the serde_json contributors; no copyright line published, see https://github.com/serde-rs/json
 serde_spanned 0.6.9 (MIT OR Apache-2.0)
     Copyright (c) Individual contributors
 serde_urlencoded 0.7.1 (MIT/Apache-2.0)
@@ -1431,15 +1377,11 @@ smallvec 2.0.0-alpha.10 (MIT OR Apache-2.0)
     Copyright (c) 2018 The Servo Project Developers
 smol_str 0.3.7 (MIT OR Apache-2.0)
     Copyright the smol_str authors (Aleksey Kladov, Lukas Wirth), per its manifest
-socket2 0.5.10 (MIT OR Apache-2.0)
-    Copyright (c) 2014 Alex Crichton
 socket2 0.6.3 (MIT OR Apache-2.0)
     Copyright (c) 2014 Alex Crichton
-socks 0.3.4 (MIT/Apache-2.0)
-    Copyright (c) 2015 The rust-socks Developers
 spin 0.10.1
     Copyright (c) 2014 Mathijs van de Nes
-spin 0.9.8
+spin 0.9.9
     Copyright (c) 2014 Mathijs van de Nes
 spki 0.7.3 (Apache-2.0 OR MIT)
     Copyright (c) 2021-2023 The RustCrypto Project Developers
@@ -1583,7 +1525,7 @@ tinyvec_macros 0.1.1 (MIT OR Apache-2.0 OR Zlib)
     Copyright 2020 Tomasz "Soveu" Marx
     Copyright (c) 2020 Soveu
     (C) 2020 Tomasz "Soveu" Marx
-tokio 1.52.1
+tokio 1.53.4
     Copyright (c) Tokio Contributors
 tokio-macros 2.7.0
     Copyright (c) 2019 Yoshua Wuyts
@@ -1673,9 +1615,6 @@ typetag-impl 0.2.23 (MIT OR Apache-2.0)
     Copyright the typetag-impl authors (David Tolnay), per its manifest
 ucd-trie 0.1.7 (MIT OR Apache-2.0)
     Copyright (c) 2015 Andrew Gallant
-uname 0.1.1 (MIT/Apache-2.0)
-    Copyright [2016] [rust-uname Developers]
-    Copyright (c) 2016 rust-uname Developers
 unarray 0.1.4 (MIT OR Apache-2.0)
     Copyright the unarray contributors; no copyright line published, see https://github.com/cameron1024/unarray
 unic-langid 0.9.6 (MIT OR Apache-2.0)
@@ -1713,17 +1652,11 @@ unicode-vo 0.1.0 (MIT/Apache-2.0)
     Copyright (c) 2018 Reizner Evgeniy
 unicode-width 0.2.2 (MIT OR Apache-2.0)
     Copyright (c) 2015 The Rust Project Developers
-unicode-xid 0.2.6 (MIT OR Apache-2.0)
-    Copyright (c) 2015 The Rust Project Developers
 unsafe-libyaml 0.2.11
     Copyright the unsafe-libyaml authors (David Tolnay), per its manifest
 unscanny 0.1.0 (MIT OR Apache-2.0)
     Copyright the unscanny authors (Laurenz), per its manifest
-ureq 3.3.0 (MIT OR Apache-2.0)
-    Copyright (c) 2019 Martin Algesten
-ureq-proto 0.6.0 (MIT OR Apache-2.0)
-    Copyright 2022 Martin Algesten
-url 2.5.8 (MIT OR Apache-2.0)
+url 2.5.9 (MIT OR Apache-2.0)
     Copyright (c) 2013-2025 The rust-url developers
 usvg 0.45.1 (Apache-2.0 OR MIT)
     Copyright 2017 the Resvg Authors
@@ -1735,8 +1668,6 @@ utf16_iter 1.1.0 (Apache-2.0 OR MIT)
     Copyright Mozilla Foundation
 utf8-ranges 1.0.5 (Unlicense/MIT)
     Copyright (c) 2015 Andrew Gallant
-utf8-zero 0.8.1 (MIT OR Apache-2.0)
-    Copyright the utf8-zero authors (Simon Sapin, Martin Algesten), per its manifest
 utf8_iter 1.0.4 (Apache-2.0 OR MIT)
     Copyright Mozilla Foundation
 utf8parse 0.2.2 (Apache-2.0 OR MIT)
@@ -1839,14 +1770,6 @@ zeroize_derive 1.4.3 (Apache-2.0 OR MIT)
     Copyright (c) 2019-2023 The RustCrypto Project Developers
 zmij 1.0.21
     Copyright the zmij authors (David Tolnay), per its manifest
-zstd 0.13.3
-    Copyright (c) 2016 Alexandre Bury
-zstd-safe 7.2.4 (MIT OR Apache-2.0)
-    Copyright (c) 2016 Alexandre Bury
-zstd-sys 2.0.16+zstd.1.5.7 (MIT/Apache-2.0)
-    Copyright (c) 2016-present, Facebook, Inc. All rights reserved.
-    Copyright (c) 2016 Alexandre Bury
-    Copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
 zune-core 0.4.12 (MIT OR Apache-2.0 OR Zlib)
 zune-core 0.5.1 (MIT OR Apache-2.0 OR Zlib)
     Copyright (c) zune-image developers
@@ -1857,7 +1780,7 @@ zune-jpeg 0.5.15 (MIT OR Apache-2.0 OR Zlib)
     Copyright (c) zune-image developers
 ```
 
-### Apache-2.0 (66)
+### Apache-2.0 (65)
 
 ```text
 approx 0.5.1
@@ -1884,8 +1807,6 @@ cpal 0.17.3
     Copyright the cpal contributors; no copyright line published, see https://github.com/RustAudio/cpal
 datasketches 0.2.0
     Copyright the datasketches contributors; no copyright line published, see https://github.com/apache/datasketches-rust
-debugid 0.8.0
-    Copyright the debugid authors (Sentry), per its manifest
 derive_refineable 0.1.0
     Copyright 2022 - 2025 Zed Industries, Inc.
 gpui 0.2.2
@@ -1939,10 +1860,10 @@ pxfm 0.1.29 (BSD-3-Clause OR Apache-2.0)
     Copyright (c) Radzivon Bartoshyk. All rights reserved.
 refineable 0.1.0
     Copyright 2022 - 2025 Zed Industries, Inc.
-rmcp 3.2.0
-    Copyright the rmcp contributors; no copyright line published, see https://github.com/modelcontextprotocol/rust-sdk/
-rmcp-macros 3.2.0
-    Copyright the rmcp-macros contributors; no copyright line published, see https://github.com/modelcontextprotocol/rust-sdk/
+rmcp 3.9.0
+    Copyright (c) 2024-2025 Model Context Protocol a Series of LF Projects, LLC.
+rmcp-macros 3.9.0
+    Copyright (c) 2024-2025 Model Context Protocol a Series of LF Projects, LLC.
 rpassword 7.5.4
     Copyright the rpassword authors (Conrad Kleinespel), per its manifest
 rpassword 7.5.5
@@ -2125,46 +2046,7 @@ zerovec-derive 0.11.7
     Copyright © 2020-2024 Unicode, Inc.
 ```
 
-### MPL-2.0 (17)
-
-```text
-option-ext 0.2.0
-    Copyright the option-ext authors (Simon Ochsenreither), per its manifest
-symphonia 0.5.5
-    Copyright the symphonia authors (Philip Deljanov), per its manifest
-symphonia-bundle-flac 0.5.5
-    Copyright the symphonia-bundle-flac authors (Philip Deljanov), per its manifest
-symphonia-bundle-mp3 0.5.5
-    Copyright the symphonia-bundle-mp3 authors (Philip Deljanov), per its manifest
-symphonia-codec-aac 0.5.5
-    Copyright the symphonia-codec-aac authors (Philip Deljanov, Kostya Shishkov), per its manifest
-symphonia-codec-adpcm 0.5.5
-    Copyright the symphonia-codec-adpcm authors (Philip Deljanov, Johannes Hackel), per its manifest
-symphonia-codec-alac 0.5.5
-    Copyright the symphonia-codec-alac authors (Philip Deljanov), per its manifest
-symphonia-codec-pcm 0.5.5
-    Copyright the symphonia-codec-pcm authors (Philip Deljanov), per its manifest
-symphonia-codec-vorbis 0.5.5
-    Copyright the symphonia-codec-vorbis authors (Philip Deljanov), per its manifest
-symphonia-core 0.5.5
-    Copyright the symphonia-core authors (Philip Deljanov), per its manifest
-symphonia-format-caf 0.5.5
-    Copyright the symphonia-format-caf authors (Ian Hobson, Philip Deljanov), per its manifest
-symphonia-format-isomp4 0.5.5
-    Copyright the symphonia-format-isomp4 authors (Philip Deljanov), per its manifest
-symphonia-format-mkv 0.5.5
-    Copyright the symphonia-format-mkv authors (Dariusz Niedoba), per its manifest
-symphonia-format-ogg 0.5.5
-    Copyright the symphonia-format-ogg authors (Philip Deljanov), per its manifest
-symphonia-format-riff 0.5.5
-    Copyright the symphonia-format-riff authors (Philip Deljanov, dedobbin), per its manifest
-symphonia-metadata 0.5.5
-    Copyright the symphonia-metadata authors (Philip Deljanov), per its manifest
-symphonia-utils-xiph 0.5.5
-    Copyright the symphonia-utils-xiph authors (Philip Deljanov), per its manifest
-```
-
-### BSD-3-Clause (14)
+### BSD-3-Clause (17)
 
 ```text
 aotuv_lancer_vorbis_sys 0.1.5
@@ -2205,6 +2087,52 @@ tiny-skia-path 0.11.4
     Copyright (c) 2020 Yevhenii Reizner All rights reserved.
 vorbis_rs 0.5.5
     Copyright the vorbis_rs authors (Alejandro González), per its manifest
+zstd 0.13.5
+    Copyright (c) 2026, Alexandre Bury
+zstd-safe 7.4.1
+    Copyright (c) 2026, Alexandre Bury
+zstd-sys 2.1.2+zstd.1.5.7
+    Copyright (c) 2026, Alexandre Bury
+    Copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
+```
+
+### MPL-2.0 (17)
+
+```text
+option-ext 0.2.0
+    Copyright the option-ext authors (Simon Ochsenreither), per its manifest
+symphonia 0.5.5
+    Copyright the symphonia authors (Philip Deljanov), per its manifest
+symphonia-bundle-flac 0.5.5
+    Copyright the symphonia-bundle-flac authors (Philip Deljanov), per its manifest
+symphonia-bundle-mp3 0.5.5
+    Copyright the symphonia-bundle-mp3 authors (Philip Deljanov), per its manifest
+symphonia-codec-aac 0.5.5
+    Copyright the symphonia-codec-aac authors (Philip Deljanov, Kostya Shishkov), per its manifest
+symphonia-codec-adpcm 0.5.5
+    Copyright the symphonia-codec-adpcm authors (Philip Deljanov, Johannes Hackel), per its manifest
+symphonia-codec-alac 0.5.5
+    Copyright the symphonia-codec-alac authors (Philip Deljanov), per its manifest
+symphonia-codec-pcm 0.5.5
+    Copyright the symphonia-codec-pcm authors (Philip Deljanov), per its manifest
+symphonia-codec-vorbis 0.5.5
+    Copyright the symphonia-codec-vorbis authors (Philip Deljanov), per its manifest
+symphonia-core 0.5.5
+    Copyright the symphonia-core authors (Philip Deljanov), per its manifest
+symphonia-format-caf 0.5.5
+    Copyright the symphonia-format-caf authors (Ian Hobson, Philip Deljanov), per its manifest
+symphonia-format-isomp4 0.5.5
+    Copyright the symphonia-format-isomp4 authors (Philip Deljanov), per its manifest
+symphonia-format-mkv 0.5.5
+    Copyright the symphonia-format-mkv authors (Dariusz Niedoba), per its manifest
+symphonia-format-ogg 0.5.5
+    Copyright the symphonia-format-ogg authors (Philip Deljanov), per its manifest
+symphonia-format-riff 0.5.5
+    Copyright the symphonia-format-riff authors (Philip Deljanov, dedobbin), per its manifest
+symphonia-metadata 0.5.5
+    Copyright the symphonia-metadata authors (Philip Deljanov), per its manifest
+symphonia-utils-xiph 0.5.5
+    Copyright the symphonia-utils-xiph authors (Philip Deljanov), per its manifest
 ```
 
 ### BSD-2-Clause (7)
@@ -2260,19 +2188,10 @@ ring 0.17.14
     Copyright 2015-2020 the fiat-crypto authors (see the AUTHORS file)
 ```
 
-### CDLA-Permissive-2.0 (2)
-
-```text
-webpki-root-certs 1.0.7
-    Copyright the webpki-root-certs contributors; no copyright line published, see https://github.com/rustls/webpki-roots
-webpki-roots 1.0.7
-    Copyright the webpki-roots contributors; no copyright line published, see https://github.com/rustls/webpki-roots
-```
-
 ### ISC (2)
 
 ```text
-rustls-webpki 0.103.15
+rustls-webpki 0.103.17
     Copyright 2015 Brian Smith.
 untrusted 0.9.0
     // Copyright 2015-2016 Brian Smith.
@@ -2303,6 +2222,13 @@ matchit 0.8.4
 ```text
 tiny-keccak 2.0.2
     Copyright the tiny-keccak authors (debris), per its manifest
+```
+
+### CDLA-Permissive-2.0 (1)
+
+```text
+webpki-roots 1.0.12
+    Copyright the webpki-roots contributors; no copyright line published, see https://github.com/rustls/webpki-roots
 ```
 
 ### MIT AND Apache-2.0 (1)
@@ -6146,7 +6072,7 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### rustix 1.1.4: COPYRIGHT
+### rustix 1.1.6: COPYRIGHT
 
 ```text
 Short version for non-lawyers:
@@ -8458,7 +8384,7 @@ according to those terms.
 
 ### unicode-id 0.3.6: COPYRIGHT
 
-Same text in: `unicode-normalization 0.1.25: COPYRIGHT`; `unicode-properties 0.1.3: COPYRIGHT`; `unicode-properties 0.1.4: COPYRIGHT`; `unicode-segmentation 1.13.2: COPYRIGHT`; `unicode-width 0.2.2: COPYRIGHT`; `unicode-xid 0.2.6: COPYRIGHT`.
+Same text in: `unicode-normalization 0.1.25: COPYRIGHT`; `unicode-properties 0.1.3: COPYRIGHT`; `unicode-properties 0.1.4: COPYRIGHT`; `unicode-segmentation 1.13.2: COPYRIGHT`; `unicode-width 0.2.2: COPYRIGHT`.
 
 ```text
 Licensed under the Apache License, Version 2.0
@@ -9059,7 +8985,7 @@ The full text of the Apache License, Version 2.0 follows.
    END OF TERMS AND CONDITIONS
 ```
 
-### zstd-sys 2.0.16+zstd.1.5.7: zstd/COPYING
+### zstd-sys 2.1.2+zstd.1.5.7: zstd/COPYING
 
 ```text
                     GNU GENERAL PUBLIC LICENSE
@@ -9403,7 +9329,7 @@ library.  If this is what you want to do, use the GNU Lesser General
 Public License instead of this License.
 ```
 
-### zstd-sys 2.0.16+zstd.1.5.7: zstd/LICENSE
+### zstd-sys 2.1.2+zstd.1.5.7: zstd/LICENSE
 
 ```text
 BSD License
@@ -9680,19 +9606,22 @@ Each package above carries these terms with its own copyright line, listed with
 the package.
 
 ```text
-Redistribution and use in source and binary forms, with or without modification,
-are permitted provided that the following conditions are met:
+BSD 3-Clause License
 
-1.  Redistributions of source code must retain the above copyright notice, this
-    list of conditions and the following disclaimer.
 
-2.  Redistributions in binary form must reproduce the above copyright notice,
-    this list of conditions and the following disclaimer in the documentation
-    and/or other materials provided with the distribution.
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
 
-3.  Neither the name of the copyright holder nor the names of its
-    contributors may be used to endorse or promote products derived from
-    this software without specific prior written permission.
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
 
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
 AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE

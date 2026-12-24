@@ -1,4 +1,5 @@
 pub(super) mod brief;
+mod details;
 mod event_contacts;
 mod export_modal;
 mod meeting_info;
@@ -38,6 +39,7 @@ use super::{
     resource_list::{self, Glyph},
     templates::{self, Library, Template},
 };
+use crate::application::retry::{self, Offer};
 use crate::ui::a11y::Accessible;
 use crate::{
     application::toasts,
@@ -111,6 +113,9 @@ pub struct NoteView {
     summaries_read_only: bool,
     transcript: Option<Entity<TranscriptView>>,
     details_task: Option<Task<()>>,
+    /// The note whose details watch started while it was locked, so it read no bodies; a
+    /// render after the reveal restarts it.
+    details_gated: Option<SessionId>,
     compact_folder: bool,
     model: Option<summary::ModelState>,
     picker: Option<summary::TemplatePicker>,
@@ -125,8 +130,6 @@ pub struct NoteView {
     folder_chip_hovered: bool,
     clock: Clock,
     floating_bar_enabled: bool,
-    /// `Some(true)` when the chosen transcription provider is Takeaway's hosted one.
-    hosted_transcription: Option<bool>,
     /// A transcript position requested by a source citation before this note opened.
     pending_transcript_position: Option<(SessionId, i64)>,
     /// The window's Always on Top state, read when the menu opens; `None` when unknown.
@@ -512,7 +515,7 @@ impl NoteView {
             }),
             cx.observe_global::<MeetingServices>(|this, cx| this.load_audio(cx)),
             cx.observe_global::<NoteHolds>(|this, cx| this.hold_title(cx)),
-            cx.observe_global::<crate::application::retry::Waiting>(|_, cx| cx.notify()),
+            cx.observe_global::<retry::Waiting>(|_, cx| cx.notify()),
             cx.observe(&uploads, |this, _, cx| this.sync_batch(cx)),
             cx.subscribe(&uploads, |this, _, event, cx| match event {
                 UploadEvent::AudioChanged(session) => {
@@ -579,18 +582,6 @@ impl NoteView {
                 }
             },
         );
-        let prefs_runtime = runtime.clone();
-        cx.spawn(async move |this, cx| {
-            let Ok(prefs) = crate::meeting::config::preferences(&prefs_runtime).await else {
-                return;
-            };
-            let hosted = crate::meeting::config::hosted_stt(
-                &prefs.text("current_stt_provider"),
-                &prefs.text("current_stt_model"),
-            );
-            let _ = this.update(cx, |this, cx| this.set_hosted_transcription(hosted, cx));
-        })
-        .detach();
         Self {
             runtime,
             title,
@@ -623,6 +614,7 @@ impl NoteView {
             summaries_read_only: false,
             transcript: None,
             details_task: None,
+            details_gated: None,
             compact_folder: false,
             model: None,
             picker: None,
@@ -636,7 +628,6 @@ impl NoteView {
             folder_chip_hovered: false,
             clock: Clock::default(),
             floating_bar_enabled: true,
-            hosted_transcription: None,
             pending_transcript_position: None,
             always_on_top: None,
             meeting_info: None,
@@ -1139,6 +1130,7 @@ impl NoteView {
 
     fn watch_details(&mut self, id: SessionId, cx: &mut Context<Self>) {
         self.details_task = None;
+        self.details_gated = details::gated(&id, cx);
         let reply = self.runtime.watch_query(
             "SELECT s.folder_path, s.event_json, s.metadata_json,
                EXISTS (SELECT 1 FROM transcripts t WHERE t.session_id = s.id AND t.deleted_at IS NULL
@@ -1146,23 +1138,23 @@ impl NoteView {
                ) AS has_transcript,
                (SELECT icon_json FROM folders f WHERE f.path = s.folder_path AND f.deleted_at IS NULL
                  LIMIT 1) AS folder_icon,
-               (SELECT json_object('body', m.body, 'body_format', m.body_format)
+               (SELECT json_object('body', COALESCE(CASE WHEN s.locked = 0 OR s.id IN (SELECT value FROM json_each(?2)) THEN m.body END, ''), 'body_format', m.body_format)
                 FROM session_documents m WHERE m.session_id = s.id AND m.kind = 'note'
                   AND m.deleted_at IS NULL
                 ORDER BY m.id = m.session_id DESC, m.created_at, m.id LIMIT 1
                ) AS memo,
                (SELECT json_group_array(json_object(
                   'id', d.id, 'session_id', d.session_id, 'kind', d.kind, 'title', d.title,
-                  'template_id', d.template_id, 'body_format', d.body_format, 'body', d.body,
+                  'template_id', d.template_id, 'body_format', d.body_format, 'body', COALESCE(CASE WHEN s.locked = 0 OR s.id IN (SELECT value FROM json_each(?2)) THEN d.body END, ''),
                   'created_at', d.created_at, 'updated_at', d.updated_at,
                   'generation_metadata_json', d.generation_metadata_json))
                 FROM (SELECT * FROM session_documents WHERE session_id = s.id
                   AND kind IN ('summary', 'template_output') AND deleted_at IS NULL
                   ORDER BY sort_order, id) d
                ) AS summaries
-             FROM sessions s WHERE s.id = ? AND s.deleted_at IS NULL"
+             FROM sessions s WHERE s.id = ?1 AND s.deleted_at IS NULL"
                 .into(),
-            vec![json!(id)],
+            vec![json!(id), crate::meeting::access::param()],
         );
         self.details_task = Some(cx.spawn(async move |this, cx| {
             let result = async { reply?.receive().await }.await;
@@ -1212,80 +1204,6 @@ impl NoteView {
         }));
     }
 
-    fn apply_details(&mut self, row: &Value) {
-        let summaries: Vec<Value> = row["summaries"]
-            .as_str()
-            .and_then(|json| serde_json::from_str(json).ok())
-            .unwrap_or_default();
-        // A deleted summary's editor has nothing left to show or save.
-        self.summary_editors.retain(|id, _| {
-            summaries
-                .iter()
-                .any(|row| row["id"].as_str() == Some(id.0.as_ref()))
-        });
-        let visible = summary_ids(&summaries, &SessionId("".into()), false);
-        let summary_meta = summaries
-            .iter()
-            .filter_map(|row| {
-                let text = |key: &str| Arc::<str>::from(row[key].as_str().unwrap_or_default());
-                Some((
-                    row["id"].as_str()?.into(),
-                    (text("title"), text("template_id")),
-                ))
-            })
-            .collect();
-        let event = row["event_json"]
-            .as_str()
-            .and_then(|event| serde_json::from_str::<Value>(event).ok())
-            .unwrap_or_default();
-        let memo = row["memo"]
-            .as_str()
-            .and_then(|memo| serde_json::from_str::<Value>(memo).ok())
-            .unwrap_or_default();
-        let folder_path: Arc<str> = row["folder_path"].as_str().unwrap_or_default().into();
-        self.details = Details {
-            folder_icon: (!folder_path.is_empty()).then(|| {
-                row["folder_icon"]
-                    .as_str()
-                    .map_or_else(Glyph::folder_default, Glyph::folder)
-            }),
-            folder_path,
-            memo: (
-                memo["body"].as_str().unwrap_or_default().to_owned(),
-                memo["body_format"].as_str().unwrap_or_default().to_owned(),
-            ),
-            summary_meta,
-            event_text: format!(
-                "{} {}",
-                event["title"].as_str().unwrap_or_default(),
-                event["description"].as_str().unwrap_or_default()
-            ),
-            participants: event["participants"].as_array().map_or(0, Vec::len),
-            is_welcome: Some(event["tracking_id"].as_str() == Some("takeaway-onboarding-demo-v1")),
-            lock_row: self.details.lock_row,
-            folder: folder_label(row["folder_path"].as_str().unwrap_or_default()),
-            event_ended: row["event_json"]
-                .as_str()
-                .and_then(|event| serde_json::from_str::<Value>(event).ok())
-                .and_then(|event| {
-                    chrono::DateTime::parse_from_rfc3339(event["ended_at"].as_str()?).ok()
-                })
-                .is_some_and(|ended| ended <= chrono::Utc::now()),
-            metadata_json: row["metadata_json"].as_str().unwrap_or_default().to_owned(),
-            has_transcript: row["has_transcript"].as_i64().unwrap_or(0) != 0
-                || row["has_transcript"].as_bool().unwrap_or(false),
-            summaries: summaries
-                .into_iter()
-                .filter(|row| {
-                    row["id"]
-                        .as_str()
-                        .is_some_and(|id| visible.iter().any(|visible| visible.as_ref() == id))
-                })
-                .filter_map(|row| serde_json::from_value(row).ok())
-                .collect(),
-        };
-    }
-
     fn tabs(&self) -> Vec<NoteTab> {
         let Some(session) = &self.current else {
             return Vec::new();
@@ -1316,12 +1234,53 @@ impl NoteView {
         self.current.as_ref().map(|session| &session.summary.id)
     }
 
-    /// `Some((sign_in, note))` while this note's recording waits to be transcribed.
-    fn waiting_to_transcribe(&self, cx: &gpui::App) -> Option<(bool, &'static str)> {
+    /// The line for this note while its recording isn't all transcribed, and what it offers.
+    fn waiting_to_transcribe(&self, cx: &gpui::App) -> Option<(Option<Offer>, &'static str)> {
         self.session_id()
             .filter(|_| self.mode == SessionMode::Inactive)
-            .and_then(|session| crate::application::retry::Waiting::of(session, cx))
-            .map(|waiting| (waiting.sign_in, waiting.note()))
+            .and_then(|session| retry::banner(session, self.details.has_transcript, cx))
+    }
+
+    /// What `waiting_to_transcribe` says, under the note.
+    fn waiting_line(&self, colors: Theme, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let (offer, note) = self
+            .waiting_to_transcribe(cx)
+            .filter(|_| self.message.is_empty())?;
+        let text = crate::i18n::t(note, cx);
+        let action = offer.map(|offer| {
+            let (id, label) = match offer {
+                Offer::SignIn => ("sign-in-to-transcribe", "Sign in"),
+                Offer::TryAgain => ("finish-transcript", "Try again"),
+            };
+            let label = crate::i18n::t_resolved(label, cx);
+            div()
+                .id(id)
+                .a11y_button(label.text)
+                .a11y_language(label.locale)
+                .cursor_pointer()
+                .text_color(colors.foreground)
+                .child(label.text)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    match (offer, this.session_id().cloned()) {
+                        (Offer::SignIn, _) => this.sign_in(cx),
+                        (Offer::TryAgain, Some(session)) => retry::retry_now(&session, cx),
+                        (Offer::TryAgain, None) => {}
+                    }
+                }))
+        });
+        Some(
+            div()
+                .id("note-waiting")
+                .a11y_status(text, false)
+                .px_3()
+                .py_1()
+                .flex()
+                .gap_3()
+                .text_sm()
+                .text_color(colors.muted_foreground)
+                .child(text)
+                .children(action),
+        )
     }
 
     /// The shown note's memo and summary editors.
@@ -1674,14 +1633,6 @@ impl NoteView {
     pub fn set_floating_bar_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
         if self.floating_bar_enabled != enabled {
             self.floating_bar_enabled = enabled;
-            cx.notify();
-        }
-    }
-
-    pub fn set_hosted_transcription(&mut self, hosted: bool, cx: &mut Context<Self>) {
-        let next = Some(hosted);
-        if self.hosted_transcription != next {
-            self.hosted_transcription = next;
             cx.notify();
         }
     }
@@ -3170,60 +3121,6 @@ impl NoteView {
             .into_any_element()
     }
 
-    /// A quiet line under the header while a note can be recorded with hosted transcription.
-    fn hosted_transcription_status(&self, colors: &Theme, cx: &gpui::App) -> Option<AnyElement> {
-        let show = self.hosted_transcription == Some(true)
-            && matches!(self.mode, SessionMode::Inactive | SessionMode::Active)
-            && !self.meeting_over();
-        if !show {
-            return None;
-        }
-        let label = crate::i18n::t_resolved("Hosted transcription", cx);
-        let detail = crate::i18n::t_resolved(crate::product::account::HOSTED_AUDIO_COPY, cx);
-        let privacy = crate::i18n::t_resolved("Privacy", cx);
-        let foreground = colors.foreground;
-        Some(
-            div()
-                .id("hosted-transcription-status")
-                .a11y_status(format!("{}: {}", label.text, detail.text), false)
-                .a11y_language(label.locale)
-                .flex_none()
-                .px_3()
-                .pt_1()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(6.))
-                .text_size(px(12.))
-                .line_height(px(16.))
-                .text_color(colors.muted_foreground)
-                .child(icon(
-                    "product/ShieldCheckIcon.svg",
-                    13.,
-                    colors.muted_foreground,
-                ))
-                .child(
-                    div()
-                        .font_weight(crate::ui::theme::MEDIUM)
-                        .text_color(colors.foreground)
-                        .child(label.text),
-                )
-                .child(div().min_w_0().child(detail.text))
-                .child(
-                    div()
-                        .id("hosted-transcription-privacy")
-                        .a11y_link(privacy.text)
-                        .a11y_language(privacy.locale)
-                        .underline()
-                        .cursor_pointer()
-                        .hover(move |style| style.text_color(foreground))
-                        .on_click(|_, _, cx| cx.open_url("https://theconveniencestore.ai/privacy"))
-                        .child(privacy.text),
-                )
-                .into_any_element(),
-        )
-    }
-
     /// The speech-model download line shown in the note until the model is ready.
     fn speech_model_status(&self, colors: &Theme, cx: &gpui::App) -> Option<AnyElement> {
         use crate::product::local::models::{
@@ -3354,9 +3251,8 @@ impl NoteView {
         };
         div()
             .flex()
-            .h(px(48.))
+            .h(px(crate::zoom::TOP_BAR))
             .flex_shrink_0()
-            .pb(px(2.))
             // A standalone window's header starts after the macOS traffic lights.
             .pl(if !cfg!(target_os = "macos") {
                 px(12.)
@@ -3809,8 +3705,7 @@ impl Render for NoteView {
         if let Some(gate) = super::note_lock::gate(summary, window, cx) {
             return gate;
         }
-        self.details.lock_row =
-            summary.and_then(|summary| super::note_lock::menu_row(&summary.id, cx));
+        self.refresh_details_lock(cx);
         let colors = theme(window);
         let compact_folder = self.compact_folder;
         let entity = cx.entity().downgrade();
@@ -3824,9 +3719,6 @@ impl Render for NoteView {
             }
         }
         let ready = self.current.is_some() && !self.loading && !pending;
-        let hosted_status = ready
-            .then(|| self.hosted_transcription_status(&colors, cx))
-            .flatten();
         let tabs = self.tabs();
         let current = current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs);
         let body = match &current {
@@ -3938,7 +3830,6 @@ impl Render for NoteView {
                 }
             }))
             .when(ready, |view| view.child(self.header(window, cx)))
-            .when_some(hosted_status, |view, status| view.child(status))
             .when(ready, |view| view.child(self.pending_edits.clone()))
             .when(find_shown, |view| {
                 view.child(div().px_3().pt_1().child(self.find.clone()))
@@ -3966,38 +3857,7 @@ impl Render for NoteView {
                 .absolute()
                 .size_full(),
             )
-            .when_some(
-                self.waiting_to_transcribe(cx)
-                    .filter(|_| self.message.is_empty()),
-                |view, (sign_in, note)| {
-                    let text = crate::i18n::t(note, cx);
-                    view.child(
-                        div()
-                            .id("note-waiting")
-                            .a11y_status(text, false)
-                            .px_3()
-                            .py_1()
-                            .flex()
-                            .gap_3()
-                            .text_sm()
-                            .text_color(colors.muted_foreground)
-                            .child(text)
-                            .when(sign_in, |view| {
-                                let sign_in = crate::i18n::t_resolved("Sign in", cx);
-                                view.child(
-                                    div()
-                                        .id("sign-in-to-transcribe")
-                                        .a11y_button(sign_in.text)
-                                        .a11y_language(sign_in.locale)
-                                        .cursor_pointer()
-                                        .text_color(colors.foreground)
-                                        .child(sign_in.text)
-                                        .on_click(cx.listener(|this, _, _, cx| this.sign_in(cx))),
-                                )
-                            }),
-                    )
-                },
-            )
+            .children(self.waiting_line(colors, cx))
             .when_some(self.speech_model_status(&colors, cx), |view, status| {
                 view.child(status)
             })

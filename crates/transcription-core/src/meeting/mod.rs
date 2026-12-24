@@ -2,6 +2,8 @@
 //! what call it confirmed, who attached to it, and what was observed during it. Everything that
 //! acts asynchronously for a recording asks this runtime before acting.
 
+#[cfg(test)]
+mod pause_tests;
 mod router;
 mod staging;
 

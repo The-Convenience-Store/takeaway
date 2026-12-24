@@ -6,25 +6,34 @@ use desktop_runtime::ServiceError;
 
 /// Where a hosted run gets a fresh access token: the selected provider's connection, asked again.
 /// Tokens live minutes; a long run's segments and checks ask this rather than reuse the first.
-pub(crate) fn fresh_tokens(
+/// Bound to the account that started the run: after a switch its audio gets no token.
+pub(crate) async fn fresh_tokens(
     services: super::config::ProviderServices,
 ) -> takeaway_listener2_core::TokenSource {
+    let started = account(&services).await;
     std::sync::Arc::new(move |refused: Option<String>| {
-        let services = services.clone();
+        let (services, started) = (services.clone(), started.clone());
         refuse(refused);
         Box::pin(async move {
             let request = match super::config::preferences(&services.runtime).await {
                 Ok(preferences) => crate::dictation::transcribe::Request { preferences },
                 Err(_) => return speech_client::Renewal::Unavailable,
             };
-            renewal(
-                crate::dictation::transcribe::target(&services, &request)
-                    .await
-                    // Never a key the person chose for another provider: that one goes only there.
-                    .map(|target| takeaway_token(&target.provider, target.api_key)),
-            )
+            let token = crate::dictation::transcribe::target(&services, &request)
+                .await
+                // Never a key the person chose for another provider: that one goes only there.
+                .map(|target| takeaway_token(&target.provider, target.api_key));
+            if account(&services).await != started {
+                return speech_client::Renewal::Unavailable;
+            }
+            renewal(token)
         })
     })
+}
+
+/// Who is signed in, when the account can be read.
+async fn account(services: &super::config::ProviderServices) -> Option<String> {
+    (services.cloud)().await.ok().map(|access| access.user_id)
 }
 
 /// What a token source answers. Signed out only on the account's typed answer (it refused the
@@ -178,5 +187,59 @@ mod tests {
                 "{wire:?} became {kind:?}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod account_tests {
+    use super::super::config::{CloudAccess, ProviderServices};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    #[test]
+    fn a_run_gets_no_token_once_another_account_is_signed_in() {
+        futures::executor::block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (runtime, ready) =
+                desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+                    database: dir.path().join("switch.sqlite"),
+                })
+                .unwrap();
+            ready.receive().await.unwrap();
+            let switched = Arc::new(AtomicBool::new(false));
+            let now = switched.clone();
+            let services = ProviderServices {
+                runtime: runtime.clone(),
+                api_url: "http://127.0.0.1:9".into(),
+                cloud: Arc::new(move || {
+                    let user = if now.load(Ordering::SeqCst) { "b" } else { "a" };
+                    Box::pin(async move {
+                        Ok(CloudAccess {
+                            access_token: format!("token-{user}"),
+                            user_id: user.into(),
+                            speech: true,
+                            language: true,
+                        })
+                    })
+                }),
+                local: Arc::new(|_| Box::pin(async { Ok(String::new()) })),
+                on_device: Arc::new(|| Box::pin(async { Default::default() })),
+                secret: Arc::new(|_, _| Box::pin(async { Ok(None) })),
+                secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
+            };
+            let source = super::fresh_tokens(services).await;
+            assert!(matches!(
+                source(None).await,
+                speech_client::Renewal::Token(_)
+            ));
+            switched.store(true, Ordering::SeqCst);
+            assert!(matches!(
+                source(None).await,
+                speech_client::Renewal::Unavailable
+            ));
+            runtime.shutdown().await.unwrap();
+        });
     }
 }

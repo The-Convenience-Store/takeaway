@@ -431,7 +431,7 @@ impl ProductPane {
         let no_results = crate::i18n::t_resolved("No results found.", cx);
         let settings_nav_label = crate::i18n::t_resolved("Settings", cx);
         let header = div()
-            .h(px(48.))
+            .h(px(crate::zoom::TOP_BAR))
             .flex_shrink_0()
             .pt(crate::zoom::window_controls_top(cx))
             .pl(crate::zoom::window_controls_gutter(cx))

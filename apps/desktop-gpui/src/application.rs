@@ -7,6 +7,7 @@ pub mod lock;
 mod meeting_schedule;
 mod note_windows;
 mod notifications;
+mod recording_bar;
 mod release_notes;
 pub(crate) mod retry;
 mod startup;
@@ -554,9 +555,7 @@ impl ApplicationView {
                         let _ = this.update(cx, |this, cx| match result {
                             Ok(reports) => {
                                 for capture in reports {
-                                    if capture.result.is_err() {
-                                        this.offer_discard(capture, vault.clone(), cx);
-                                    }
+                                    this.recovered_at_startup(capture, vault.clone(), cx);
                                 }
                             }
                             Err(error) => {
@@ -769,42 +768,26 @@ impl ApplicationView {
         let update = services.capture.take_update();
         match update.phase {
             Phase::Loading | Phase::Listening | Phase::Finalizing => {
-                if self.capture_session.is_none()
-                    && let Some(session) = &update.session
-                {
+                if self.capture_session.is_none() && update.session.is_some() {
                     crate::telemetry::track(
                         "recording_started",
                         &[("provider", serde_json::json!(update.provider.as_ref()))],
                     );
-                    // A new run in the note is the user's own, not the one sleep ended.
-                    crate::meeting::upload::Uploads::global(cx)
-                        .update(cx, |uploads, _| uploads.forget_auto_notes(session));
                 }
+                retry::kick_if_replaced(&self.capture_session, &update.session, cx);
                 self.capture_session = update.session
             }
             Phase::Idle => {
                 if let Some(session) = self.capture_session.take() {
-                    retry::kick(cx);
+                    retry::kick("recording_ended", cx);
                     crate::telemetry::track("recording_completed", &[]);
                     lock::capture_ended(&session, cx);
                     crate::meeting::automation::capture_completed(cx);
                     if !self.closing && !self.shutdown_begun() {
-                        let auto_notes = crate::meeting::upload::Uploads::global(cx).update(
-                            cx,
-                            |uploads, cx| {
-                                uploads.capture_transcribed(session.clone(), cx);
-                                uploads.wants_auto_notes(&session)
-                            },
-                        );
-                        // Nobody chose to stop a recording sleep ended, so its clean notes
-                        // are not left waiting for a click. The mark stays for a retry when
-                        // the transcript is not in yet.
-                        if auto_notes {
-                            let runtime = self.runtime.clone();
-                            crate::workspace::SummaryJobs::global(cx).update(cx, |jobs, cx| {
-                                jobs.claim_auto_summary(runtime, session.clone(), cx)
-                            });
-                        }
+                        let runtime = self.runtime.clone();
+                        crate::workspace::SummaryJobs::global(cx).update(cx, |jobs, cx| {
+                            jobs.recording_stopped(runtime, session.clone(), cx)
+                        });
                     }
                     crate::product::local::webhooks::dispatch(
                         &self.runtime,
@@ -816,7 +799,7 @@ impl ApplicationView {
             }
             Phase::Failed => {
                 if let Some(session) = self.capture_session.take() {
-                    retry::kick(cx);
+                    retry::kick("recording_failed", cx);
                     crate::telemetry::track("recording_failed", &[]);
                     lock::capture_ended(&session, cx);
                     self.follow_account_gate(cx);
@@ -1195,14 +1178,15 @@ impl ApplicationView {
                     }
                 })
                 .detach();
+            let mut kicked_for = None;
             loop {
                 let current = accounts.borrow_and_update().clone();
                 if this
                     .update(cx, |this, cx| {
                         let viewer = current.user.as_ref().map(|user| user.id.clone());
                         // Signed in or the plan changed: audio waiting may go through now.
-                        if current.signed_in() {
-                            retry::kick(cx);
+                        if retry::standing_changed(&mut kicked_for, &current) {
+                            retry::kick("account_changed", cx);
                         }
                         crate::product::account::set(current, cx);
                         this.workspace
@@ -1508,29 +1492,6 @@ impl ApplicationView {
         self.editor = Some(editor);
         self.meeting_open = false;
         cx.notify();
-    }
-
-    pub(super) fn sync_floating_bar(&mut self, cx: &mut Context<Self>) {
-        let active_session = self
-            .meeting_host
-            .live()
-            .read(cx)
-            .current()
-            .filter(|live| live.mode == crate::meeting::live::SessionMode::Active)
-            .map(|live| &live.session);
-        if active_session != self.floating_pinned_session.as_ref() {
-            self.floating_pinned_session = None;
-        }
-        let enabled = self.notifications.floating_bar_enabled()
-            && (!self.main_window_active
-                || (active_session.is_some()
-                    && active_session == self.floating_pinned_session.as_ref()));
-        if let Err(error) = self
-            .meeting_host
-            .sync_floating(enabled, self.services.as_ref(), cx)
-        {
-            self.status(&error.to_string(), cx);
-        }
     }
 
     /// Live recording markers and the floating bar follow the live meeting.

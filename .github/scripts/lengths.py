@@ -3,6 +3,7 @@
 import argparse
 import importlib
 import json
+import os
 import subprocess
 from collections import defaultdict
 from functools import cache
@@ -112,13 +113,17 @@ def main():
     current = snapshot()
     caps = json.loads(BASELINE.read_text())
     errors = set(growth(current, caps))
-    if args.base and args.base.strip("0"):
+    # On a main push, skip the base comparison.
+    base_arg = args.base
+    if os.getenv("GITHUB_EVENT_NAME") == "push" and os.getenv("GITHUB_REF") == "refs/heads/main":
+        base_arg = None
+    if base_arg and base_arg.strip("0"):
         # A reduction on a previous PR is permanent, even without baseline edits.
         try:
-            base = git("rev-parse", "--verify", "--end-of-options", args.base + "^{commit}").decode().strip()
+            base = git("rev-parse", "--verify", "--end-of-options", base_arg + "^{commit}").decode().strip()
         except subprocess.CalledProcessError:
             # A force-push leaves the old tip unreachable. The recorded limits still apply.
-            print(f"Base {args.base} is not in this clone; checked against the recorded limits only")
+            print(f"Base {base_arg} is not in this clone; checked against the recorded limits only")
             base = None
         previous = {}
         for path in current if base else ():

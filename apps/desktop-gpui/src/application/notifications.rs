@@ -483,10 +483,10 @@ impl ApplicationView {
                 .timer(Duration::from_millis(500))
                 .await;
             loop {
-                if let Some(error) = watch
-                    .terminal_error()
-                    .or_else(|| watch.errors.try_recv().ok())
-                {
+                while let Ok(error) = watch.errors.try_recv() {
+                    let _ = this.update(cx, |this, cx| this.status(&error.to_string(), cx));
+                }
+                if let Some(error) = watch.terminal_error() {
                     let _ = this.update(cx, |this, cx| this.status(&error.to_string(), cx));
                     break;
                 }
@@ -525,11 +525,6 @@ impl ApplicationView {
                                             .get("floating_bar_enabled")
                                             .and_then(|setting| setting.value.as_bool())
                                             .unwrap_or(true),
-                                        cx,
-                                    );
-                                    workspace.set_transcription_provider(
-                                        choice(&snapshot, "current_stt_provider"),
-                                        choice(&snapshot, "current_stt_model"),
                                         cx,
                                     );
                                     workspace.set_llm_provider(

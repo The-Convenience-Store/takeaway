@@ -1,6 +1,7 @@
 //! The "Ask anything" chat: the floating button on the main surface, the floating and
 //! right-panel chat, and its history. Sending reuses the meeting AI services.
 
+mod access;
 pub mod assets;
 pub mod composer;
 pub mod markdown;
@@ -241,6 +242,7 @@ pub struct ChatView {
     _reviews: Task<()>,
     _subscription: Subscription,
     _account: Subscription,
+    _access: Subscription,
 }
 
 impl ChatView {
@@ -333,6 +335,7 @@ impl ChatView {
             _reviews: review_task,
             _subscription: subscription,
             _account: account,
+            _access: cx.observe_global::<crate::application::lock::AppLock>(Self::recheck_access),
         }
     }
 
@@ -432,6 +435,9 @@ impl ChatView {
             if let Some(session) = self.context.clone() {
                 self.spawn_context_sources(session, cx);
             }
+        }
+        if self.route != route {
+            self.recheck_access(cx);
         }
         self.route = route;
         self.set_mode(mode, cx);
@@ -919,7 +925,7 @@ impl ChatView {
                     .ok_or(ServiceError::Cancelled)?
                     .map_err(failure)??;
                 let mut messages = vec![system];
-                messages.extend(history);
+                access::extend(&mut messages, history, created, &runtime, &group).await?;
                 // Stop before the request exists never reaches the provider.
                 if cancel.is_cancelled() {
                     return Err(ServiceError::Cancelled);
@@ -2364,7 +2370,6 @@ mod tests {
         assert!(copied.contains("Table docs"), "{copied}");
         assert!(copied.contains("Modal cell"), "{copied}");
         assert!(!copied.contains("background link"), "{copied}");
-
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
@@ -2404,7 +2409,6 @@ mod tests {
             cx.notify();
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
-
         // Detach from the bottom anchor before positioning the first message's link directly
         // behind the chat toolbar above the scroll viewport.
         let scroll_center = chat.read_with(cx, |chat, _| chat.scroll.handle().bounds().center());
@@ -2414,7 +2418,6 @@ mod tests {
             ..Default::default()
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
-
         let shift_into_toolbar = chat.read_with(cx, |chat, _| {
             assert!(!chat.scroll.is_pinned());
             let painted = chat.markdown.selection.current_painted();
@@ -2441,7 +2444,6 @@ mod tests {
             cx.notify();
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
-
         let (hidden_link_pt, scroll_top) = chat.read_with(cx, |chat, _| {
             let painted = chat.markdown.selection.current_painted();
             let painted = painted.borrow();
@@ -2458,7 +2460,6 @@ mod tests {
             (pt, chat.scroll.handle().bounds().top())
         });
         assert!(hidden_link_pt.y > gpui::px(0.) && hidden_link_pt.y < scroll_top);
-
         cx.simulate_mouse_down(
             hidden_link_pt,
             gpui::MouseButton::Left,
@@ -2473,7 +2474,6 @@ mod tests {
             .advance_clock(crate::ui::selectable_text::platform_double_click_interval());
         cx.run_until_parked();
         assert_eq!(cx.opened_url(), None);
-
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }

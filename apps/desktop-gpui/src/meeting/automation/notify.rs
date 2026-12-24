@@ -150,6 +150,24 @@ pub fn mic_detected(
     notification
 }
 
+/// Said when a recording starts in a call whose chat Takeaway can't post in.
+pub const CHAT_NOTE_TITLE: &str = "Tell everyone you're recording";
+pub const CHAT_NOTE_BODY: &str = "Takeaway can't post the note in this meeting's chat.";
+
+pub fn chat_note_blocked(session: &SessionId) -> Notification {
+    let locale = crate::i18n::active_locale();
+    Notification::builder()
+        .key(format!("chat-note:{}", session.0))
+        .title(crate::i18n::t_static(locale, CHAT_NOTE_TITLE))
+        .message(crate::i18n::t_static(locale, CHAT_NOTE_BODY))
+        .timeout(BRIEF)
+        .source(NotificationSource::Session {
+            session_id: session.0.to_string(),
+        })
+        .action_label(crate::i18n::t_static(locale, "Open Takeaway"))
+        .build()
+}
+
 pub fn summary_ready(session: &SessionId, title: &str, nonce: &str) -> Notification {
     summary_ready_for_locale(session, title, nonce, crate::i18n::active_locale())
 }
@@ -396,6 +414,10 @@ pub fn respond(action: Action, context: &NotificationContext) -> (bool, Step) {
         return (true, Step::Resume(SessionId(session_id.as_str().into())));
     }
     match (action, context.action) {
+        // Only Yes records: a click on the "meeting detected" banner itself does nothing.
+        (Action::Confirm, _) if matches!(source, Some(NotificationSource::MicDetected { .. })) => {
+            (false, Step::Nothing)
+        }
         (Action::Accept | Action::Option(_), Some(chosen)) => {
             let step = match source {
                 Some(NotificationSource::CalendarEvent { event_id }) => match chosen {
@@ -621,6 +643,14 @@ mod tests {
         });
         assert_eq!(
             respond(Action::Confirm, &context("k", mic.clone(), None)),
+            (false, Step::Nothing)
+        );
+        assert_eq!(
+            respond(Action::Dismiss, &context("k", mic.clone(), None)),
+            (false, Step::Nothing)
+        );
+        assert_eq!(
+            respond(Action::Accept, &context("k", mic.clone(), None)),
             (
                 true,
                 Step::Listen {

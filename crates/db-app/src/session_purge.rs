@@ -34,6 +34,7 @@ pub async fn purge_local_session(
     // final transcript would leave the original words in this journal.
     sqlx::query("DELETE FROM transcript_live_state WHERE transcript_id IN (SELECT id FROM transcripts WHERE session_id=?)")
         .bind(id).execute(&mut **tx).await?;
+    crate::chat_purge::purge_from_chats(tx, id).await?;
     // Rows tied to the meeting by a key other than `session_id`. A meeting's chat group shares
     // the meeting's id.
     for statement in [
@@ -42,6 +43,10 @@ pub async fn purge_local_session(
         "DELETE FROM chat_messages WHERE chat_group_id=?",
         "DELETE FROM chat_groups WHERE id=?",
         "DELETE FROM local_recording_import_jobs WHERE meeting_id=?",
+        // A note's and its summaries' tasks carry no `session_id`; before the summaries go.
+        "DELETE FROM action_items WHERE source_type='session_raw_note' AND source_id=?",
+        "DELETE FROM action_items WHERE source_type='enhanced_note'
+          AND source_id IN (SELECT id FROM session_documents WHERE session_id=?)",
     ] {
         sqlx::query(statement).bind(id).execute(&mut **tx).await?;
     }
@@ -70,8 +75,10 @@ pub async fn purge_local_session(
         }
     }
     sqlx::query("DELETE FROM entity_mentions WHERE (source_type='session' AND source_id=?) OR (target_type='session' AND target_id=?)").bind(id).bind(id).execute(&mut **tx).await?;
-    sqlx::query("DELETE FROM app_settings WHERE id IN (?, ?)")
+    sqlx::query("DELETE FROM app_settings WHERE id IN (?, ?, ?)")
         .bind(format!("auto_enhance_pending:{id}"))
+        // Holds the notes' full text.
+        .bind(format!("partial_notes:{id}"))
         .bind(session_audio_retention_exempt_setting_id(id))
         .execute(&mut **tx)
         .await?;
@@ -80,4 +87,48 @@ pub async fn purge_local_session(
         .execute(&mut **tx)
         .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[tokio::test]
+    async fn tasks_copied_from_a_purged_note_go_with_it() {
+        let db = takeaway_db_core::Db::connect_memory_plain().await.unwrap();
+        crate::prepare_schema(&db).await.unwrap();
+        for sql in [
+            "INSERT INTO session_documents (id, session_id) VALUES ('d', 'gone')",
+            "INSERT INTO action_items (id, source_type, source_id) VALUES ('a', 'session_raw_note', 'gone'), ('b', 'enhanced_note', 'd'), ('c', 'session_raw_note', 'kept')",
+        ] {
+            sqlx::query(sql).execute(db.pool()).await.unwrap();
+        }
+        let mut tx = db.pool().begin().await.unwrap();
+        super::purge_local_session(&mut tx, "gone").await.unwrap();
+        tx.commit().await.unwrap();
+        let left: Vec<String> = sqlx::query_scalar("SELECT id FROM action_items")
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(left, ["c"]);
+    }
+
+    #[tokio::test]
+    async fn a_purged_meeting_leaves_no_copy_of_its_notes_in_settings() {
+        let db = takeaway_db_core::Db::connect_memory_plain().await.unwrap();
+        crate::prepare_schema(&db).await.unwrap();
+        sqlx::query(
+            "INSERT INTO app_settings (id, value_json) VALUES ('partial_notes:gone', '{}'), ('partial_notes:gone-too', '{}')",
+        )
+        .execute(db.pool())
+        .await
+        .unwrap();
+        let mut tx = db.pool().begin().await.unwrap();
+        super::purge_local_session(&mut tx, "gone").await.unwrap();
+        tx.commit().await.unwrap();
+        let left: Vec<String> =
+            sqlx::query_scalar("SELECT id FROM app_settings WHERE id LIKE 'partial_notes:%'")
+                .fetch_all(db.pool())
+                .await
+                .unwrap();
+        assert_eq!(left, ["partial_notes:gone-too"]);
+    }
 }

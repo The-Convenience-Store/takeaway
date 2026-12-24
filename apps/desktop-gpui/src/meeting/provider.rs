@@ -35,7 +35,13 @@ pub(crate) fn is_local_provider(provider: &str, base_url: &str) -> bool {
 }
 
 fn request_timeout(provider: &str, base_url: &str) -> Duration {
-    if is_local_provider(provider, base_url) {
+    // A Takeaway server someone runs themselves may sit in front of their own slow model.
+    let own_server = provider == "takeaway"
+        && !reqwest::Url::parse(base_url.trim()).is_ok_and(|url| {
+            url.host_str()
+                .is_some_and(|host| host.ends_with("theconveniencestore.ai"))
+        });
+    if own_server || is_local_provider(provider, base_url) {
         LOCAL_TIMEOUT
     } else {
         CLOUD_TIMEOUT
@@ -435,13 +441,14 @@ impl Decoder {
                                     append(&mut item.input, &tool["function"]["arguments"]);
                                 }
                             }
-                            if matches!(
-                                choice["finish_reason"].as_str(),
-                                Some("length" | "content_filter")
-                            ) {
-                                return Err(failure(
-                                    "Provider stopped before completing its response.",
-                                ));
+                            match choice["finish_reason"].as_str() {
+                                Some("length") => events.push(ProviderEvent::CutOff),
+                                Some("content_filter") => {
+                                    return Err(failure(
+                                        "Provider stopped before completing its response.",
+                                    ));
+                                }
+                                _ => {}
                             }
                         }
                     }
@@ -470,7 +477,7 @@ impl Decoder {
                             }
                         }
                         Some("message_delta") if value["delta"]["stop_reason"] == "max_tokens" => {
-                            return Err(failure("Provider response exceeded its output limit."));
+                            events.push(ProviderEvent::CutOff);
                         }
                         Some("message_stop") => self.finish(&mut events)?,
                         _ => {}
@@ -1028,6 +1035,22 @@ mod tests {
     }
 
     #[test]
+    fn a_reply_cut_at_its_limit_still_finishes_and_says_so() {
+        let mut decoder = Decoder::new(Protocol::Anthropic);
+        let events = decoder
+            .push(
+                concat!(
+                    "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}\n\n",
+                    "data: {\"type\":\"message_stop\"}\n\n"
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+        assert!(matches!(events[..], [ProviderEvent::CutOff]));
+        assert!(decoder.finished);
+    }
+
+    #[test]
     fn fragmented_unicode_and_tool_arguments_survive_stream_boundaries() {
         let mut decoder = Decoder::new(Protocol::OpenAi);
         let payload = concat!(
@@ -1438,6 +1461,12 @@ mod tests {
             ("anthropic", "https://api.anthropic.com/v1", CLOUD_TIMEOUT),
             ("openrouter", "https://openrouter.ai/api/v1", CLOUD_TIMEOUT),
             ("custom", "https://api.example.com/v1", CLOUD_TIMEOUT),
+            (
+                "takeaway",
+                "https://takeaway.theconveniencestore.ai",
+                CLOUD_TIMEOUT,
+            ),
+            ("takeaway", "https://takeaway.example.com", LOCAL_TIMEOUT),
         ] {
             assert_eq!(
                 connection(provider, base_url),
@@ -1562,7 +1591,7 @@ mod tests {
             match event.unwrap() {
                 ProviderEvent::Reasoning(chunk) => reasoning.push_str(&chunk),
                 ProviderEvent::Text(chunk) => text.push_str(&chunk),
-                ProviderEvent::Tool { .. } => panic!("unexpected tool event"),
+                ProviderEvent::Tool { .. } | ProviderEvent::CutOff => panic!("unexpected event"),
             }
         }
         assert_eq!(reasoning, "Thinking step 1. Step 2. Step 3.");

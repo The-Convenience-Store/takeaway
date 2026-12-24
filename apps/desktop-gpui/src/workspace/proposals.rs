@@ -243,7 +243,7 @@ async fn save(runtime: &RuntimeHandle, proposal: &Proposal) -> Result<()> {
     }
     let body: Arc<str> = document.to_string().into();
     let saved = runtime
-        .save_document(SaveDocument {
+        .replace_document(SaveDocument {
             base,
             body: body.clone(),
         })?
@@ -981,6 +981,105 @@ mod tests {
             let date = completed_at(&runtime, &riya).await;
             assert_eq!(date.is_string(), ticked == "x", "{round}: {date}");
         }
+        runtime.shutdown().await.unwrap();
+    }
+
+    /// Writes within ten minutes add no version on their own, so an AI write has to keep
+    /// what it replaces.
+    #[tokio::test]
+    async fn an_ai_write_keeps_the_text_it_replaces_even_minutes_after_the_last_version() {
+        let (runtime, _directory) = start("kept-version").await;
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('s', 'Sync')",
+        )
+        .await;
+        sql(&runtime, r#"INSERT INTO session_documents (id, session_id, kind, title, body, updated_at) VALUES ('d', 's', 'summary', 'Summary', '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"First draft"}]}]}', '2026-11-01T00:00:00.000Z')"#).await;
+        // The person's first correction stores the AI original; the second stores nothing.
+        sql(&runtime, r#"UPDATE session_documents SET body = '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Fix one"}]}]}' WHERE id = 'd'"#).await;
+        sql(&runtime, r#"UPDATE session_documents SET body = '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Fix two"}]}]}' WHERE id = 'd'"#).await;
+        let kept = |text: &'static str| {
+            let runtime = runtime.clone();
+            async move {
+                rows(
+                    &runtime,
+                    "SELECT body FROM session_document_versions WHERE document_id = 'd'".into(),
+                    vec![],
+                )
+                .await
+                .unwrap()
+                .iter()
+                .any(|row| row["body"].as_str().unwrap().contains(text))
+            }
+        };
+
+        let base = summary_base(&runtime, "s", "d").await;
+        crate::meeting::ai::save_summary(&runtime, base, "Regenerated")
+            .await
+            .unwrap();
+        assert!(kept("Fix two").await, "regenerate lost the corrected text");
+
+        persist_chat(
+            &runtime,
+            NewProposal {
+                id: "p".into(),
+                session_id: "s".into(),
+                kind: SUMMARY,
+                target_id: "d".into(),
+                current: "Regenerated".into(),
+                proposed: "Tidied by chat".into(),
+            },
+        )
+        .await
+        .unwrap();
+        apply(&runtime, "p".into()).await.unwrap();
+        assert!(kept("Regenerated").await, "apply lost the replaced text");
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_ai_write_adds_nothing_when_it_fails_and_keeps_at_most_fifty() {
+        let (runtime, _directory) = start("kept-cap").await;
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('s', 'Sync')",
+        )
+        .await;
+        sql(&runtime, r#"INSERT INTO session_documents (id, session_id, kind, title, body, updated_at) VALUES ('d', 's', 'summary', 'Summary', '{"type":"doc","content":[{"type":"paragraph"}]}', '2026-11-01T00:00:00.000Z')"#).await;
+        sql(&runtime, "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 50) INSERT INTO session_document_versions (id, document_id, session_id, body_format, body, source, created_at) SELECT 'v' || i, 'd', 's', 'prosemirror_json', 'old ' || i, 'local', '2026-01-01T00:00:00.000Z' FROM n").await;
+        let count = || async {
+            rows(
+                &runtime,
+                "SELECT id FROM session_document_versions".into(),
+                vec![],
+            )
+            .await
+            .unwrap()
+            .len()
+        };
+        let stale = summary_base(&runtime, "s", "d").await;
+        sql(
+            &runtime,
+            "UPDATE session_documents SET updated_at = '2026-11-02T00:00:00.000Z'",
+        )
+        .await;
+        sql(
+            &runtime,
+            "DELETE FROM session_document_versions WHERE id = 'v1'",
+        )
+        .await;
+        assert!(
+            crate::meeting::ai::save_summary(&runtime, stale, "Lost race")
+                .await
+                .is_err()
+        );
+        assert_eq!(count().await, 49, "a refused write kept a copy");
+        sql(&runtime, "INSERT INTO session_document_versions (id, document_id, session_id, body_format, body, source, created_at) VALUES ('v1', 'd', 's', 'prosemirror_json', 'old 1', 'local', '2026-01-01T00:00:00.000Z')").await;
+        let base = summary_base(&runtime, "s", "d").await;
+        crate::meeting::ai::save_summary(&runtime, base, "Regenerated")
+            .await
+            .unwrap();
+        assert_eq!(count().await, 50);
         runtime.shutdown().await.unwrap();
     }
 }

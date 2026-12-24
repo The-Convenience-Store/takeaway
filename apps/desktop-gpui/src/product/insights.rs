@@ -53,6 +53,7 @@ const ACTIVITY_SQL: &str = "
   WHERE session.deleted_at IS NULL
     AND transcript.deleted_at IS NULL
     AND COALESCE(session.owner_user_id, '') IN (?, '', '00000000-0000-0000-0000-000000000000')
+    AND (session.locked = 0 OR session.id IN (SELECT value FROM json_each(?)))
     AND octet_length(transcript.words_json) > 2
     AND json_valid(transcript.words_json)
     AND json_type(transcript.words_json) = 'array'
@@ -343,7 +344,10 @@ impl InsightsView {
             .read(self.cancel.clone(), move |services| async move {
                 services
                     .executor
-                    .execute(ACTIVITY_SQL.into(), vec![json!(user)])
+                    .execute(
+                        ACTIVITY_SQL.into(),
+                        vec![json!(user), crate::meeting::access::param()],
+                    )
                     .await
                     .map_err(|error| ServiceError::Failed(error.to_string().into()))
             });
@@ -1239,6 +1243,7 @@ mod tests {
     ELSE '[]' END) AS word
   WHERE session.deleted_at IS NULL AND transcript.deleted_at IS NULL
     AND COALESCE(session.owner_user_id, '') IN (?, '', '00000000-0000-0000-0000-000000000000')
+    AND (session.locked = 0 OR session.id IN (SELECT value FROM json_each(?)))
     AND CASE WHEN word.type = 'object'
       THEN LENGTH(TRIM(COALESCE(json_extract(word.value, '$.text'), ''))) > 0 ELSE 0 END
   GROUP BY transcript.id";
@@ -1300,6 +1305,7 @@ mod tests {
                     "SELECT session_id, duration_ms FROM ({sql})"
                 )))
                 .bind("")
+                .bind("[]")
                 .fetch_all(&pool)
                 .await
                 .unwrap();
@@ -1320,6 +1326,43 @@ mod tests {
             ]
             .map(|(id, ms)| (id.to_string(), ms))
         );
+    }
+
+    /// A locked note's transcript never counts, unless this session revealed it.
+    #[tokio::test]
+    async fn locked_notes_are_left_out_of_activity_until_revealed() {
+        let db = takeaway_db_core::Db::connect_memory_plain().await.unwrap();
+        takeaway_db_app::prepare_schema(&db).await.unwrap();
+        sqlx::query(
+            "INSERT INTO sessions (id, title, locked) VALUES ('locked', '', 1), ('open', '', 0)",
+        )
+        .execute(db.pool())
+        .await
+        .unwrap();
+        for id in ["locked", "open"] {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "INSERT INTO transcripts (id, session_id, words_json) VALUES ('t-{id}', '{id}', '[{{\"text\":\"hi\",\"start_ms\":0,\"end_ms\":700}}]')"
+            )))
+            .execute(db.pool())
+            .await
+            .unwrap();
+        }
+        let ids = |access: &'static str| {
+            let pool = db.pool().clone();
+            async move {
+                let rows: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                    "SELECT session_id FROM ({ACTIVITY_SQL}) ORDER BY session_id"
+                )))
+                .bind("")
+                .bind(access)
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+                rows
+            }
+        };
+        assert_eq!(ids("[]").await, ["open"]);
+        assert_eq!(ids("[\"locked\"]").await, ["locked", "open"]);
     }
 
     #[test]

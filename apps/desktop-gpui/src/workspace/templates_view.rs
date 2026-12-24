@@ -1047,7 +1047,7 @@ impl TemplatesView {
             .flex_col()
             .child(
                 div()
-                    .h(px(48.))
+                    .h(px(crate::zoom::TOP_BAR))
                     .flex_shrink_0()
                     .flex()
                     .items_center()
@@ -1700,7 +1700,7 @@ impl TemplatesView {
             .flex_col()
             .child(
                 div()
-                    .h(px(48.))
+                    .h(px(crate::zoom::TOP_BAR))
                     .flex_shrink_0()
                     .flex()
                     .items_center()

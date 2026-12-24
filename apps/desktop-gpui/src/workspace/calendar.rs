@@ -35,7 +35,6 @@ use crate::ui::theme::{Theme, radius, theme};
 const COMPACT_PAST_DAYS: u64 = 42;
 const COMPACT_FUTURE_DAYS: u64 = 42;
 const MAX_ITEMS: usize = 1000;
-const HEADER_HEIGHT: f32 = 48.;
 const WEEKDAY_HEIGHT: f32 = 33.;
 // Cell border (1) + vertical padding (2 × 6) + day badge (28) + its bottom margin (4).
 const CELL_CHROME: f32 = 45.;
@@ -2457,7 +2456,7 @@ impl CalendarView {
         };
         let divider = || div().w(px(1.)).h_full().bg(colors.accent);
         div()
-            .h(px(HEADER_HEIGHT))
+            .h(px(crate::zoom::TOP_BAR))
             .flex_shrink_0()
             .flex()
             .items_center()

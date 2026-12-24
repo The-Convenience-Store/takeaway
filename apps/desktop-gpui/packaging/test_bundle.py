@@ -252,12 +252,12 @@ class ReleaseGateTests(unittest.TestCase):
 class OversizedDmgStopsPublishingTests(unittest.TestCase):
     """An oversized DMG must stop both publishers before anything is uploaded (the CI push run no longer builds one)."""
 
-    def test_production_upload_stops_on_an_oversized_dmg_before_any_upload(self):
+    def assert_upload_stops_on_an_oversized_dmg(self, channel, dmg_name):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             packaging = root / "apps/desktop-gpui/packaging"
             packaging.mkdir(parents=True)
-            for name in ("publish-production.sh", "release_checks.py"):
+            for name in (f"publish-{channel}.sh", "release_checks.py"):
                 shutil.copy(Path(__file__).parent / name, packaging / name)
             cache = root / "cache"
             bundle = root / "apps/desktop-gpui/target/packaging.noindex/aarch64-apple-darwin/release/bundle"
@@ -266,7 +266,8 @@ class OversizedDmgStopsPublishingTests(unittest.TestCase):
             cache.mkdir()
             (cache / "version").write_text("9.9.9")
             (bundle / "update/latest.json").write_text("{}")
-            with (bundle / "dmg/Takeaway_9.9.9_aarch64.dmg").open("wb") as f:
+            (bundle / "update/Takeaway-Staging.app.tar.zst").touch()
+            with (bundle / "dmg" / dmg_name).open("wb") as f:
                 f.truncate(release_checks.MAX_DMG_BYTES + 1)
             # Anything that would upload or sign is a stub that records its call.
             stubs = root / "stubs"
@@ -276,20 +277,56 @@ class OversizedDmgStopsPublishingTests(unittest.TestCase):
                 (stubs / tool).write_text(f'#!/bin/sh\necho "{tool} $@" >> "{log}"\n')
                 (stubs / tool).chmod(0o755)
             result = subprocess.run(
-                ["zsh", str(packaging / "publish-production.sh"), "upload"],
-                env={**os.environ, "PATH": f"{stubs}:{os.environ['PATH']}", "TAKEAWAY_PRODUCTION_CACHE": str(cache),
-                     "PRODUCTION_BUCKET": "bucket", "PRODUCTION_DOWNLOADS": "https://example.invalid"},
+                ["zsh", str(packaging / f"publish-{channel}.sh"), "upload"],
+                env={**os.environ, "PATH": f"{stubs}:{os.environ['PATH']}", f"TAKEAWAY_{channel.upper()}_CACHE": str(cache),
+                     f"{channel.upper()}_BUCKET": "bucket", f"{channel.upper()}_DOWNLOADS": "https://example.invalid"},
                 capture_output=True, text=True,
             )
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("oversized", result.stdout + result.stderr)
             self.assertFalse(log.exists(), "nothing may be signed-checked or uploaded: " + (log.read_text() if log.exists() else ""))
 
-    def test_staging_checks_the_size_before_the_first_upload(self):
-        script = (Path(__file__).parent / "publish-staging.sh").read_text()
-        size = script.index('release_checks.py" size')
-        for upload in ("upload-models.sh", 'put "releases/', "put Takeaway-Staging.dmg", "put latest.json"):
-            self.assertLess(size, script.index(upload), upload)
+    def test_production_upload_stops_on_an_oversized_dmg_before_any_upload(self):
+        self.assert_upload_stops_on_an_oversized_dmg("production", "Takeaway_9.9.9_aarch64.dmg")
+
+    def test_staging_upload_stops_on_an_oversized_dmg_before_any_upload(self):
+        self.assert_upload_stops_on_an_oversized_dmg("staging", "Takeaway Staging_9.9.9_aarch64.dmg")
+
+
+class BuildStageSecretTests(unittest.TestCase):
+    def test_no_secret_reaches_the_build_tools_of_either_channel(self):
+        secrets = ("APPLE_ID", "APPLE_PASSWORD", "UPDATER_SIGNING_PRIVATE_KEY",
+                   "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID")
+        for channel in ("staging", "production"):
+            with self.subTest(channel), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                packaging = root / "apps/desktop-gpui/packaging"
+                packaging.mkdir(parents=True)
+                script = f"publish-{channel}.sh"
+                shutil.copy(Path(__file__).parent / script, packaging / script)
+                stubs = root / "stubs"
+                stubs.mkdir()
+                log = root / "calls.log"
+                # cargo records the secrets it can see, then fails, which ends the stage there.
+                seen = " ".join(f"${{{name}+{name}}}" for name in secrets)
+                for tool, body in (
+                    ("curl", 'case "$*" in *-sSI*) printf 404;; *%{http_code}*) printf \'\\n404\';; *) echo \'{"version":"1.0.0"}\';; esac'),
+                    ("cargo", f'echo "cargo {seen}" >> "{log}"; exit 1'),
+                ):
+                    (stubs / tool).write_text(f"#!/bin/sh\n{body}\n")
+                    (stubs / tool).chmod(0o755)
+                result = subprocess.run(
+                    ["zsh", str(packaging / script), "build"],
+                    env={**os.environ, **{name: "dummy" for name in secrets},
+                         "PATH": f"{stubs}:{os.environ['PATH']}", "APP_VERSION": "9.9.9",
+                         f"TAKEAWAY_{channel.upper()}_CACHE": str(root / "cache"),
+                         f"{channel.upper()}_DOWNLOADS": "https://example.invalid",
+                         "TAKEAWAY_ISSUER_URL": "https://example.invalid", "TAKEAWAY_API_URL": "https://example.invalid",
+                         "POSTHOG_API_KEY": "phc_dummy", "GITHUB_OUTPUT": ""},
+                    capture_output=True, text=True,
+                )
+                self.assertTrue(log.exists(), result.stdout + result.stderr)
+                self.assertEqual(log.read_text().split(), ["cargo"])
 
 
 class VersionedFeedTests(unittest.TestCase):

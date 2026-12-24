@@ -205,7 +205,9 @@ async fn provider_fixture() -> NetworkFixture {
     });
     NetworkFixture { url, task }
 }
-
+mod account_audio;
+mod long_meeting;
+mod stop_path;
 #[tokio::test]
 async fn canonical_provider_settings_cloud_admission_and_local_paths() {
     let fixture = Fixture::new().await;
@@ -948,6 +950,7 @@ async fn retrying_capture_prepare_replaces_the_lifecycle_marker() {
         memo: String::new(),
         created_at: None,
         owner_user_id: String::new(),
+        account_id: String::new(),
         retained: true,
         exact_chunk_stamp: true,
         allow_pre_start: false,
@@ -1055,6 +1058,7 @@ async fn retrying_after_a_backward_clock_keeps_the_earlier_pending_target() {
         memo: String::new(),
         created_at: None,
         owner_user_id: String::new(),
+        account_id: String::new(),
         retained: true,
         exact_chunk_stamp: true,
         allow_pre_start: false,
@@ -1286,6 +1290,7 @@ async fn backdated_retry_keeps_earlier_chunk_with_distinct_recorder_timestamp() 
         memo: String::new(),
         created_at: None,
         owner_user_id: String::new(),
+        account_id: String::new(),
         retained: true,
         exact_chunk_stamp: true,
         allow_pre_start: false,
@@ -1298,6 +1303,7 @@ async fn backdated_retry_keeps_earlier_chunk_with_distinct_recorder_timestamp() 
         memo: String::new(),
         created_at: None,
         owner_user_id: String::new(),
+        account_id: String::new(),
         retained: true,
         exact_chunk_stamp: false,
         allow_pre_start: true,
@@ -1337,6 +1343,7 @@ async fn release_attempt_chunks_releases_current_past_a_full_page_of_inherited()
         memo: String::new(),
         created_at: None,
         owner_user_id: String::new(),
+        account_id: String::new(),
         retained: true,
         exact_chunk_stamp: true,
         allow_pre_start: false,
@@ -1349,6 +1356,7 @@ async fn release_attempt_chunks_releases_current_past_a_full_page_of_inherited()
         memo: String::new(),
         created_at: None,
         owner_user_id: String::new(),
+        account_id: String::new(),
         retained: true,
         exact_chunk_stamp: false,
         allow_pre_start: true,
@@ -1810,6 +1818,7 @@ async fn same_millisecond_retry_assigns_distinct_chunk_stamp_and_preserves_earli
         memo: String::new(),
         created_at: None,
         owner_user_id: String::new(),
+        account_id: String::new(),
         retained: true,
         exact_chunk_stamp: true,
         allow_pre_start: false,
@@ -3989,10 +3998,7 @@ fn transcription_retries_back_off_and_wait_as_long_as_the_service_asks() {
         message: "any words at all".into(),
     };
     use desktop_runtime::TranscriptionErrorKind as Kind;
-    assert_eq!(
-        backoff.after(Some(&typed(Kind::ProviderDown))).as_secs(),
-        60
-    );
+    assert_eq!(backoff.after(Some(&typed(Kind::RateLimited))).as_secs(), 60);
     let until_midnight = backoff.after(Some(&typed(Kind::Paused))).as_secs();
     assert!((1..=86_400).contains(&until_midnight));
 }
@@ -4006,10 +4012,16 @@ fn retries_are_decided_by_kind_whatever_the_words_say() {
     };
     // Words that once meant "stop" don't, and new words for a refusal still do.
     assert!(!super::recovery::is_refusal(&typed(
-        Kind::ProviderDown,
+        Kind::Other,
         "status: 402 paused limit_reached"
     )));
-    for kind in [Kind::SignedOut, Kind::OutOfHours, Kind::Paused] {
+    for kind in [
+        Kind::SignedOut,
+        Kind::OutOfHours,
+        Kind::Paused,
+        Kind::ProviderDown,
+        Kind::RateLimited,
+    ] {
         assert!(super::recovery::is_refusal(&typed(
             kind,
             "Reworded entirely."
@@ -4382,8 +4394,8 @@ async fn startup_recovery_skips_a_busy_note_and_stops_a_note_whose_every_chunk_f
     assert!(reports[0].result.is_err());
     assert_eq!(
         attempts.load(std::sync::atomic::Ordering::SeqCst),
-        3,
-        "an error that fails every chunk stops the note's loop"
+        5,
+        "two go up together, then three in a row stop the note's loop"
     );
     assert!((0..6).all(|minute| path(minute * 1_000).exists()));
     fixture.close().await;
@@ -7972,6 +7984,7 @@ fn resolve_chunk_target_prefers_started_capture_before_tolerance() {
         memo: String::new(),
         created_at: None,
         owner_user_id: String::new(),
+        account_id: String::new(),
         retained: true,
         exact_chunk_stamp: true,
         allow_pre_start: false,
@@ -7985,6 +7998,7 @@ fn resolve_chunk_target_prefers_started_capture_before_tolerance() {
             memo: String::new(),
             created_at: None,
             owner_user_id: String::new(),
+            account_id: String::new(),
             retained: true,
             exact_chunk_stamp: false,
             allow_pre_start: true,
@@ -7997,6 +8011,7 @@ fn resolve_chunk_target_prefers_started_capture_before_tolerance() {
             memo: String::new(),
             created_at: None,
             owner_user_id: String::new(),
+            account_id: String::new(),
             retained: true,
             exact_chunk_stamp: false,
             allow_pre_start: true,
@@ -8023,6 +8038,7 @@ fn resolve_chunk_target_prefers_started_capture_before_tolerance() {
         memo: String::new(),
         created_at: None,
         owner_user_id: String::new(),
+        account_id: String::new(),
         retained: true,
         exact_chunk_stamp: true,
         allow_pre_start: false,
@@ -8050,6 +8066,7 @@ fn resolve_chunk_target_prefers_started_capture_before_tolerance() {
         memo: String::new(),
         created_at: None,
         owner_user_id: String::new(),
+        account_id: String::new(),
         retained: true,
         exact_chunk_stamp: false,
         allow_pre_start: false,
@@ -8285,52 +8302,5 @@ async fn a_delete_whose_calendar_update_fails_still_reports_success() {
     .receive()
     .await;
     assert!(matches!(deleted, Ok(Some(_))), "{deleted:?}");
-    fixture.close().await;
-}
-
-#[tokio::test]
-async fn an_upload_asks_to_leave_paused_time_out_only_when_the_note_recorded_a_pause() {
-    let fixture = Fixture::new().await;
-    let server = provider_fixture().await;
-    fixture
-        .setting("current_stt_provider", json!("deepgram"))
-        .await;
-    fixture.setting("current_stt_model", json!("nova-3")).await;
-    fixture
-        .setting("ai_provider:stt:deepgram", json!({"base_url": server.url}))
-        .await;
-    let services = fixture.providers(&server.url);
-    let path = fixture.directory.join("upload.wav");
-    let warn: super::upload::Warn = Arc::new(|_| {});
-    let trims = |services: &super::config::ProviderServices| {
-        let session = fixture.session.clone();
-        let path = path.clone();
-        let warn = warn.clone();
-        let services = services.clone();
-        async move {
-            super::upload::upload_params(&services, &session, &path, &warn)
-                .await
-                .unwrap()
-                .0
-                .trim_pauses
-        }
-    };
-
-    assert!(!trims(&services).await, "no gaps recorded");
-    for key in ["pause_gaps", "sleep_gaps"] {
-        fixture
-            .sql(
-                "UPDATE sessions SET metadata_json = ? WHERE id = ?",
-                vec![
-                    json!(
-                        json!({key: [{"from":"2026-12-16T18:50:00Z","to":"2026-12-16T18:53:00Z"}]})
-                            .to_string()
-                    ),
-                    json!(fixture.session),
-                ],
-            )
-            .await;
-        assert!(trims(&services).await, "{key} recorded");
-    }
     fixture.close().await;
 }

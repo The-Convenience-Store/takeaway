@@ -1,15 +1,12 @@
 //! Renders the app's main screens to PNGs, without opening a window, for side-by-side
-//! comparison. The seeded library is copied next to the screenshots so other renderers can
-//! use the same data.
+//! comparison. The seeded library is copied beside them for other renderers.
 //!
 //! TAKEAWAY_SCREENS_DIR=/tmp/screens cargo test --test screens
 //!
 //! Set TAKEAWAY_SCREENS_DARK=1 as well to render the Night theme.
-//!
 //! Seed data is every `tests/screens/*.sql`, applied in name order.
 //!
-//! Without TAKEAWAY_SCREENS_DIR it does nothing, so `cargo test` and CI skip it. It runs as a
-//! plain `main` because the macOS platform must be created on the main thread.
+//! Without TAKEAWAY_SCREENS_DIR it does nothing. A plain `main`: macOS needs the main thread.
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
@@ -32,6 +29,8 @@ use gpui::{
     ScrollSource, TouchPhase, WindowHandle, point, px, size,
 };
 
+#[path = "screens/coming.rs"]
+mod coming;
 const WINDOW: (f32, f32) = (1080., 720.);
 
 fn main() {
@@ -106,6 +105,9 @@ fn main() {
     });
     seed(&runtime, &out);
     settle(&mut cx);
+    if coming::only_one_scene(&mut cx, window, &runtime, &out) {
+        return;
+    }
     if std::env::var("TAKEAWAY_SCREENS_ONLY").as_deref() == Ok("chat-edits") {
         chat_edits(&mut cx, window, &runtime, &out);
         return;
@@ -202,7 +204,6 @@ fn main() {
     }
 
     capture(&mut cx, window, &out, "main");
-    // The open-note dialog before any note was opened: fresh, filtered, and without a match.
     type_text(&mut cx, window, &["cmd-k"]);
     capture(&mut cx, window, &out, "search");
     type_text(&mut cx, window, &["s", "y", "n", "c"]);
@@ -210,7 +211,6 @@ fn main() {
     type_text(&mut cx, window, &["x"]);
     capture(&mut cx, window, &out, "search-none");
     type_text(&mut cx, window, &["escape"]);
-    // Home's sort menu and its Grouping submenu, by window position, then the sidebar toggle.
     let (x, y) = HOME_SORT;
     click(&mut cx, window, x, y);
     pointer(&mut cx, window, x + 82., y + 44.);
@@ -252,7 +252,6 @@ fn main() {
         chat.event(ChatEvent::Close, window, cx)
     });
     chat_composer(&mut cx, window, &runtime, &out);
-    // The note's more button and its tabs, by window position.
     open(&mut cx, window, Route::Session(SessionId("s-sync".into())));
     click(&mut cx, window, NOTE_MORE.0, NOTE_MORE.1);
     capture(&mut cx, window, &out, "note-menu");
@@ -1417,7 +1416,7 @@ fn calendar_cell(day: chrono::NaiveDate) -> Option<(f32, f32)> {
 }
 
 const CALENDAR_LEFT: f32 = 249.;
-const CALENDAR_TOP: f32 = 81.;
+const CALENDAR_TOP: f32 = 89.;
 
 /// Where an anchored popover of `size` lands for a chip whose top-left is `chip`: below it,
 /// moved back inside the window's 16px margin.
@@ -1566,7 +1565,7 @@ fn settings_narrow(
     capture(cx, window, out, "narrow-settings-developers");
     resize(cx, WINDOW.0);
     // Reopens the sidebar the narrow window collapsed.
-    click(cx, window, 94., 23.);
+    click(cx, window, 94., 28.);
 }
 
 /// The memo's templates in a narrow window: short titles still show in full, and a long one
@@ -1600,7 +1599,7 @@ fn memo_templates_narrow(
     );
     resize(cx, WINDOW.0);
     // Reopens the sidebar the narrow window collapsed.
-    click(cx, window, 94., 23.);
+    click(cx, window, 94., 28.);
 }
 
 /// The note header's folder picker, Meeting info, Export modal and the summary tab's menu.
@@ -1773,7 +1772,7 @@ fn account_states(
         }),
     });
     used_up.user.as_mut().unwrap().id = "2b8e4c1d-6f7a-4b9c-8d0e-1f2a3b4c5d6e".into();
-    click(cx, window, 94., 23.);
+    click(cx, window, 94., 28.);
     open(cx, window, Route::Empty);
     cx.update(|cx| account::set(used_up, cx));
     settle(cx);
@@ -2050,6 +2049,7 @@ fn transcript_files(
     capture(cx, window, out, "transcript-selection");
     type_text(cx, window, &["escape"]);
     click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
+    coming::capture_rest(cx, window, profile, out);
 }
 
 type Pending = futures::future::BoxFuture<'static, desktop_runtime::Result<Transcription>>;
@@ -2919,7 +2919,7 @@ fn open(cx: &mut HeadlessAppContext, window: WindowHandle<ApplicationView>, rout
             .unwrap()
     });
     if matches!(current, Route::Settings(_)) && !matches!(route, Route::Settings(_)) {
-        click(cx, window, 94., 23.);
+        click(cx, window, 94., 28.);
     }
     cx.update(|cx| {
         window

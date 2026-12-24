@@ -120,17 +120,6 @@ impl WorkspaceView {
             .update(cx, |note, cx| note.set_floating_bar_enabled(enabled, cx));
     }
 
-    pub fn set_transcription_provider(
-        &mut self,
-        provider: &str,
-        model: &str,
-        cx: &mut Context<Self>,
-    ) {
-        let hosted = crate::meeting::config::hosted_stt(provider, model);
-        self.note
-            .update(cx, |note, cx| note.set_hosted_transcription(hosted, cx));
-    }
-
     pub fn set_llm_provider(&mut self, provider: &str, model: &str, cx: &mut Context<Self>) {
         self.chat
             .update(cx, |chat, cx| chat.set_llm_preference(provider, model, cx));
@@ -283,7 +272,7 @@ impl WorkspaceView {
                 }
                 cx.notify();
             }
-            NoteEvent::RenameFailed => this.pending = None,
+            NoteEvent::RenameFailed => (this.pending, this.auto_start) = (None, None),
             NoteEvent::Request(request) => this.handle_note(request, cx),
             NoteEvent::OpenTemplates => this.navigate(Navigate::Open(Route::Templates, false), cx),
             NoteEvent::Open(route) => this.open_route(route.clone(), true, cx),
@@ -292,7 +281,7 @@ impl WorkspaceView {
                 this.navigate(Navigate::Open(Route::Edit(id.clone()), true), cx)
             }
             NoteEvent::Failed => {
-                this.pending = None;
+                (this.pending, this.auto_start) = (None, None);
                 this.set_status(
                     "Could not open the destination. The current tab is unchanged.".into(),
                     cx,
@@ -639,7 +628,7 @@ impl WorkspaceView {
 
     pub fn set_session_dirty(&mut self, id: SessionId, dirty: bool, cx: &mut Context<Self>) {
         if dirty && self.pending.is_some() {
-            self.pending = None;
+            (self.pending, self.auto_start) = (None, None);
             self.note.update(cx, |note, _| note.cancel_open());
             self.set_status(
                 "Navigation was cancelled to preserve newer edits.".into(),
@@ -866,11 +855,15 @@ impl WorkspaceView {
             return;
         }
         if !self.can_navigate(cx) {
+            self.auto_start = None;
             return;
         }
         let Some(route) = self.destination(&intent) else {
             return;
         };
+        // A "Start now" is only for the note being opened for it.
+        self.auto_start
+            .take_if(|id| route != Route::Session(id.clone()));
         self.note.update(cx, |note, _| note.cancel_open());
         if matches!(&route, Route::Session(_))
             && self
@@ -1482,6 +1475,51 @@ mod tests {
                 workspace.finish_reload(Err(desktop_runtime::ServiceError::Closed), cx);
                 assert!(workspace.show_first_use(cx));
             });
+        });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// An intent left armed started the microphone when the note was later opened to read.
+    #[gpui::test]
+    fn an_abandoned_start_is_forgotten(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        let lane = LaneContext {
+            runtime: runtime.clone(),
+        };
+        let cx = cx.add_empty_window();
+        let workspace =
+            cx.update(|window, cx| cx.new(|cx| WorkspaceView::new(lane, ready, window, cx)));
+        let meeting = SessionId("meeting".into());
+        workspace.update(cx, |workspace, cx| {
+            workspace.ready = true;
+            workspace.auto_start = Some(meeting.clone());
+            workspace.navigate(Navigate::Open(Route::Templates, false), cx);
+            assert_eq!(workspace.auto_start, None, "went elsewhere");
+            workspace.auto_start = Some(meeting.clone());
+            workspace.pending = Some(Navigate::Open(Route::Session(meeting.clone()), false));
+            workspace.set_session_dirty(SessionId("other".into()), true, cx);
+            assert_eq!(workspace.auto_start, None, "cancelled for newer edits");
+            workspace.auto_start = Some(meeting.clone());
+            workspace
+                .note
+                .update(cx, |_, cx| cx.emit(NoteEvent::RenameFailed));
+        });
+        cx.run_until_parked();
+        workspace.update(cx, |workspace, cx| {
+            assert_eq!(workspace.auto_start, None, "rename failed");
+            workspace.auto_start = Some(meeting.clone());
+            workspace
+                .note
+                .update(cx, |_, cx| cx.emit(NoteEvent::Failed));
+        });
+        cx.run_until_parked();
+        workspace.read_with(cx, |workspace, _| {
+            assert_eq!(workspace.auto_start, None, "open failed")
         });
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }

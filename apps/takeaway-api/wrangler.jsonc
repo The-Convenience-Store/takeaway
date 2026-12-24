@@ -27,10 +27,10 @@
     { "binding": "PLATFORM", "service": "platform-metering", "entrypoint": "AppApi", "props": { "app": "takeaway" } },
   ],
   "queues": { "producers": [{ "binding": "PLATFORM_LEDGER", "queue": "platform-ledger-takeaway" }] },
-  // Per user, keyed by the account id. A recording takes minutes, so ten a minute is already far
-  // past real use; the cap only stops one account firing hundreds of jobs at once.
+  // Per user, keyed by the account id. The caps stop one account firing hundreds of jobs at once.
   "ratelimits": [
-    { "name": "STT_LIMITER", "namespace_id": "3001", "simple": { "limit": 10, "period": 60 } },
+    // A long meeting is sent a minute at a time, so this is how many of its minutes go up per minute.
+    { "name": "STT_LIMITER", "namespace_id": "3001", "simple": { "limit": 60, "period": 60 } },
     { "name": "LLM_LIMITER", "namespace_id": "3002", "simple": { "limit": 60, "period": 60 } },
     // Job status checks: each reaches Soniox on the one shared key. The app asks at most ~20 a minute.
     { "name": "POLL_LIMITER", "namespace_id": "3003", "simple": { "limit": 120, "period": 60 } },

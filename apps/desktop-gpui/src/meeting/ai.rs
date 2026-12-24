@@ -151,6 +151,8 @@ pub enum ProviderEvent {
         name: String,
         input: Value,
     },
+    /// The reply reached its output limit; what came before is all there is.
+    CutOff,
 }
 
 pub struct Request {
@@ -376,7 +378,7 @@ impl AiServices {
             _ = cancellation.cancelled() => return Err(ServiceError::Cancelled),
             result = provider.stream(request) => result?,
         };
-        let output = consume(stream, &cancellation, 0, &observe).await?;
+        let output = consume(stream, &cancellation, 0, &observe, true).await?;
         if !output.tools.is_empty() {
             return Err(failure(
                 "Summary provider returned an unexpected tool call.",
@@ -412,7 +414,7 @@ pub(crate) async fn save_summary(
     }
     let body: Arc<str> = document.to_string().into();
     let saved = runtime
-        .save_document(SaveDocument {
+        .replace_document(SaveDocument {
             base,
             body: body.clone(),
         })?
@@ -489,7 +491,7 @@ impl AiServices {
             _ = cancellation.cancelled() => return Err(ServiceError::Cancelled),
             result = provider.stream(request) => result?,
         };
-        let output = consume(stream, &cancellation, 0, &observe).await?;
+        let output = consume(stream, &cancellation, 0, &observe, false).await?;
         // Anthropic answers a structured request through its forced `json` tool.
         match output.tools.into_iter().next() {
             Some((_, name, input)) if name == "json" => Ok(input.to_string()),
@@ -682,7 +684,7 @@ impl ChatSession {
                 _ = cancellation.cancelled() => return Err(ServiceError::Cancelled),
                 result = provider.stream(request) => result?,
             };
-            let output = consume(stream, &cancellation, generation, &observe).await?;
+            let output = consume(stream, &cancellation, generation, &observe, false).await?;
             let mut parts = Vec::new();
             if !output.text.is_empty() {
                 parts.push(Part::Text { text: output.text });
@@ -861,7 +863,10 @@ async fn consume(
     cancellation: &CancellationToken,
     task: u64,
     observe: &StreamObserver,
+    // Notes keep their whole lines when the limit cuts a reply; everything else fails.
+    keep_partial: bool,
 ) -> Result<Output> {
+    let mut cut = false;
     let mut output = Output {
         text: String::new(),
         reasoning: String::new(),
@@ -882,6 +887,7 @@ async fn consume(
                 Some(Ok(ProviderEvent::Text(text))) => { projected_text.push_str(&text); output.text.push_str(&text); }
                 Some(Ok(ProviderEvent::Reasoning(text))) => { projected_reasoning.push_str(&text); output.reasoning.push_str(&text); }
                 Some(Ok(ProviderEvent::Tool { call_id, name, input })) => output.tools.push((call_id, name, input)),
+                Some(Ok(ProviderEvent::CutOff)) => cut = true,
                 Some(Err(error)) => return Err(error),
                 None => break,
             },
@@ -898,5 +904,40 @@ async fn consume(
             tools: Vec::new(),
         });
     }
+    if cut {
+        if !keep_partial {
+            return Err(failure("Provider response exceeded its output limit."));
+        }
+        output
+            .text
+            .truncate(output.text.rfind('\n').map_or(0, |end| end + 1));
+    }
     Ok(output)
+}
+
+#[cfg(test)]
+mod cut_off_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn notes_keep_their_whole_lines_and_everything_else_fails() {
+        let reply = || {
+            let events = [
+                Ok(ProviderEvent::Text("- Ship it\n- Tell the te".into())),
+                Ok(ProviderEvent::CutOff),
+            ];
+            futures::stream::iter(events).boxed()
+        };
+        let observe: StreamObserver = Arc::new(|_| {});
+        let cancellation = CancellationToken::new();
+        let notes = consume(reply(), &cancellation, 0, &observe, true)
+            .await
+            .unwrap();
+        assert_eq!(notes.text, "- Ship it\n");
+        assert!(
+            consume(reply(), &cancellation, 0, &observe, false)
+                .await
+                .is_err()
+        );
+    }
 }

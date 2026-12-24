@@ -545,7 +545,10 @@ impl NotePicker {
             return;
         };
         // cmdk also reveals the group heading above a group's first item.
-        if let Some(Row::Heading { .. }) = selected.checked_sub(1).map(|index| &self.rows[index]) {
+        if let Some(Row::Heading { .. }) = selected
+            .checked_sub(1)
+            .and_then(|index| self.rows.get(index))
+        {
             self.list.scroll_to_reveal_item(selected - 1);
         }
         self.list.scroll_to_reveal_item(selected);
@@ -973,7 +976,7 @@ impl Render for NotePicker {
         // The input keeps focus while the arrows move the highlight, as in a combobox.
         // GPUI follows an active descendant only inside the focused element, so a polite live
         // region reads the highlighted row instead.
-        let highlighted = self.selected.and_then(|index| match &self.rows[index] {
+        let highlighted = self.selected.and_then(|index| match self.rows.get(index)? {
             Row::Page(page) => Some(crate::i18n::t_shared(page.label, cx)),
             Row::Note { note, .. } => Some(if note.title.is_empty() {
                 crate::i18n::t_shared("Untitled", cx)
@@ -1152,5 +1155,29 @@ mod tests {
         .unwrap();
         assert_eq!(recent, [SessionId("b".into()), SessionId("a".into())]);
         futures::executor::block_on(reopened.shutdown()).unwrap();
+    }
+
+    /// The pointer can report a row of the last frame after the list got shorter.
+    #[gpui::test]
+    fn a_row_that_is_gone_does_not_crash_the_picker(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let cx = cx.add_empty_window();
+        let picker = cx.update(|_, cx| cx.new(|cx| NotePicker::new(runtime.clone(), cx)));
+        cx.update(|window, cx| {
+            picker.update(cx, |picker, cx| {
+                picker.selected = Some(picker.rows.len() + 5);
+                let _ = picker.render(window, cx);
+                picker.select(Move::Previous);
+                picker.selected = Some(picker.rows.len() + 5);
+                picker.select(Move::PreviousGroup);
+            })
+        });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }

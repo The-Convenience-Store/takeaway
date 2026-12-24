@@ -288,7 +288,8 @@ fn convert_text_with_marks(node: &serde_json::Value) -> Option<mdast::Node> {
 
     let mut result = text_node;
 
-    for mark in marks.iter().rev() {
+    // Each mark wraps one level deeper, and there are only a few kinds.
+    for mark in marks.iter().take(16).rev() {
         let mark_type = mark.get("type").and_then(|t| t.as_str());
         result = match mark_type {
             Some("bold") | Some("strong") => mdast::Node::Strong(mdast::Strong {

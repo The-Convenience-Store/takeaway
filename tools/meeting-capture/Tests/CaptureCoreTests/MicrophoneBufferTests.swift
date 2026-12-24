@@ -11,9 +11,10 @@ final class MicrophoneBufferTests: XCTestCase {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: directory) }
+    let collector = LiveOutputTests.Collector()
     let output = try AudioOutput(
       directory: directory, captureID: "capture", processID: 0, bundleID: "",
-      microphoneID: nil)
+      microphoneID: nil, live: LiveOutput(capacity: 16, write: collector.write))
     let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
     let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 480)!
     pcm.frameLength = 480
@@ -24,9 +25,9 @@ final class MicrophoneBufferTests: XCTestCase {
     let result = try output.finish(reason: "test")
     XCTAssertEqual(result.value("microphoneFrames"), "480")
     XCTAssertEqual(result.value("remoteFrames"), "0")
-    let file = try AVAudioFile(forReading: directory.appendingPathComponent("microphone.caf"))
-    try file.read(into: pcm, frameCount: 480)
-    XCTAssertTrue((0..<480).allSatisfy { abs(pcm.floatChannelData![0][$0] - 0.25) < 0.00001 })
+    let samples = collector.pcm(0).flatMap { $0.samples }
+    XCTAssertEqual(samples.count, 480)
+    XCTAssertTrue(samples.allSatisfy { abs($0 - 0.25) < 0.00001 })
     // Late tap callbacks after Stop cannot reopen or append to the completed recording.
     output.appendMicrophone(pcm, hostTime: output.origin)
     XCTAssertNil(output.error)

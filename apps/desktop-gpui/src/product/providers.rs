@@ -26,7 +26,7 @@ impl gpui::Global for ProviderServices {}
 
 /// Paid settings are configured each time the account turns paid,
 /// including when the plan loads at launch: a missing transcription provider becomes Takeaway's
-/// hosted model and a missing or unusable language model becomes Takeaway's "Auto". The
+/// hosted model and a missing language model becomes Takeaway's "Auto". The
 /// choices are saved, so meetings, summaries, chat and the provider notices all use them.
 pub fn configure_when_paid(services: ProviderServices, cx: &mut gpui::App) -> Subscription {
     // Unpaid until the plan loads.
@@ -84,7 +84,7 @@ async fn configure_paid(services: &ProviderServices) -> Result<()> {
         .await
 }
 
-/// The writes that give a paid account Takeaway's hosted models where it has no usable choice.
+/// The writes that give a paid account Takeaway's hosted models where it has made no choice.
 /// Each applies only while its setting still holds the value read here, so a choice saved in
 /// between wins and the whole fallback rolls back.
 async fn paid_defaults(services: &ProviderServices) -> Result<Vec<TransactionStatement>> {
@@ -120,7 +120,7 @@ async fn paid_defaults(services: &ProviderServices) -> Result<Vec<TransactionSta
             ("current_stt_model", "cloud"),
         ]);
     }
-    if uses_hosted_llm(services, &preferences).await {
+    if uses_hosted_llm(&preferences) {
         values.extend([
             ("current_llm_provider", "takeaway"),
             ("current_llm_model", "Auto"),
@@ -144,45 +144,13 @@ fn compare_and_set(key: &str, value: &Value, original: Option<&str>) -> Transact
     }
 }
 
-/// Whether to use the hosted model: the saved language model is missing, unknown, or its
-/// provider lacks a required base URL or API key.
-async fn uses_hosted_llm(
-    services: &ProviderServices,
-    preferences: &crate::meeting::config::Preferences,
-) -> bool {
+/// Takeaway only when nobody has chosen a language model. A chosen provider stays chosen when
+/// it cannot run (no key, address or model, unknown, or an unreadable Keychain), so nothing goes
+/// to Takeaway that the person did not send there.
+fn uses_hosted_llm(preferences: &crate::meeting::config::Preferences) -> bool {
     let provider = preferences.text("current_llm_provider");
-    if provider.is_empty() || preferences.text("current_llm_model").is_empty() {
-        return true;
-    }
-    // The on-device language model, which the provider list lacks.
-    if provider == "local" {
-        return false;
-    }
-    let Some(info) = provider_catalog::LLM
-        .iter()
-        .find(|info| info.id == provider)
-    else {
-        return true;
-    };
-    let blocked = |base: &str, key: &str| {
-        info.needs_base_url && base.trim().is_empty() || info.needs_api_key && key.trim().is_empty()
-    };
-    if !blocked(info.base_url, "") {
-        return false;
-    }
-    let config = preferences.provider(ProviderKind::Llm, &provider);
-    let base = config["base_url"]
-        .as_str()
-        .filter(|base| !base.is_empty())
-        .unwrap_or(info.base_url)
-        .to_owned();
-    match (services.secret)(ProviderKind::Llm, provider).await {
-        Ok(key) => blocked(
-            &base,
-            &key.unwrap_or_else(|| config["api_key"].as_str().unwrap_or_default().into()),
-        ),
-        Err(_) => true,
-    }
+    provider.is_empty()
+        || provider == "takeaway" && preferences.text("current_llm_model").is_empty()
 }
 
 #[derive(Clone, Default)]
@@ -2803,29 +2771,10 @@ mod tests {
         fixture.shutdown();
     }
 
-    /// Turning paid saves Takeaway's hosted models for a missing transcription choice and an
-    /// unusable language model.
+    /// Turning paid saves Takeaway's hosted models where nothing was chosen.
     #[gpui::test]
-    fn turning_paid_saves_takeaway_for_missing_and_unusable_choices(cx: &mut TestAppContext) {
+    fn turning_paid_saves_takeaway_for_missing_choices(cx: &mut TestAppContext) {
         let fixture = fixture(cx);
-        // OpenAI without an API key cannot answer.
-        futures::executor::block_on(
-            fixture
-                .runtime
-                .submit(|services| async move {
-                    services
-                        .executor
-                        .execute(
-                            "INSERT INTO app_settings (id, value_json) VALUES ('current_llm_provider', '\"openai\"'), ('current_llm_model', '\"gpt-5\"')".into(),
-                            vec![],
-                        )
-                        .await
-                        .map_err(failure)
-                })
-                .unwrap()
-                .receive(),
-        )
-        .unwrap();
         let services = fixture.services.clone();
         let _watch = cx.update(|cx| configure_when_paid(services, cx));
         cx.run_until_parked();
@@ -2842,6 +2791,48 @@ mod tests {
         assert_eq!(fixture.setting("current_stt_model").unwrap(), "cloud");
         assert_eq!(fixture.setting("current_llm_provider").unwrap(), "takeaway");
         assert_eq!(fixture.setting("current_llm_model").unwrap(), "Auto");
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn a_chosen_language_model_that_cannot_run_stays_chosen_when_paid(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        let mut services = fixture.services.clone();
+        services.secret = Arc::new(|_, _| Box::pin(async { Err(ServiceError::Closed) }));
+        // Unreadable Keychain or removed key, no model, a provider this build does not know.
+        for (provider, model) in [("openai", "gpt-5"), ("openai", ""), ("gone", "fixture")] {
+            let (provider_json, model_json) = (json!(provider), json!(model));
+            let services = services.clone();
+            futures::executor::block_on(
+                fixture
+                    .runtime
+                    .service(move |_| async move {
+                        services
+                            .runtime
+                            .submit(move |services| async move {
+                                services
+                                    .executor
+                                    .execute(
+                                        "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('current_llm_provider', ?), ('current_llm_model', ?)".into(),
+                                        vec![json!(provider_json.to_string()), json!(model_json.to_string())],
+                                    )
+                                    .await
+                                    .map_err(failure)
+                            })?
+                            .receive()
+                            .await?;
+                        configure_paid(&services).await
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+            assert_eq!(fixture.setting("current_llm_provider").unwrap(), provider);
+            assert_eq!(
+                fixture.setting("current_llm_model").unwrap_or_default(),
+                model
+            );
+        }
         fixture.shutdown();
     }
 
@@ -3329,7 +3320,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn keyless_custom_lan_provider_saves_and_is_kept_by_paid_defaults(cx: &mut TestAppContext) {
+    fn keyless_custom_lan_provider_saves(cx: &mut TestAppContext) {
         let fixture = fixture(cx);
         fixture.view.update(cx, |view, cx| {
             view.select_kind(ProviderKind::Llm, cx);
@@ -3355,21 +3346,6 @@ mod tests {
                 .read_with(cx, |view, _| view.stored_base("custom")),
             "http://192.168.1.2:11435/v1"
         );
-        // Keyless Custom with a configured base URL is usable, so turning paid keeps it.
-        let services = fixture.services.clone();
-        let prefs =
-            futures::executor::block_on(crate::meeting::config::preferences(&fixture.runtime))
-                .unwrap();
-        let hosted = futures::executor::block_on(
-            fixture
-                .runtime
-                .service(move |_| async move { Ok(uses_hosted_llm(&services, &prefs).await) })
-                .unwrap()
-                .receive(),
-        )
-        .unwrap();
-        assert!(!hosted);
-
         // Once Custom has a saved keyring key, downgrading it to public HTTP is rejected.
         fixture.view.update(cx, |view, cx| {
             view.expanded = Some("custom");

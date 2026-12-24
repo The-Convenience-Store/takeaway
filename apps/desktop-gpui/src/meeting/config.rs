@@ -374,6 +374,15 @@ impl ProviderServices {
         let connection = self
             .connection(&preferences, ProviderKind::Stt, true)
             .await?;
+        // Someone else's audio waits for them: it is neither sent nor billed here.
+        if connection.provider == "takeaway"
+            && super::recovery::keeps_account_ids(&self.api_url)
+            && let Some(owner) =
+                super::recovery::recorded_by(&self.runtime, &session, &path).await?
+            && owner != (self.cloud)().await?.user_id
+        {
+            return Err(desktop_runtime::ServiceError::Busy);
+        }
         let (_, _, mut keywords) = self.session_hints(session.clone()).await?;
         keywords.extend(preferences.strings("personalization_dictionary_terms")?);
         normalize_keywords(&mut keywords);

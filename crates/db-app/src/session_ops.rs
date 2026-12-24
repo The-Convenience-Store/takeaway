@@ -65,7 +65,6 @@ const SESSION_ACTION_ITEM_COLUMNS: &str = "
            action_item.created_by, action_item.updated_by, action_item.metadata_json,
            action_item.created_at, action_item.updated_at
     FROM action_items AS action_item
-    JOIN sessions AS session ON session.id = action_item.session_id AND session.deleted_at IS NULL
 ";
 
 pub async fn list_sessions(
@@ -231,10 +230,23 @@ pub async fn list_session_action_items(
     session_id: &str,
 ) -> Result<Vec<SessionActionItemRow>, sqlx::Error> {
     let mut query = QueryBuilder::<Sqlite>::new(SESSION_ACTION_ITEM_COLUMNS);
-    query.push(" WHERE action_item.session_id = ");
+    // Steps written inside a memo or summary leave `session_id` empty and name their source.
+    query.push(" WHERE (action_item.session_id = ");
+    query.push_bind(session_id);
+    query.push(" OR (action_item.source_type = 'session_raw_note' AND action_item.source_id = ");
     query.push_bind(session_id);
     query.push(
-        " AND action_item.deleted_at IS NULL
+        ") OR (action_item.source_type = 'enhanced_note' AND action_item.source_id IN
+            (SELECT id FROM session_documents WHERE deleted_at IS NULL AND session_id = ",
+    );
+    query.push_bind(session_id);
+    query.push(
+        "))) AND action_item.deleted_at IS NULL
+          AND EXISTS (SELECT 1 FROM sessions WHERE deleted_at IS NULL AND id = ",
+    );
+    query.push_bind(session_id);
+    query.push(
+        ")
           ORDER BY action_item.source_order, action_item.created_at, action_item.id",
     );
     query
@@ -728,6 +740,32 @@ mod tests {
                 .await
                 .unwrap()
                 .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn next_steps_written_inside_notes_belong_to_their_meeting() {
+        let db = test_db().await;
+        insert_session(db.pool(), "session-1", "Planning", "2026-01-01", "").await;
+        for statement in [
+            "INSERT INTO session_documents (id, session_id, kind) VALUES ('summary-1', 'session-1', 'summary')",
+            "INSERT INTO action_items (id, session_id, source_type, source_id, source_order) VALUES ('memo', '', 'session_raw_note', 'session-1', 0)",
+            "INSERT INTO action_items (id, session_id, source_type, source_id, source_order) VALUES ('summary', '', 'enhanced_note', 'summary-1', 1)",
+            "INSERT INTO action_items (id, session_id, source_type, source_id, source_order) VALUES ('other', '', 'session_raw_note', 'session-2', 2)",
+        ] {
+            sqlx::query(statement).execute(db.pool()).await.unwrap();
+        }
+
+        let items = list_session_action_items(db.pool(), "session-1")
+            .await
+            .unwrap();
+
+        assert_eq!(
+            items
+                .iter()
+                .map(|item| item.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["memo", "summary"]
         );
     }
 

@@ -57,8 +57,7 @@ echo canceller against the call track.
 stdout is framed: `kind: u8`, `length: u32 LE`, `payload`. Kind `E` is one event line,
 `event=<name> key=value ...`, with percent-encoded values. Kind `P` is PCM: `track: u8`
 (0 microphone, 1 remote), `frame: u64 LE` on the shared 48 kHz timeline, then f32 LE samples.
-`DIR/capture.journal` holds the event lines, synced per line, beside `microphone.caf` and
-`remote.caf`.
+`DIR/capture.journal` holds the event lines, synced per line. The helper writes no audio to disk.
 
 | Event | Meaning |
 | --- | --- |
@@ -72,7 +71,7 @@ stdout is framed: `kind: u8`, `length: u32 LE`, `payload`. Kind `E` is one event
 | `paused frame`, `resumed frame`, `command-error` | acknowledgements of stdin commands |
 | `meeting-observation`, `meeting-observation-unavailable` | every accepted read refreshes live roster evidence; the journal keeps changes only; stamped with the read's start `frame` |
 | `stopping`, `ended` | `ended` has `reason`, `frames` (both tracks padded to it) and per-track frame counts and peaks |
-| `live-output-overrun` | Takeaway stopped reading; the capture fails, its tracks are kept |
+| `live-output-overrun` | Takeaway stopped reading; the capture fails |
 | `failed code message` | fatal; exit status 1. Codes include `microphone_not_default`, `microphone_permission`, `call_app_unavailable`, `staging_invalid`, `live_output_overrun` |
 
 `calls` prints one `call` event per supported app (`bundleId`, `platform`, `status`, `callUrl`),

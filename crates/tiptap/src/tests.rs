@@ -1201,3 +1201,41 @@ fn a_plain_bullet_beside_checkboxes_stays_a_bullet() {
         "{numbered}"
     );
 }
+
+#[test]
+fn inline_code_that_wraps_onto_an_escaped_character_is_written() {
+    for start in ["#", "=", ">", "[x]", "_", "`", "~", "--", "<b>", "- ", "$"] {
+        for code in [
+            format!("npm install\n{start}save"),
+            format!("abc\r\n{start}"),
+        ] {
+            let doc = serde_json::json!({"type":"doc","content":[{"type":"paragraph","content":[
+                {"type":"text","text":code,"marks":[{"type":"code"}]}]}]});
+            let markdown = crate::tiptap_json_to_md(&doc).unwrap();
+            crate::md_to_tiptap_json(&markdown).unwrap();
+        }
+    }
+}
+
+#[test]
+fn text_nested_past_the_limit_is_refused_on_a_small_stack() {
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(|| {
+            for text in [
+                ">".repeat(100_000),
+                format!("{}a", "- ".repeat(5_000)),
+                format!("{}a{}", "*".repeat(5_000), "*".repeat(5_000)),
+            ] {
+                assert!(crate::md_to_tiptap_json(&text).is_err());
+            }
+            crate::md_to_tiptap_json(&format!("{} a", ">".repeat(20))).unwrap();
+            let marks = vec![serde_json::json!({"type":"bold"}); 100_000];
+            let doc = serde_json::json!({"type":"doc","content":[{"type":"paragraph","content":[
+                {"type":"text","text":"a","marks":marks}]}]});
+            crate::tiptap_json_to_md(&doc).unwrap();
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}

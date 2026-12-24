@@ -1,4 +1,4 @@
-import { alert } from "./metering";
+import { alert, readBodyText } from "./metering";
 
 /**
  * Report a problem (O38). The one thing a person sends us that is tied to their account, because
@@ -37,7 +37,15 @@ export async function fileReport(
 ): Promise<Response> {
   if (!env.REPORTS)
     return new Response("reports aren't set up here", { status: 404 });
-  const report = reportOf(await req.json().catch(() => null));
+  const text = await readBodyText(req, MAX_REPORT_BYTES);
+  if (text instanceof Response) return text;
+  let parsed: unknown = null;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    parsed = null;
+  }
+  const report = reportOf(parsed);
   if (!report)
     return new Response("send { message, logs?, app? } as text", {
       status: 400,

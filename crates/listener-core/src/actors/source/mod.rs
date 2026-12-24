@@ -684,11 +684,17 @@ mod tests {
                     aec_mic: None,
                 };
                 let output_tx = self.output_tx.clone();
+                let retry_tx = self.output_tx.clone();
                 Ok(
                     CaptureStream::new(stream::iter([Ok(frame)]).chain(stream::pending()))
                         .with_output_change(move |enabled| {
                             if let Some(output_tx) = &output_tx {
                                 let _ = output_tx.send(enabled);
+                            }
+                        })
+                        .with_retry(move |_, force_mic| {
+                            if let Some(retry_tx) = &retry_tx {
+                                let _ = retry_tx.send(force_mic);
                             }
                         }),
                 )
@@ -992,6 +998,56 @@ mod tests {
     async fn source_opens_requested_or_default_mic() {
         assert_source_uses_mic_device(None).await;
         assert_source_uses_mic_device(Some("external-mic")).await;
+    }
+
+    /// Unplugging headphones changes the default input: the running capture is told to reopen
+    /// the microphone, and the recording carries on. The device reopen itself is the provider's.
+    #[tokio::test]
+    async fn unplugging_headphones_reopens_the_microphone() {
+        let (progress_tx, mut progress_rx) = mpsc::unbounded_channel();
+        let (capture_tx, _capture_rx) = mpsc::unbounded_channel();
+        let (output_tx, mut retries) = mpsc::unbounded_channel();
+        let audio = Arc::new(TestAudio {
+            capture_tx,
+            default_device_name_calls: AtomicUsize::new(0),
+            end_immediately: false,
+            emit_frame: true,
+            partial_audio: false,
+            gap_only: false,
+            paused_after_ready: false,
+            output_tx: Some(output_tx),
+        });
+        let (actor, handle) = Actor::spawn(
+            None,
+            SourceActor,
+            SourceArgs {
+                mic_device: None,
+                onboarding: false,
+                runtime: Arc::new(TestRuntime {
+                    progress_tx,
+                    error_tx: None,
+                }),
+                audio,
+                session_id: "unplugged".to_string(),
+                recorder: None,
+            },
+        )
+        .await
+        .unwrap();
+        let wait = std::time::Duration::from_secs(30);
+        while !matches!(
+            tokio::time::timeout(wait, progress_rx.recv())
+                .await
+                .expect("capture never became ready"),
+            Some(SessionProgressEvent::AudioReady { .. })
+        ) {}
+        actor.cast(SourceMsg::InputChanged).unwrap();
+        let force_mic = tokio::time::timeout(wait, retries.recv())
+            .await
+            .expect("the microphone was not reopened");
+        assert_eq!(force_mic, Some(true));
+        actor.stop(None);
+        let _ = handle.await;
     }
 
     #[tokio::test]

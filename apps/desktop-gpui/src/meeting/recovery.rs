@@ -12,7 +12,6 @@ use takeaway_listener_core::actors::recorder::{
     recover_interrupted_captures_protected, trim_silence, write_gap_audio,
 };
 use takeaway_listener2_core::{BatchEvent, BatchParams, BatchRuntime, run_batch};
-use tokio::sync::Mutex;
 
 use super::model::{Interval, MAX_TEXT, MAX_WORDS, Word, failure};
 use super::retention::{Activities, session_directory};
@@ -125,7 +124,7 @@ enum TargetReady {
 }
 
 #[derive(Clone)]
-pub(super) struct CaptureTarget {
+pub(crate) struct CaptureTarget {
     pub(super) transcript: Arc<str>,
     pub(super) started: i64,
     pub(super) provider: String,
@@ -133,6 +132,8 @@ pub(super) struct CaptureTarget {
     pub(super) memo: String,
     pub(super) created_at: Option<String>,
     pub(super) owner_user_id: String,
+    /// The signed-in account that recorded it; empty for older audio and when signed out.
+    pub(super) account_id: String,
     pub(super) retained: bool,
     /// True when the recorder stamped this attempt's chunks with `started` verbatim, so
     /// approximate timestamp heuristics must never assign unrelated chunks to it.
@@ -181,6 +182,9 @@ pub(super) fn target_marker(target: &CaptureTarget) -> serde_json::Value {
     if target.exact_chunk_stamp {
         marker["exactChunkStamp"] = json!(true);
     }
+    if !target.account_id.is_empty() {
+        marker["accountId"] = json!(target.account_id);
+    }
     marker
 }
 
@@ -220,6 +224,7 @@ pub(super) fn parse_target(value: &serde_json::Value) -> Option<CaptureTarget> {
             .filter(|created| !created.is_empty())
             .map(str::to_owned),
         owner_user_id: value["ownerUserId"].as_str().unwrap_or("").to_owned(),
+        account_id: value["accountId"].as_str().unwrap_or("").to_owned(),
         retained: value["retainAudio"].as_bool().unwrap_or(true),
         exact_chunk_stamp: value["exactChunkStamp"].as_bool().unwrap_or(false),
         allow_pre_start: value["preStartWindow"].as_bool().unwrap_or(false),
@@ -664,6 +669,8 @@ pub struct RetryPass {
     pub reports: Vec<InterruptedCapture>,
     /// Notes whose audio still waits to be transcribed.
     pub waiting: HashSet<SessionId>,
+    /// Of those, the ones this pass transcribed some of.
+    pub progressed: HashSet<SessionId>,
 }
 
 /// Retries every capture still waiting to be transcribed, as startup recovery does, then
@@ -683,9 +690,17 @@ pub async fn retry_pending(
             .and_then(|id| id.strip_prefix("capture_lifecycle_pending:"))
             .is_none_or(|id| !skip.contains(&SessionId(id.into())))
     });
-    let reports = recover_startup_rows(runtime, vault, activities, resolver, rows).await?;
-    let waiting = pending_marker_rows(runtime)
+    busy_note_last(&activities, &mut rows);
+    let before = pieces_left(&vault, &rows).await?;
+    let reports = recover_startup_rows(runtime, vault.clone(), activities, resolver, rows).await?;
+    let pending = pending_marker_rows(runtime).await?;
+    let progressed = pieces_left(&vault, &pending)
         .await?
+        .into_iter()
+        .filter(|(session, left)| before.get(session).is_some_and(|before| left < before))
+        .map(|(session, _)| session)
+        .collect();
+    let waiting = pending
         .iter()
         .filter_map(|row| {
             row["id"]
@@ -694,21 +709,11 @@ pub async fn retry_pending(
         })
         .map(|id| SessionId(id.into()))
         .collect();
-    Ok(RetryPass { reports, waiting })
-}
-
-/// An answer every chunk would get, such as signed out, out of hours or paused. Sending more
-/// chunks in the same pass only spends uploads.
-pub(super) fn is_refusal(error: &ServiceError) -> bool {
-    use desktop_runtime::TranscriptionErrorKind as Kind;
-    match error.transcription_kind() {
-        Some(kind) => matches!(kind, Kind::SignedOut | Kind::OutOfHours | Kind::Paused),
-        // The app's own answers before any request: no session (typed), or no plan.
-        None => {
-            matches!(error, ServiceError::SignedOut(_))
-                || error.to_string() == crate::product::account::PLAN_LIMIT
-        }
-    }
+    Ok(RetryPass {
+        reports,
+        waiting,
+        progressed,
+    })
 }
 
 /// How long to wait before transcription that failed is tried again: 5 s, doubling to 10 min,
@@ -739,8 +744,8 @@ impl Backoff {
     }
 }
 
-/// The service's known waits, by kind: a pause lasts until UTC midnight, and a busy, rate
-/// limited or unrouted service gets a minute. shortcut: the batch client drops response
+/// The service's known waits, by kind: a pause lasts until UTC midnight, and a rate limited or
+/// unrouted service gets a minute. shortcut: the batch client drops response
 /// headers, so Retry-After itself isn't read; carry it through speech-client if it ever varies.
 fn retry_after(error: &ServiceError) -> std::time::Duration {
     use desktop_runtime::TranscriptionErrorKind as Kind;
@@ -752,85 +757,9 @@ fn retry_after(error: &ServiceError) -> std::time::Duration {
                 .as_secs();
             std::time::Duration::from_secs(86_400 - now % 86_400)
         }
-        Some(Kind::ProviderDown | Kind::RateLimited | Kind::NoRoute) => {
-            std::time::Duration::from_secs(60)
-        }
+        Some(Kind::RateLimited | Kind::NoRoute) => std::time::Duration::from_secs(60),
         _ => std::time::Duration::ZERO,
     }
-}
-
-/// Transcribes what each interrupted capture left behind, holding that note's activity lease so
-/// a recording or upload can't start in it meanwhile. A note already busy is left for later.
-pub async fn recover_startup_rows(
-    runtime: &RuntimeHandle,
-    vault: PathBuf,
-    activities: Activities,
-    resolver: RecoveryResolver,
-    rows: Vec<serde_json::Value>,
-) -> Result<Vec<InterruptedCapture>> {
-    let mut reports = Vec::new();
-    for row in rows {
-        let session = row["id"]
-            .as_str()
-            .and_then(|id| id.strip_prefix("capture_lifecycle_pending:"))
-            .map(|id| SessionId(id.into()));
-        let _lease = match session.map(|session| activities.acquire(session)) {
-            Some(Ok(lease)) => Some(lease),
-            Some(Err(ServiceError::Busy)) => continue,
-            Some(Err(error)) => return Err(error),
-            None => None,
-        };
-        if let Some(report) =
-            recover_marker_row(runtime, &vault, &activities, &resolver, row).await?
-        {
-            let refused = report.result.as_ref().is_err_and(is_refusal);
-            reports.push(report);
-            if refused {
-                break;
-            }
-        }
-    }
-    Ok(reports)
-}
-
-/// Resumes interrupted-capture recovery for one session after it becomes accessible (for example
-/// once a locked note is revealed). Returns `Ok(None)` if no marker exists, the note is still
-/// locked/orphaned, or another capture/upload/recovery activity already holds the session.
-pub async fn recover_session(
-    runtime: &RuntimeHandle,
-    vault: PathBuf,
-    activities: Activities,
-    resolver: RecoveryResolver,
-    session: SessionId,
-) -> Result<Option<InterruptedCapture>> {
-    let _lease = match activities.acquire(session.clone()) {
-        Ok(lease) => lease,
-        Err(ServiceError::Busy) => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    let key = format!("capture_lifecycle_pending:{}", session.0);
-    let rows = runtime
-        .submit(move |services| async move {
-            services
-                .executor
-                .execute(
-                    "SELECT a.id, a.value_json, COALESCE(s.title, '') AS title \
-                     FROM app_settings a \
-                     LEFT JOIN sessions s ON s.id = substr(a.id, 27) \
-                     WHERE a.id = ? \
-                     LIMIT 1"
-                        .into(),
-                    vec![json!(key)],
-                )
-                .await
-                .map_err(failure)
-        })?
-        .receive()
-        .await?;
-    let Some(row) = rows.into_iter().next() else {
-        return Ok(None);
-    };
-    recover_marker_row(runtime, &vault, &activities, &resolver, row).await
 }
 
 /// Whether an interrupted capture's note is still there to recover into: the state of its primary
@@ -982,22 +911,46 @@ async fn transcribe_chunks(
     earliest: i64,
     prepared: &mut HashSet<Arc<str>>,
     deleted_targets: &mut HashSet<Arc<str>>,
+    stop: &CancellationToken,
+    busy_pieces: &std::sync::Mutex<std::collections::HashMap<SessionId, (u64, u64)>>,
 ) -> Result<()> {
-    let recovery = Recovery::default();
+    let recovery = Recovery {
+        cancellation: stop.clone(),
+        ..Default::default()
+    };
     let earliest_ms = earliest.max(0) as u64;
     let mut failed_chunks = HashSet::new();
     let mut deferred_error: Option<ServiceError> = None;
     // shortcut: failures in a row stand in for an account or network error, which fails every
     // chunk; classify provider errors if bad chunks ever cluster.
     let mut failures_in_a_row = 0;
-    let mut cursor: Option<(u64, u64)> = None;
+    let from = busy_pieces
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .remove(session);
+    let mut cursor: Option<(u64, u64)> = from;
+    let mut wrapped = from.is_none();
+    let remember = |at: Option<(u64, u64)>, error: &ServiceError| {
+        if let Some(at) = at.filter(|_| is_busy(error)) {
+            busy_pieces
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .insert(session.clone(), at);
+        }
+    };
+    let each = (runtime, resolver, store, directory, session);
+    rows::catch_up(&recovery, each, primary, inherited, earliest_ms).await;
     'chunks: loop {
         if failures_in_a_row >= 3 {
             break;
         }
         let chunks = Recovery::chunks_after(directory.to_path_buf(), cursor).await?;
         if chunks.is_empty() {
-            break;
+            if wrapped {
+                break;
+            }
+            (cursor, wrapped) = (None, true);
+            continue;
         }
         for chunk in chunks {
             if failures_in_a_row >= 3 {
@@ -1045,6 +998,7 @@ async fn transcribe_chunks(
                         .await
                     {
                         let refused = is_refusal(&error);
+                        remember(cursor, &error);
                         deferred_error.get_or_insert(error);
                         if refused {
                             break 'chunks;
@@ -1091,6 +1045,7 @@ async fn transcribe_chunks(
                     }
                     if let Err(error) = outcome {
                         let refused = is_refusal(&error);
+                        remember(cursor, &error);
                         deferred_error.get_or_insert(error);
                         if refused {
                             break 'chunks;
@@ -1295,6 +1250,7 @@ async fn recover_marker_row(
     activities: &Activities,
     resolver: &RecoveryResolver,
     row: serde_json::Value,
+    stop: CancellationToken,
 ) -> Result<Option<InterruptedCapture>> {
     let parsed = match parse_marker_row(&row) {
         Ok(parsed) => parsed,
@@ -1351,6 +1307,8 @@ async fn recover_marker_row(
             earliest,
             &mut prepared,
             &mut deleted_targets,
+            &stop,
+            &activities.busy_pieces,
         )
         .await?;
         settle_recovered(
@@ -1369,6 +1327,9 @@ async fn recover_marker_row(
         .await
     }
     .await;
+    if stop.is_cancelled() && result.is_err() {
+        return Ok(None);
+    }
     Ok(Some(InterruptedCapture {
         session,
         transcript,
@@ -1507,6 +1468,9 @@ fn recovery_marker(
     });
     if preserve_existing_archive {
         marker["preserveExistingArchive"] = json!(true);
+    }
+    if !target.account_id.is_empty() {
+        marker["accountId"] = json!(target.account_id);
     }
     if target.exact_chunk_stamp {
         marker["exactChunkStamp"] = json!(true);
@@ -2277,7 +2241,7 @@ impl BatchRuntime for BatchAdapter {
 pub struct Recovery {
     pub cancellation: CancellationToken,
     generation: Arc<AtomicU64>,
-    serial: Arc<Mutex<()>>,
+    serial: Arc<tokio::sync::RwLock<()>>,
 }
 
 impl Default for Recovery {
@@ -2285,7 +2249,7 @@ impl Default for Recovery {
         Self {
             cancellation: CancellationToken::new(),
             generation: Arc::new(AtomicU64::new(0)),
-            serial: Arc::new(Mutex::new(())),
+            serial: Default::default(),
         }
     }
 }
@@ -2300,7 +2264,7 @@ impl Recovery {
 
     pub async fn stop(&self) {
         self.cancellation.cancel();
-        let _guard = self.serial.lock().await;
+        let _guard = self.serial.write().await;
     }
 
     /// The oldest page of recovery chunks strictly after `after` (a `(capture_started_at,
@@ -2325,7 +2289,7 @@ impl Recovery {
         gaps: Vec<Interval>,
         resolver: &RecoveryResolver,
     ) -> Result<()> {
-        let _guard = self.serial.lock().await;
+        let _guard = self.serial.read().await;
         let generation = self.generation.load(Ordering::Acquire);
         self.check(generation)?;
         let snapshot = store.snapshot(transcript.clone())?.receive().await?;
@@ -2412,6 +2376,7 @@ impl Recovery {
                 fresh,
                 run_batch(Arc::new(BatchAdapter(self.cancellation.clone())), params),
             );
+            let run = takeaway_listener2_core::MEETING_PIECE.scope((), run);
             Some(tokio::select! {
                 _ = self.cancellation.cancelled() => return Err(ServiceError::Cancelled),
                 result = run => result.map_err(super::hosted::transcription_failure)?,
@@ -2501,6 +2466,13 @@ impl Recovery {
         }
     }
 }
+
+mod owner;
+pub(super) use owner::{keeps_account_ids, recorded_by, stamp_account};
+mod rows;
+pub(crate) use rows::{at_once, is_busy, is_out_of_hours, is_refusal, send};
+use rows::{busy_note_last, pieces_left};
+pub use rows::{recover_session, recover_startup_rows};
 
 #[cfg(test)]
 mod tests {

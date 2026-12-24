@@ -76,7 +76,7 @@ Takeaway also connects to a few services whatever you choose.
 
 ## One free trial per Mac
 
-When your free trial starts, Takeaway sends a one-way scrambled code made from your Mac's hardware ID. It never sends or keeps the ID itself, and the code can't be turned back into it. The code is used only to allow one free trial per Mac. It's kept after you delete your account, with nothing linking it to you, so a trial can't be claimed twice. It's deleted two years after your trial starts.
+When your free trial starts, Takeaway sends a one-way scrambled code made from your Mac's hardware ID. It never sends or keeps the ID itself, and the code can't be turned back into it. The code is used only to allow one free trial per Mac. It isn't stored with your account, so it stays after you delete your account, and a trial can't be claimed twice. We also keep a scrambled code made from your email address, for the same reason. Both are deleted two years after your trial starts.
 
 ## Deleting a meeting
 

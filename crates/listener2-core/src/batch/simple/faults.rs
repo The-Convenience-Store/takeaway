@@ -266,3 +266,40 @@ async fn a_provider_5xx_storm_ends_each_try_as_busy_and_the_piece_finishes_once_
     assert_eq!(names.len(), 11);
     named(&names);
 }
+
+#[tokio::test]
+async fn a_connection_reset_mid_upload_reads_as_offline_so_retrying_never_gives_up() {
+    // The server drops the socket with the body still arriving, as a cut network does.
+    let (base, seen) = serve(|_, _| Act::Drop).await;
+    let dir = tempfile::tempdir().unwrap();
+    let audio = audio_of(dir.path(), 100);
+    let error = tokio::time::timeout(
+        Duration::from_secs(30),
+        attempt(&base, &audio, Duration::from_secs(20)),
+    )
+    .await
+    .expect("the try ends on its own")
+    .unwrap_err();
+    assert_eq!(uploads(&seen).len(), 1);
+    assert_eq!(
+        error.transcription_kind(),
+        speech_client::TranscriptionErrorKind::Offline,
+        "{error:?}"
+    );
+
+    // An own key is billed per send, so the same drop there stays a counted failure.
+    let error = super::direct::run_direct_batch_with_timeout::<speech_client::DeepgramAdapter>(
+        "deepgram",
+        params(base, &audio),
+        speech_interface::ListenParams::default(),
+        Duration::from_secs(20),
+    )
+    .await
+    .map(|_| ())
+    .unwrap_err();
+    assert_eq!(
+        error.transcription_kind(),
+        speech_client::TranscriptionErrorKind::Other,
+        "{error:?}"
+    );
+}

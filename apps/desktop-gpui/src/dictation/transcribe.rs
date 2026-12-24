@@ -1,6 +1,6 @@
-//! Turns a finished recording into text for dictation:
-//! the selected speech-to-text provider when it can batch the spoken languages, otherwise hosted
-//! transcription or the on-device model. Dictionary terms are the only keywords.
+//! Turns a finished recording into text for dictation with the selected speech-to-text provider.
+//! Only a hosted choice, or none, may fall back to the on-device model; audio never leaves for
+//! hosted transcription unless that was chosen. Dictionary terms are the only keywords.
 
 use std::{path::Path, sync::Arc};
 
@@ -45,7 +45,8 @@ pub struct Selected {
     pub unavailable_here: bool,
 }
 
-/// The batch target choice; `fallback` is hosted transcription or the on-device model.
+/// The batch target choice; `fallback` is hosted transcription or the on-device model, for a
+/// hosted choice only.
 pub fn choose(selected: Selected, fallback: Option<Target>) -> Result<Target> {
     let use_selected = selected.supported
         || fallback
@@ -148,18 +149,23 @@ pub(crate) async fn target(services: &ProviderServices, request: &Request) -> Re
     };
     let unavailable_here = is_local(&provider, &model) && !LOCAL_AVAILABLE;
     let batch = batch_provider(&provider, &model).ok();
+    // A person who chose a model or a provider of their own gets that one or its error.
+    let hosted = provider.is_empty() || (provider == "takeaway" && !is_local(&provider, &model));
     let target = match (&batch, unavailable_here) {
-        (Some(batch), false) => services
+        (Some(batch), false) => match services
             .connection(preferences, ProviderKind::Stt, true)
             .await
-            .ok()
-            .map(|connection| Target {
+        {
+            Ok(connection) => Some(Target {
                 provider: batch.clone(),
                 model: connection.model,
                 base_url: connection.base_url,
                 api_key: connection.api_key,
                 replaced: None,
             }),
+            Err(_) if hosted => None,
+            Err(error) => return Err(error),
+        },
         _ => None,
     };
     let supported = target.is_some()
@@ -169,10 +175,12 @@ pub(crate) async fn target(services: &ProviderServices, request: &Request) -> Re
             &request.languages(),
         )
         .unwrap_or(true);
-    let cloud = (services.cloud)()
-        .await
-        .ok()
-        .filter(|access| access.speech && !access.access_token.is_empty());
+    let cloud = if hosted {
+        (services.cloud)().await.ok()
+    } else {
+        None
+    }
+    .filter(|access| access.speech && !access.access_token.is_empty());
     let fallback = match cloud {
         Some(access) => Some(Target {
             provider: BatchProvider::Takeaway,
@@ -181,7 +189,7 @@ pub(crate) async fn target(services: &ProviderServices, request: &Request) -> Re
             api_key: access.access_token,
             replaced: None,
         }),
-        None if LOCAL_AVAILABLE => Some(Target {
+        None if hosted && LOCAL_AVAILABLE => Some(Target {
             provider: BatchProvider::Soniqo,
             model: "soniqo-parakeet-batch".into(),
             base_url: "soniqo://local".into(),
@@ -238,7 +246,7 @@ pub async fn transcribe(
     };
     // A long dictation outlives one token: its segments and checks ask for fresh ones.
     let run = takeaway_listener2_core::FRESH_TOKEN.scope(
-        crate::meeting::hosted::fresh_tokens(services.clone()),
+        crate::meeting::hosted::fresh_tokens(services.clone()).await,
         run_batch(Arc::new(Batch(cancellation.clone())), params),
     );
     let output = tokio::select! {
@@ -403,6 +411,92 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(text, "hello");
+    }
+
+    #[test]
+    fn a_chosen_model_or_own_key_never_sends_audio_to_hosted_transcription() {
+        use serde_json::json;
+        futures::executor::block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (runtime, ready) =
+                desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+                    database: dir.path().join("own.sqlite"),
+                })
+                .unwrap();
+            ready.receive().await.unwrap();
+            let services = ProviderServices {
+                runtime: runtime.clone(),
+                api_url: "http://127.0.0.1:9".into(),
+                cloud: Arc::new(|| {
+                    Box::pin(async {
+                        Ok(crate::meeting::config::CloudAccess {
+                            access_token: "token".into(),
+                            user_id: "owner".into(),
+                            speech: true,
+                            language: true,
+                        })
+                    })
+                }),
+                local: Arc::new(|model: crate::meeting::config::LocalRequest| {
+                    Box::pin(async move {
+                        if model.model.contains("parakeet") {
+                            Ok("soniqo://local".into())
+                        } else {
+                            Err(failed("Download the model"))
+                        }
+                    })
+                }),
+                on_device: Arc::new(|| Box::pin(async { Default::default() })),
+                secret: Arc::new(|_, _| Box::pin(async { Ok(None) })),
+                secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
+            };
+            // An own key that is missing, a model that is not there, a language it lacks.
+            for (provider, model, languages, message) in [
+                ("deepgram", "nova-3", r#"["en"]"#, "API key"),
+                (
+                    "takeaway",
+                    "soniqo-qwen3-small",
+                    r#"["en"]"#,
+                    "Download the model",
+                ),
+                (
+                    "takeaway",
+                    "soniqo-parakeet-batch",
+                    r#"["hi"]"#,
+                    "not available",
+                ),
+            ] {
+                for (id, value) in [
+                    ("current_stt_provider", json!(provider).to_string()),
+                    ("current_stt_model", json!(model).to_string()),
+                    ("spoken_languages", json!(languages).to_string()),
+                ] {
+                    runtime
+                        .submit(move |services| async move {
+                            services
+                                .executor
+                                .execute(
+                                    "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES (?, ?)".into(),
+                                    vec![json!(id), json!(value)],
+                                )
+                                .await
+                                .map_err(crate::meeting::model::failure)
+                        })
+                        .unwrap()
+                        .receive()
+                        .await
+                        .unwrap();
+                }
+                let request = Request {
+                    preferences: crate::meeting::config::preferences(&runtime).await.unwrap(),
+                };
+                let error = super::target(&services, &request).await.unwrap_err();
+                if LOCAL_AVAILABLE || provider == "deepgram" {
+                    assert!(error.to_string().contains(message), "{model}: {error}");
+                }
+            }
+            runtime.shutdown().await.unwrap();
+        });
     }
 
     fn target(provider: BatchProvider, model: &str) -> Target {

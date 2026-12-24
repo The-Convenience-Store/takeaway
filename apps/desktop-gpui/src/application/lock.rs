@@ -84,6 +84,22 @@ pub fn install(runtime: &RuntimeHandle, window: &mut Window, cx: &mut App) -> Su
         ..Default::default()
     });
     watch(runtime, cx);
+    // An unlock from a note window ends with the last one while the main window stays hidden.
+    cx.on_window_closed(|cx, _| {
+        let note_window_open = cx.windows().iter().any(|window| {
+            window
+                .downcast::<crate::note_window::NoteWindow>()
+                .is_some()
+        });
+        if !note_window_open
+            && read(cx, |lock| {
+                lock.hidden && lock.should_lock() && lock.unlocked
+            })
+        {
+            lock_app(cx);
+        }
+    })
+    .detach();
     window.observe_window_visibility(|visibility, window, cx| match visibility {
         WindowVisibility::Hidden if presence::ordered_out(window) => main_hidden(cx),
         WindowVisibility::Visible if cx.try_global::<AppLock>().is_some_and(|lock| lock.hidden) => {
@@ -577,6 +593,10 @@ pub fn main_shown(cx: &mut App) {
     if !read(cx, |lock| lock.hidden) {
         return;
     }
+    // Unlocked while hidden (from a note window): that does not open this window.
+    if read(cx, |lock| lock.should_lock() && lock.unlocked) {
+        lock_app(cx);
+    }
     let prompt = update(cx, |lock| {
         lock.hidden = false;
         if !lock.should_lock() || lock.unlocked {
@@ -596,6 +616,11 @@ pub fn is_gated(cx: &App) -> bool {
     read(cx, |lock| {
         (lock.available && lock.enabled.is_none()) || (lock.should_lock() && !lock.unlocked)
     })
+}
+
+/// A note's title for places the lock screen does not cover; empty while gated.
+pub fn title_outside_gate<'a>(title: &'a str, cx: &App) -> &'a str {
+    if is_gated(cx) { "" } else { title }
 }
 
 /// Replaces the main window's content while locked, or while the setting is still unknown.
