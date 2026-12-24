@@ -147,14 +147,19 @@ fn stop_on_the_floating_bar_brings_the_meeting_note_forward(cx: &mut gpui::TestA
             .app_entity
             .update(cx, |app, cx| app.meeting_host.press_floating_stop(cx))
     });
-    cx.run_until_parked();
+    // The note loads on the runtime's own threads before the route moves to it.
+    let route = |cx: &gpui::App| {
+        fixture
+            .app_entity
+            .read(cx)
+            .workspace
+            .read(cx)
+            .current_route()
+    };
+    super::wait_until(cx, |cx| cx.read(route) == Route::Session(session.clone()));
 
     cx.read(|cx| {
-        let app = fixture.app_entity.read(cx);
-        assert!(app.main_window_active);
-        assert_eq!(
-            app.workspace.read(cx).current_route(),
-            Route::Session(session.clone())
-        );
+        assert!(fixture.app_entity.read(cx).main_window_active);
+        assert_eq!(route(cx), Route::Session(session.clone()));
     });
 }
