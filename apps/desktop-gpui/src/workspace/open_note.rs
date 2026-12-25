@@ -3588,28 +3588,18 @@ impl NoteView {
                             let row = crate::i18n::locale_scope(
                                 SharedString::from(format!("note-tab-menu-locale-{msgid}")),
                                 label.locale,
-                                div()
-                                    .id(SharedString::from(format!("note-tab-menu-{msgid}")))
-                                    .a11y_menu_item(label.text)
-                                    .a11y_disabled(disabled)
-                                    .h(px(30.))
-                                    .px_3()
-                                    .rounded(radius::CONTROL)
-                                    .flex()
-                                    .items_center()
-                                    .text_sm()
-                                    .when_else(
-                                        disabled,
-                                        |row| row.opacity(0.5),
-                                        |row| {
-                                            row.cursor_pointer()
-                                                .hover(|style| style.bg(colors.accent))
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.choose_tab_menu(menu.clone(), msgid, cx)
-                                                }))
-                                        },
-                                    )
-                                    .child(label.text),
+                                resource_list::context_item(
+                                    SharedString::from(format!("note-tab-menu-{msgid}")),
+                                    label.text,
+                                    msgid == "Remove",
+                                    disabled,
+                                    colors,
+                                )
+                                .when(!disabled, |row| {
+                                    row.on_click(cx.listener(move |this, _, _, cx| {
+                                        this.choose_tab_menu(menu.clone(), msgid, cx)
+                                    }))
+                                }),
                             )
                             .into_any_element();
                             separator.into_iter().chain([row])

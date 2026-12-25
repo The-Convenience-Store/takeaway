@@ -414,22 +414,34 @@ pub fn context_menu(colors: Theme) -> gpui::Div {
         .border_color(colors.border)
 }
 
+/// A right-click menu item; the same states as [`menu_item`], in a shorter row.
 pub fn context_item(
     id: impl Into<gpui::ElementId>,
     label: &'static str,
+    destructive: bool,
+    disabled: bool,
     colors: Theme,
 ) -> Stateful<gpui::Div> {
     div()
         .id(id)
         .a11y_menu_item(label)
+        .a11y_disabled(disabled)
         .h(px(30.))
         .px_3()
         .rounded(radius::CONTROL)
         .flex()
         .items_center()
         .text_sm()
-        .cursor_pointer()
-        .hover(|style| style.bg(colors.accent))
+        .text_color(if destructive {
+            colors.destructive
+        } else {
+            colors.foreground
+        })
+        .when_else(
+            disabled,
+            |item| item.opacity(0.5),
+            |item| item.cursor_pointer().hover(|style| style.bg(colors.accent)),
+        )
         .child(label)
 }
 

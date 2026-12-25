@@ -170,32 +170,22 @@ impl PlayerView {
                                     crate::i18n::locale_scope(
                                         ("timeline-menu-locale", index),
                                         localized.locale,
-                                        div()
-                                            .id(("timeline-menu", index))
-                                            .a11y_menu_item(localized.text)
-                                            .a11y_disabled(disabled)
-                                            .h(px(30.))
-                                            .px_3()
-                                            .rounded(radius::CONTROL)
-                                            .flex()
-                                            .items_center()
-                                            .text_sm()
-                                            .text_color(colors.foreground)
-                                            .when_else(
-                                                disabled,
-                                                |item| item.opacity(0.5),
-                                                |item| {
-                                                    item.cursor_pointer()
-                                                        .hover(move |style| style.bg(colors.accent))
-                                                        .on_click(cx.listener(
-                                                            move |this, _, _, cx| {
-                                                                cx.stop_propagation();
-                                                                this.menu_action(action, cx);
-                                                            },
-                                                        ))
-                                                },
-                                            )
-                                            .child(localized.text),
+                                        resource_list::context_item(
+                                            ("timeline-menu", index),
+                                            localized.text,
+                                            matches!(action, MenuAction::Delete),
+                                            disabled,
+                                            colors,
+                                        )
+                                        .when(
+                                            !disabled,
+                                            |item| {
+                                                item.on_click(cx.listener(move |this, _, _, cx| {
+                                                    cx.stop_propagation();
+                                                    this.menu_action(action, cx);
+                                                }))
+                                            },
+                                        ),
                                     )
                                     .into_any_element()
                                 })

@@ -3431,31 +3431,23 @@ impl TranscriptView {
                             crate::i18n::locale_scope(
                                 SharedString::from(format!("transcript-tab-menu-locale:{label}")),
                                 resolved.locale,
-                                div()
-                                    .id(label)
-                                    .a11y_menu_item(resolved.text)
-                                    .a11y_disabled(disabled)
-                                    .h(px(30.))
-                                    .px_3()
-                                    .rounded(crate::ui::theme::radius::CONTROL)
-                                    .flex()
-                                    .items_center()
-                                    .text_sm()
-                                    .text_color(colors.foreground)
-                                    .when_else(
-                                        disabled,
-                                        |item| item.opacity(0.5),
-                                        |item| {
-                                            item.cursor_pointer()
-                                                .hover(move |style| style.bg(colors.accent))
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    cx.stop_propagation();
-                                                    this.tab_menu = None;
-                                                    this.tab_action(action, cx);
-                                                }))
-                                        },
-                                    )
-                                    .child(resolved.text),
+                                resource_list::context_item(
+                                    label,
+                                    resolved.text,
+                                    matches!(
+                                        action,
+                                        TabAction::ClearTranscript | TabAction::DeleteRecording
+                                    ),
+                                    disabled,
+                                    colors,
+                                )
+                                .when(!disabled, |item| {
+                                    item.on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.tab_menu = None;
+                                        this.tab_action(action, cx);
+                                    }))
+                                }),
                             )
                         })),
                 ),

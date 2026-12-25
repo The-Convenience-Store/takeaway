@@ -1576,9 +1576,9 @@ impl Render for LibraryView {
                                     cx.notify();
                                 }))
                                 .children(labels.into_iter().enumerate().map(|(index, label)| {
-                                    // A note menu ends with its delete, red like the ··· menu's.
+                                    // Every event action deletes; a note menu ends with its delete.
                                     let destructive =
-                                        menu.event.is_none() && index + 1 == menu_count;
+                                        menu.event.is_some() || index + 1 == menu_count;
                                     let highlight = if destructive {
                                         colors.alert
                                     } else {

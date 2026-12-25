@@ -940,8 +940,12 @@ impl TemplatesView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let pinned = self.template(&id).is_some_and(|template| template.pinned);
+        let favorite_label = if pinned { "Unfavorite" } else { "Favorite" };
         let favorite = id.clone();
         let duplicate = id.clone();
+        let item = |id: &'static str, label, destructive| {
+            context_item(id, label, destructive, false, colors)
+        };
         deferred(
             anchored()
                 .position(position)
@@ -955,27 +959,21 @@ impl TemplatesView {
                             cx.notify();
                         }))
                         .child(
-                            context_item(
-                                "favorite",
-                                if pinned { "Unfavorite" } else { "Favorite" },
-                                colors,
-                            )
-                            .on_click(cx.listener(
+                            item("favorite", favorite_label, false).on_click(cx.listener(
                                 move |this, _, _, cx| this.toggle_favorite(favorite.clone(), cx),
                             )),
                         )
                         .child(div().mx(px(-4.)).my_1().h(px(1.)).bg(colors.border))
                         .child(
-                            context_item("duplicate", crate::i18n::t("Duplicate", cx), colors)
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                            item("duplicate", crate::i18n::t("Duplicate", cx), false).on_click(
+                                cx.listener(move |this, _, _, cx| {
                                     this.duplicate(duplicate.clone(), cx)
-                                })),
-                        )
-                        .child(
-                            context_item("delete", crate::i18n::t("Delete", cx), colors).on_click(
-                                cx.listener(move |this, _, _, cx| this.delete(id.clone(), cx)),
+                                }),
                             ),
-                        ),
+                        )
+                        .child(item("delete", crate::i18n::t("Delete", cx), true).on_click(
+                            cx.listener(move |this, _, _, cx| this.delete(id.clone(), cx)),
+                        )),
                 ),
         )
         .with_priority(1)

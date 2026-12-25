@@ -2584,7 +2584,7 @@ impl CalendarView {
         );
         let items = [
             super::calendar_sidebar::MenuItem::new(reveal),
-            super::calendar_sidebar::MenuItem::new(crate::i18n::t("Delete note", cx))
+            super::calendar_sidebar::MenuItem::delete(crate::i18n::t("Delete note", cx))
                 .after_separator(),
         ];
         super::calendar_sidebar::context_menu(
@@ -2623,7 +2623,7 @@ impl CalendarView {
             crate::i18n::current_locale(cx),
         )
         .into_iter()
-        .map(super::calendar_sidebar::MenuItem::new);
+        .map(super::calendar_sidebar::MenuItem::delete);
         super::calendar_sidebar::context_menu(
             "calendar-event-menu",
             position,
