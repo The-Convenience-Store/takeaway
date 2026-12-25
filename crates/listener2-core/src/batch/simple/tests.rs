@@ -1975,3 +1975,29 @@ async fn a_paused_recording_uploads_without_its_paused_minutes_and_keeps_its_clo
     );
     server.abort();
 }
+
+#[tokio::test]
+async fn another_services_refused_key_never_reads_as_signed_out() {
+    for status in [StatusCode::UNAUTHORIZED, StatusCode::FORBIDDEN] {
+        let app = Router::new().fallback(move || async move { status });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let audio = tempfile::Builder::new().suffix(".wav").tempfile().unwrap();
+        write_test_wav(audio.path());
+        let error = run_direct_batch_with_timeout::<speech_client::DeepgramAdapter>(
+            "deepgram",
+            hosted_params(format!("http://{address}/v1"), audio.path()),
+            speech_interface::ListenParams::default(),
+            Duration::from_secs(5),
+        )
+        .await
+        .expect_err("the key was refused");
+        assert_eq!(
+            error.transcription_kind(),
+            speech_client::TranscriptionErrorKind::Other,
+            "{status}"
+        );
+        server.abort();
+    }
+}
