@@ -5,6 +5,12 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Language: en\n"
 
+msgid "Check again"
+msgstr "Check again"
+
+msgid "If you paid, it can take a few minutes."
+msgstr "If you paid, it can take a few minutes."
+
 msgid "Still transcribing the rest of this meeting."
 msgstr "Still transcribing the rest of this meeting."
 
@@ -14,8 +20,20 @@ msgstr "The rest is waiting for more hours. It starts again on its own."
 msgid "The rest is waiting. It starts again on its own."
 msgstr "The rest is waiting. It starts again on its own."
 
+msgid "This can take a moment."
+msgstr "This can take a moment."
+
+msgid "Updating your plan…"
+msgstr "Updating your plan…"
+
 msgid "We couldn't finish this transcript. Your audio is safe on this Mac."
 msgstr "We couldn't finish this transcript. Your audio is safe on this Mac."
+
+msgid "Your plan hasn’t changed yet"
+msgstr "Your plan hasn’t changed yet"
+
+msgid "Your plan hasn’t changed yet. If you paid, it can take a few minutes."
+msgstr "Your plan hasn’t changed yet. If you paid, it can take a few minutes."
 
 msgid "\"{title}\" is ready to read."
 msgstr "\"{title}\" is ready to read."
