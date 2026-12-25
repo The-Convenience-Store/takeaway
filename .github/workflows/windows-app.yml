@@ -6,6 +6,7 @@ on:
     branches: [staging]
     paths:
       - .github/workflows/windows-app.yml
+      - .github/scripts/windows_smoke.py
       - .cargo/**
       - apps/desktop-gpui/**
       - crates/**
@@ -40,3 +41,13 @@ jobs:
       # --keep-going so one run lists every crate that fails, not only the first.
       - run: cargo check --config ../../.github/ci-rust.toml --locked --keep-going --target x86_64-pc-windows-msvc -p desktop-gpui
       - run: cargo build --config ../../.github/ci-rust.toml --locked --target x86_64-pc-windows-msvc -p desktop-gpui
+      # Fails if the app does not stay open. The picture is for a person to check.
+      - run: python -I .github/scripts/windows_smoke.py
+        working-directory: .
+        timeout-minutes: 5
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-smoke
+          path: windows-smoke/
+          retention-days: 14
