@@ -1,5 +1,5 @@
-# Runs the recording crates' tests on Windows with made-up audio streams (issues 80 and 81). A real
-# microphone and speaker need a PC. Not a required check yet.
+# Runs the recording crates' tests, then the app's record-to-note test, on Windows with made-up audio
+# streams (issues 80 and 81). A real microphone and speaker need a PC. Not a required check yet.
 name: Windows capture
 
 on:
@@ -44,6 +44,9 @@ jobs:
         with:
           persist-credentials: false
       - working-directory: apps/desktop-gpui
+        shell: bash
         run: |
           rustup show active-toolchain || rustup toolchain install
-          cargo test --config ../../.github/ci-rust.toml --locked stop_path
+          cargo test --config ../../.github/ci-rust.toml --locked stop_path | tee stop_path.log
+          # A filter that matches nothing also passes, so check that a test ran.
+          grep -q "test result: ok\. [1-9]" stop_path.log
