@@ -108,6 +108,9 @@ impl TranscriptStore {
 /// How far apart two pieces can time one word. The widest seen was 196 ms.
 const SLIP_MS: i64 = 250;
 
+/// How close another of the same word has to be for the two copies to be in doubt.
+const NEAR_MS: i64 = 1_000;
+
 /// A piece starts with the last seconds of the one before it, which was cut there,
 /// mid-word if need be. From the middle of that overlap on, the later piece is the
 /// one that heard each word whole: returns the words to add and the saved ids they
@@ -140,9 +143,12 @@ fn seam_additions(
         touch && (plain(a) == plain(b) || inside && one_side(a, b))
     };
     // A short word gets a sliver of time, so its two copies can miss each other altogether.
-    // Each word saved in the repeated stretch may claim one such copy, never more: a word
-    // said twice stays twice.
+    // They are one word only when each piece heard it once around there: with a second one
+    // nearby the times can't say which is which, and a doubled word beats a lost one.
     let apart = |a: &Word, b: &Word| (a.start_ms - b.end_ms).max(b.start_ms - a.end_ms);
+    let alike = |word: &Word, old: &Word| {
+        plain(word) == plain(old) && one_side(word, old) && apart(word, old) <= NEAR_MS
+    };
     let saved = || {
         before.iter().chain(
             current
@@ -152,21 +158,14 @@ fn seam_additions(
     };
     let mut twins: HashMap<String, &str> = HashMap::new();
     for old in saved().filter(|old| (overlap.start..overlap.end).contains(&mid(old))) {
-        if recovered.iter().any(|word| meets(word, old)) {
+        let mut heard = recovered.iter().filter(|word| alike(word, old));
+        let (Some(twin), None) = (heard.next(), heard.next()) else {
             continue;
-        }
-        let twin = recovered
-            .iter()
-            .filter(|word| {
-                mid(word) >= seam
-                    && apart(word, old) <= SLIP_MS
-                    && one_side(word, old)
-                    && plain(word) == plain(old)
-                    && !twins.contains_key(&word.id)
-                    && !saved().any(|other| meets(word, other))
-            })
-            .min_by_key(|word| apart(word, old));
-        if let Some(twin) = twin {
+        };
+        if apart(twin, old) <= SLIP_MS
+            && saved().filter(|other| alike(other, old)).count() == 1
+            && !saved().any(|other| meets(twin, other))
+        {
             twins.insert(twin.id.clone(), &old.id);
         }
     }
@@ -319,14 +318,24 @@ mod tests {
                 "{saved} {heard}"
             );
         }
-        // Said twice this close: heard twice by both pieces, or only once by the earlier one.
+        // A word either piece heard twice is never cut to one, however far the clocks slip.
+        let once = [("very", 58_850, 58_910)];
+        let twice = [("very", 58_920, 58_980), ("very", 59_100, 59_160)];
+        for slip in (-130..=200).step_by(10) {
+            let slipped = twice.map(|(text, start, end)| (text, start + slip, end + slip));
+            assert!(stitched(&once, &slipped).len() >= 2, "later slipped {slip}");
+        }
         let saved = [("very", 59_010, 59_070), ("very", 59_200, 59_260)];
         let heard = [("very", 59_100, 59_160), ("very", 59_290, 59_350)];
-        assert_eq!(stitched(&saved, &heard), ["very", "very"]);
-        assert_eq!(
-            stitched(&saved[..1], &[heard[0], ("very", 59_300, 59_360)]),
-            ["very", "very"]
-        );
+        // Two heard by each, out of step: in doubt, nothing is taken away.
+        assert_eq!(stitched(&saved, &heard), ["very"; 4]);
+        for slip in (-200..=200).step_by(10) {
+            let slipped = saved.map(|(text, start, end)| (text, start + slip, end + slip));
+            assert!(
+                stitched(&slipped, &heard[..1]).len() >= 2,
+                "earlier slipped {slip}"
+            );
+        }
         // One piece's own repeat is never merged, nor a word further apart than a slip.
         assert_eq!(stitched(&[], &heard), ["very", "very"]);
         assert_eq!(
