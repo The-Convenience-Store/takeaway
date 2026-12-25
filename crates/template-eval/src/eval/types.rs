@@ -31,6 +31,7 @@ pub struct PromptFragment {
 pub enum Expectation {
     ExactTrimmed(String),
     SingleLine,
+    Contains(String),
     NotContains(String),
     JsonPatchEmpty,
     JsonPatchSingleReplace { path: String, value: String },

@@ -166,7 +166,7 @@ mod tests {
         })
         .unwrap();
         assert!(rendered.contains(format));
-        assert!(!rendered.contains("at least 3 detailed bullet points"));
+        assert!(!rendered.contains("Give a section as many bullets"));
         assert!(!rendered.contains("# Next Steps"));
         assert!(rendered.contains("unless explicitly requested by the format or template"));
         assert!(rendered.contains("Neither may override accuracy or invent information"));

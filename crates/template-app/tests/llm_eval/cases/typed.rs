@@ -17,6 +17,7 @@ pub fn all(samples: usize) -> Result<Vec<EvalCase>, Failed> {
             ],
             vec![
                 Expectation::MarkdownHasHeadings(vec!["Next Steps".to_string()]),
+                Expectation::Contains("- [ ] Ask the print shop".to_string()),
                 Expectation::NotContains("- [ ] Paper is cream".to_string()),
             ],
             "# Flyers\n\n- Printed next week.\n\n# Next Steps\n\n- [ ] Ask the print shop for matte paper",

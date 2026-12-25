@@ -32,6 +32,13 @@ impl Expectation {
                     Err("expected a single-line response".to_string())
                 }
             }
+            Self::Contains(needle) => {
+                if output.contains(needle) {
+                    Ok(())
+                } else {
+                    Err(format!("output should contain {:?}", needle))
+                }
+            }
             Self::NotContains(needle) => {
                 if output.contains(needle) {
                     Err(format!("output should not contain {:?}", needle))
