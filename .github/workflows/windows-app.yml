@@ -8,6 +8,8 @@ on:
       - .github/workflows/windows-app.yml
       - .github/scripts/windows_smoke.py
       - .cargo/**
+      - .github/ci-rust.toml
+      - packages/design-system/**
       - apps/desktop-gpui/**
       - crates/**
       - Cargo.toml
