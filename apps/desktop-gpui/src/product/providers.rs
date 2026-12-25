@@ -1449,6 +1449,8 @@ impl ProviderView {
                         } = part
                         {
                             if wrote_secret {
+                                // A note that gave up on a refused key tries the new one.
+                                crate::application::retry::kick("key_saved", cx);
                                 let rev = this
                                     .secret_revisions
                                     .entry((this.kind, provider.to_owned()))
@@ -2543,6 +2545,21 @@ mod tests {
             assert_eq!(view.secret.read(cx).buffer.text, "typed-key");
             assert!(view.has_unsaved(cx));
         });
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn saving_a_key_tries_waiting_notes_again(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        let mut kicks = cx.update(crate::application::retry::kick_channel_for_test);
+        fixture.view.update(cx, |view, cx| {
+            view.expanded = Some("deepgram");
+            view.secret
+                .update(cx, |input, cx| input.set_text("new-key".into(), cx));
+            view.save_provider(cx);
+        });
+        fixture.settle(cx);
+        assert!(kicks.try_recv().is_ok());
         fixture.shutdown();
     }
 

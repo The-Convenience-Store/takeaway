@@ -166,7 +166,10 @@ pub(crate) fn is_refusal(error: &ServiceError) -> bool {
     use desktop_runtime::TranscriptionErrorKind as Kind;
     match error.transcription_kind() {
         Some(kind) => {
-            matches!(kind, Kind::SignedOut | Kind::OutOfHours | Kind::Paused) || is_busy(error)
+            matches!(
+                kind,
+                Kind::SignedOut | Kind::KeyRefused | Kind::OutOfHours | Kind::Paused
+            ) || is_busy(error)
         }
         // The app's own answers before any request: no session (typed), or no plan.
         None => {
@@ -225,8 +228,9 @@ pub(crate) async fn send(
     .await
 }
 
-/// A backlog after a break goes up two at a time. The first failure leaves the rest to the
-/// pass that follows, which keeps count and knows what stops it.
+/// A backlog after a break goes up two at a time, once a first piece alone got through. The first
+/// failure leaves the rest to the pass that follows, which keeps count and knows what stops it.
+/// A refusal that isn't just a busy service is returned: that pass sends nothing more.
 pub(super) async fn catch_up(
     recovery: &Recovery,
     (runtime, resolver, store, directory, session): (
@@ -239,14 +243,15 @@ pub(super) async fn catch_up(
     primary: &CaptureTarget,
     inherited: &[CaptureTarget],
     earliest_ms: u64,
-) {
+) -> Result<()> {
     let mut cursor = None;
+    let mut answered = false;
     loop {
         let Ok(chunks) = Recovery::chunks_after(directory.to_path_buf(), cursor).await else {
-            return;
+            return Ok(());
         };
         let Some(last) = chunks.last() else {
-            return;
+            return Ok(());
         };
         cursor = Some((last.capture_started_at, last.start_ms));
         let mut own: Vec<_> = chunks
@@ -266,11 +271,17 @@ pub(super) async fn catch_up(
             continue;
         }
         while own.len() >= 2 {
-            let pair = own.drain(..2).collect();
-            let sent = send(recovery, store, session, primary, resolver, pair).await;
-            if sent.iter().any(|(_, result)| result.is_err()) {
-                return;
+            let next = own.drain(..if answered { 2 } else { 1 }).collect();
+            for (_, result) in send(recovery, store, session, primary, resolver, next).await {
+                if let Err(error) = result {
+                    return if is_refusal(&error) && !is_busy(&error) {
+                        Err(error)
+                    } else {
+                        Ok(())
+                    };
+                }
             }
+            answered = true;
         }
     }
 }

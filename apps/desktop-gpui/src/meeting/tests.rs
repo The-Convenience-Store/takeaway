@@ -207,6 +207,7 @@ async fn provider_fixture() -> NetworkFixture {
 }
 mod account_audio;
 mod long_meeting;
+mod refused_key;
 mod stop_path;
 #[tokio::test]
 async fn canonical_provider_settings_cloud_admission_and_local_paths() {
@@ -4394,8 +4395,8 @@ async fn startup_recovery_skips_a_busy_note_and_stops_a_note_whose_every_chunk_f
     assert!(reports[0].result.is_err());
     assert_eq!(
         attempts.load(std::sync::atomic::Ordering::SeqCst),
-        5,
-        "two go up together, then three in a row stop the note's loop"
+        4,
+        "one goes up alone, then three in a row stop the note's loop"
     );
     assert!((0..6).all(|minute| path(minute * 1_000).exists()));
     fixture.close().await;

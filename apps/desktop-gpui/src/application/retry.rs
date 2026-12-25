@@ -156,7 +156,8 @@ struct Failing {
 
 /// Each waiting note's failed passes in a row. Offline passes don't count: nothing was sent.
 /// Nor do refusals that pass by themselves or wait on the person (`recovery::is_refusal`): busy,
-/// signed out, out of hours or paused. Those notes keep waiting, however long it takes.
+/// signed out, out of hours or paused. Those notes keep waiting, however long it takes. A refused
+/// own key is the exception.
 #[derive(Default)]
 pub(crate) struct Tries(HashMap<SessionId, Failing>);
 
@@ -173,9 +174,12 @@ impl Tries {
                     self.0.remove(&report.session);
                 }
                 // Busy (the app or its Keychain not ready yet) sent nothing: not a failed try.
+                // A refused own key is the one refusal that counts: saving a new one kicks.
                 Err(error)
                     if !offline(error)
-                        && !recovery::is_refusal(error)
+                        && (!recovery::is_refusal(error)
+                            || error.transcription_kind()
+                                == Some(TranscriptionErrorKind::KeyRefused))
                         && !matches!(error, desktop_runtime::ServiceError::Busy) =>
                 {
                     let failing = self.0.entry(report.session.clone()).or_default();

@@ -939,7 +939,7 @@ async fn transcribe_chunks(
         }
     };
     let each = (runtime, resolver, store, directory, session);
-    rows::catch_up(&recovery, each, primary, inherited, earliest_ms).await;
+    rows::catch_up(&recovery, each, primary, inherited, earliest_ms).await?;
     'chunks: loop {
         if failures_in_a_row >= 3 {
             break;

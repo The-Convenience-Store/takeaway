@@ -6417,6 +6417,7 @@ async fn repair_current_once(
         };
         let mut cursor: Option<(u64, u64)> = None;
         let mut deferred_error = None;
+        let mut answered = false;
         loop {
             // Advance a cursor past every examined chunk so a full page of inherited chunks cannot
             // hide the current capture's later chunks.
@@ -6438,7 +6439,10 @@ async fn repair_current_once(
                 }
             }
             while !own.is_empty() {
-                let next = own.drain(..at_once(own.len())).collect();
+                // The first goes alone: a refusal then costs one upload, not two.
+                let next = own
+                    .drain(..if answered { at_once(own.len()) } else { 1 })
+                    .collect();
                 persistence.flush().await?;
                 let sent = send(
                     &repair.recovery,
@@ -6453,6 +6457,7 @@ async fn repair_current_once(
                 for (end, result) in sent {
                     match result {
                         Ok(()) => {
+                            answered = true;
                             recovered_through = recovered_through.max(end);
                             repaired_any = true;
                         }

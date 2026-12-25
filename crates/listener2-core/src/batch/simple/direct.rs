@@ -488,7 +488,7 @@ pub(super) async fn run_direct_batch_with_timeout<A: BatchSttAdapter>(
                 use speech_client::TranscriptionErrorKind as Kind;
                 let kind = match err.transcription_kind() {
                     kind if A::HOSTED => kind,
-                    Kind::SignedOut => Kind::Other,
+                    Kind::SignedOut => Kind::KeyRefused,
                     _ if err.cut_mid_send() => Kind::Other,
                     kind => kind,
                 };
