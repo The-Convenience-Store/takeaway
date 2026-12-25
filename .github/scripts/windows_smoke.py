@@ -1,4 +1,5 @@
 """Opens the built Windows app on a throwaway profile with one made-up note and takes a picture of the screen."""
+import ctypes
 import pathlib
 import sqlite3
 import subprocess
@@ -17,18 +18,34 @@ $image.Save($args[0])
 """
 
 
-def run_app(profile, log, picture=None):
-    """Runs the app for half a minute. It must still be running then."""
+def take(profile, picture):
+    script = profile / "shot.ps1"
+    script.write_text(SHOT)
+    subprocess.run(["powershell", "-ExecutionPolicy", "Bypass", "-File", script, OUT / picture], check=True)
+
+
+def click(x, y):
+    """Clicks a point of the runner's 1024 by 768 screen."""
+    ctypes.windll.user32.SetCursorPos(x, y)
+    ctypes.windll.user32.mouse_event(2, 0, 0, 0, 0)
+    ctypes.windll.user32.mouse_event(4, 0, 0, 0, 0)
+
+
+def run_app(profile, log, pictures=()):
+    """Runs the app for half a minute. It must still be running then.
+
+    Each of `pictures` is a name and where to click first, if anywhere."""
     with open(OUT / log, "wb") as out:
         app = subprocess.Popen([APP, "--profile", profile], stdout=out, stderr=out)
         try:
             time.sleep(30)
             if app.poll() is not None:
                 sys.exit(f"The app exited with code {app.returncode}:\n{(OUT / log).read_text(errors='replace')}")
-            if picture:
-                script = profile / "shot.ps1"
-                script.write_text(SHOT)
-                subprocess.run(["powershell", "-ExecutionPolicy", "Bypass", "-File", script, OUT / picture], check=True)
+            for picture, point in pictures:
+                if point:
+                    click(*point)
+                    time.sleep(5)
+                take(profile, picture)
         finally:
             app.kill()
             app.wait()
@@ -42,4 +59,10 @@ with sqlite3.connect(profile / "library.sqlite") as db:
     db.execute("INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('onboarding_needed', 'false')")
     db.execute("INSERT INTO sessions (id, title) VALUES ('smoke-note', 'Made-up note: planting the herb bed')")
 db.close()
-run_app(profile, "with-note.log", "with-note.png")
+NOTE, SETTINGS = (482, 170), (64, 697)
+PICTURES = [("with-note.png", None), ("note.png", NOTE), ("settings.png", SETTINGS)]
+run_app(profile, "light.log", PICTURES)
+with sqlite3.connect(profile / "library.sqlite") as db:
+    db.execute("INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('theme', '\"dark\"')")
+db.close()
+run_app(profile, "dark.log", [("dark-" + name, point) for name, point in PICTURES])
