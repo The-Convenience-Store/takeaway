@@ -1,0 +1,42 @@
+# Builds the desktop app on Windows while it is being ported (issue 79). Not a required check yet.
+name: Windows app
+
+on:
+  pull_request:
+    branches: [staging]
+    paths:
+      - .github/workflows/windows-app.yml
+      - .cargo/**
+      - apps/desktop-gpui/**
+      - crates/**
+      - Cargo.toml
+      - Cargo.lock
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+        # The app pins a newer Rust than the root workspace.
+        working-directory: apps/desktop-gpui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      # --keep-going so one run lists every crate that fails, not only the first.
+      - run: cargo check --config ../../.github/ci-rust.toml --locked --keep-going --target x86_64-pc-windows-msvc -p desktop-gpui
+      - run: cargo build --config ../../.github/ci-rust.toml --locked --target x86_64-pc-windows-msvc -p desktop-gpui
