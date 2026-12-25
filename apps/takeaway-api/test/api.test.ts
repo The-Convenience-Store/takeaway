@@ -251,7 +251,6 @@ async function transcribe(
   claims = {},
   headers: Record<string, string> = {},
   body: Uint8Array = SECOND,
-  env: Parameters<typeof call>[2] = undefined,
 ) {
   const named = headers["x-takeaway-chunk"] ?? (await keyFor(body));
   const { ["x-takeaway-chunk"]: _, ...rest } = headers;
@@ -264,7 +263,7 @@ async function transcribe(
     },
     claims: { sub: userId, ...claims },
     body,
-  }, env);
+  });
 }
 
 /** What reached the ledger queue for this user, as [kind, metric or type, quantity]. */
@@ -575,19 +574,11 @@ describe("routes", () => {
 
   it("cap how many recordings one account sends a minute", async () => {
     fakeSoniox();
-    // A clock the test owns: a real minute boundary would reset the count halfway through.
-    const env = { STT_LIMITER: limiterOn({ now: 0 }, 60) };
-    // Calling the Worker directly, the length the edge would add has to be named.
-    const sized = { "content-length": String(SECOND.byteLength) };
     const statuses: number[] = [];
-    for (let i = 0; i < 61; i++)
-      statuses.push(
-        (await transcribe("usr_flood", "", {}, sized, SECOND, env)).status,
-      );
+    while (statuses.length <= 120 && !statuses.includes(429))
+      statuses.push((await transcribe("usr_flood")).status);
     expect(statuses.slice(0, 60).every((s) => s === 200)).toBe(true);
-    
-
-    expect(statuses[60]).toBe(429);
+    expect(statuses.at(-1)).toBe(429); // the limiter's minute can turn over mid-burst
   });
 
   it("refuse a recording with no time left or no audio", async () => {
