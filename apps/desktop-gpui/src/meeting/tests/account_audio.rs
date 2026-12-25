@@ -100,6 +100,9 @@ async fn an_upload_asks_to_leave_paused_time_out_only_when_the_note_recorded_a_p
             )
             .await;
         assert!(trims(&services).await, "{key} recorded");
+        // Recovery and Re-transcribe from saved pieces build their upload here instead.
+        let recovery = services.recovery_resolver()(fixture.session.clone(), path.clone());
+        assert!(recovery.await.unwrap().trim_pauses, "{key} on recovery");
     }
     fixture.close().await;
 }
