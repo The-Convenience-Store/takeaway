@@ -237,6 +237,11 @@ fn plan_status(
     }
 }
 
+/// "Check again" does the round refresh button's job, so only one of them shows.
+fn shows_refresh(notice: Option<account::PlanNotice>) -> bool {
+    notice != Some(account::PlanNotice::Unchanged)
+}
+
 /// Billing's buttons as (checkout, billing portal). A team seat is bought by the team, and only
 /// a subscription has a portal to manage. A canceled plan still running is renewed in the
 /// portal, since a fresh checkout would start a second subscription.
@@ -1365,7 +1370,7 @@ impl ProductPane {
                                     ),
                                 )
                             })
-                            .child({
+                            .children(shows_refresh(notice).then(|| {
                                 let refresh = crate::i18n::t_resolved("Refresh plan", cx);
                                 let tip_colors = *colors;
                                 let refresh_hover = colors.muted;
@@ -1420,7 +1425,7 @@ impl ProductPane {
                                         14.,
                                         colors.foreground,
                                     ))
-                            }),
+                            })),
                     ),
         )
     }
@@ -1615,6 +1620,14 @@ fn delete_account(url: &str, cx: &mut gpui::App) {
 mod tests {
     use super::{bar_limit, used_amount};
     use crate::product::account;
+
+    #[test]
+    fn check_again_replaces_the_refresh_button() {
+        use crate::product::account::PlanNotice::*;
+        assert!(!super::shows_refresh(Some(Unchanged)));
+        assert!(super::shows_refresh(Some(Updating)));
+        assert!(super::shows_refresh(None));
+    }
 
     #[test]
     fn usage_reads_as_time_used_and_never_says_zero_used_for_more_than_the_limit() {
