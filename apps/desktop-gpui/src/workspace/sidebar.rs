@@ -267,6 +267,8 @@ pub(crate) fn upgrade_card_shown(cx: &gpui::App) -> bool {
         .is_some_and(|claims| upgrade_message(&claims, now, "en").is_some())
 }
 
+use crate::product::account::PlanNotice;
+
 fn upgrade_card(colors: Theme, cx: &mut Context<WorkspaceView>) -> Option<gpui::Div> {
     let account = crate::product::account::current(cx);
     let now = std::time::SystemTime::now()
@@ -277,7 +279,24 @@ fn upgrade_card(colors: Theme, cx: &mut Context<WorkspaceView>) -> Option<gpui::
     let (line, action) = upgrade_message(claims, now, locale)?;
     let ends = upgrade_ends(claims, now, locale);
     let opening = crate::product::account::opening_plans(cx);
-    let action = crate::i18n::t_resolved(if opening { "Opening plans…" } else { action }, cx);
+    let action = if opening { "Opening plans…" } else { action };
+    let notice = crate::product::account::plan_notice(cx);
+    let t = |msgid| crate::i18n::t_for(locale, msgid).into_owned();
+    let (line, ends, action) = match notice {
+        Some(PlanNotice::Updating) => (
+            t("Updating your plan…"),
+            Some(t("This can take a moment.")),
+            None,
+        ),
+        Some(PlanNotice::Unchanged) => (
+            t("Your plan hasn’t changed yet"),
+            Some(t("If you paid, it can take a few minutes.")),
+            Some("Check again"),
+        ),
+        None => (line, ends, Some(action)),
+    };
+    let action = action.map(|action| crate::i18n::t_resolved(action, cx));
+    let unchanged = notice == Some(PlanNotice::Unchanged);
     Some(
         div().px_2().pb_2().child(
             div()
@@ -307,7 +326,7 @@ fn upgrade_card(colors: Theme, cx: &mut Context<WorkspaceView>) -> Option<gpui::
                                 .child(ends)
                         })),
                 )
-                .child(
+                .children(action.map(|action| {
                     div()
                         .id("sidebar-upgrade")
                         .a11y_button(action.text)
@@ -331,12 +350,16 @@ fn upgrade_card(colors: Theme, cx: &mut Context<WorkspaceView>) -> Option<gpui::
                             ))
                         })
                         .when(!opening, |button| {
-                            button
-                                .cursor_pointer()
-                                .on_click(|_, _, cx| crate::product::account::open_checkout(cx))
+                            button.cursor_pointer().on_click(move |_, _, cx| {
+                                if unchanged {
+                                    crate::product::account::watch_plan_on_return(cx)
+                                } else {
+                                    crate::product::account::open_checkout(cx)
+                                }
+                            })
                         })
-                        .child(action.text),
-                ),
+                        .child(action.text)
+                })),
         ),
     )
 }

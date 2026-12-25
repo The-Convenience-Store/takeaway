@@ -53,6 +53,7 @@ pub(super) struct AccountFocus {
     pub(super) checkout: FocusHandle,
     pub(super) manage: FocusHandle,
     pub(super) team: FocusHandle,
+    pub(super) check_again: FocusHandle,
     pub(super) refresh: FocusHandle,
     pub(super) sign_out: FocusHandle,
     pub(super) cancel_sign_out: FocusHandle,
@@ -68,6 +69,7 @@ impl AccountFocus {
             checkout: handle(2),
             manage: handle(3),
             team: handle(4),
+            check_again: handle(2),
             refresh: handle(5),
             sign_out: handle(0),
             cancel_sign_out: handle(0),
@@ -1081,9 +1083,12 @@ impl ProductPane {
         let now = account::now();
         let standing_now = claims.standing(now);
         let (checkout, manage) = billing_buttons(&claims, now);
-        // Nothing to offer until the plan has loaded.
-        let checkout = checkout && account.claims.is_some();
-        let manage_primary = manage_leads(manage, checkout, standing_now);
+        let notice = account::plan_notice(cx);
+        let updating = notice == Some(account::PlanNotice::Updating);
+        let unchanged = notice == Some(account::PlanNotice::Unchanged);
+        // Nothing to offer until the plan has loaded, or while it's being updated.
+        let checkout = checkout && account.claims.is_some() && !updating;
+        let manage_primary = notice.is_none() && manage_leads(manage, checkout, standing_now);
         let label = account
             .claims
             .as_ref()
@@ -1106,7 +1111,33 @@ impl ProductPane {
         let trial_end = claims
             .period_end
             .filter(|_| claims.trial_days_left(now).is_some());
-        let status: Option<AnyElement> = if trial_end.is_some() {
+        let status: Option<AnyElement> = if updating {
+            Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(crate::chat::spinner(
+                        "billing-updating-spinner",
+                        12.,
+                        colors.primary,
+                    ))
+                    .child(crate::i18n::t("Updating your plan…", cx).to_owned())
+                    .into_any_element(),
+            )
+        } else if unchanged {
+            Some(
+                div()
+                    .child(
+                        crate::i18n::t(
+                            "Your plan hasn’t changed yet. If you paid, it can take a few minutes.",
+                            cx,
+                        )
+                        .to_owned(),
+                    )
+                    .into_any_element(),
+            )
+        } else if trial_end.is_some() {
             Some(
                 div()
                     .children(trial_hours_line(&claims, locale).map(|line| {
@@ -1204,6 +1235,23 @@ impl ProductPane {
                             .flex()
                             .items_center()
                             .gap_2()
+                            .when(unchanged, |row| {
+                                row.child(
+                                    pill(
+                                        "billing-check-again",
+                                        crate::i18n::t_resolved("Check again", cx),
+                                        true,
+                                        false,
+                                        self.account_focus.check_again.is_focused(window),
+                                        colors,
+                                    )
+                                    .a11y_keyboard_activate(
+                                        &self.account_focus.check_again,
+                                        cx,
+                                        |_, _, cx| account::watch_plan_on_return(cx),
+                                    ),
+                                )
+                            })
                             .when(checkout, |row| {
                                 let opening = account::opening_plans(cx);
                                 let disabled = busy || opening;
@@ -1211,7 +1259,7 @@ impl ProductPane {
                                     pill(
                                         "billing-checkout",
                                         crate::i18n::t_resolved(checkout_label(&claims, opening), cx),
-                                        !manage_primary,
+                                        !manage_primary && !unchanged,
                                         false,
                                         self.account_focus.checkout.is_focused(window),
                                         colors,

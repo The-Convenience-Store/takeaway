@@ -291,6 +291,9 @@ impl PlatformAccount {
         Box::pin(async move {
             host.open_url(url?).await?;
             // Coming back to the app reads the plan again, even inside the recheck window.
+            platform
+                .from_checkout
+                .store(checkout, std::sync::atomic::Ordering::Relaxed);
             platform.checkout_opened();
             Ok(())
         })
@@ -677,6 +680,24 @@ mod tests {
         cx.run_until_parked();
         futures::executor::block_on(open).unwrap();
         assert!(account.platform.awaiting_plan());
+    }
+
+    #[gpui::test]
+    fn coming_back_with_the_plan_unchanged_says_it_is_updating(cx: &mut gpui::TestAppContext) {
+        use crate::product::account::{PlanNotice, plan_notice, watch_plan_on_return};
+        let (account, _directory) = account(cx);
+        cx.update(|cx| cx.set_global(account.clone()));
+        cx.update(watch_plan_on_return);
+        assert_eq!(
+            cx.update(|cx| plan_notice(cx)),
+            None,
+            "no billing page was opened"
+        );
+        let open = cx.background_executor.spawn(account.billing(true));
+        cx.run_until_parked();
+        futures::executor::block_on(open).unwrap();
+        cx.update(watch_plan_on_return);
+        assert_eq!(cx.update(|cx| plan_notice(cx)), Some(PlanNotice::Updating));
     }
 
     #[gpui::test]

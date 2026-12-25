@@ -79,12 +79,16 @@ pub fn open_checkout_then(cx: &mut App, on_error: impl FnOnce(String, &mut App) 
             .claims
             .is_some_and(|claims| claims.renews_in_portal(now()));
         let open = account.billing(checkout);
+        set_plan_notice(None, cx);
         let executor = cx.background_executor().clone();
         track_opening(
             async move {
                 open.await?;
+                let watch = watch_checkout(account, executor.clone());
                 executor
-                    .spawn(watch_checkout(account, executor.clone()))
+                    .spawn(async move {
+                        watch.await;
+                    })
                     .detach();
                 Ok::<_, desktop_runtime::ServiceError>(())
             },
@@ -94,17 +98,51 @@ pub fn open_checkout_then(cx: &mut App, on_error: impl FnOnce(String, &mut App) 
     }
 }
 
+/// What the plan cards say after coming back from a billing page with the plan unchanged.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PlanNotice {
+    Updating,
+    /// Checkout only: most visits to the portal change nothing, so they end quietly.
+    Unchanged,
+}
+
+struct Returned(Option<PlanNotice>);
+impl gpui::Global for Returned {}
+
+/// Nothing once the plan has changed.
+pub fn plan_notice(cx: &App) -> Option<PlanNotice> {
+    let account = cx.try_global::<crate::application_services::PlatformAccount>()?;
+    let notice = cx.try_global::<Returned>()?.0;
+    notice.filter(|_| account.platform.awaiting_plan())
+}
+
+fn set_plan_notice(notice: Option<PlanNotice>, cx: &mut App) {
+    cx.set_global(Returned(notice));
+    cx.refresh_windows();
+}
+
 /// Coming back from checkout or the billing portal with the plan unchanged watches it again:
 /// the payment can reach the account after the person is already here.
-pub fn watch_plan_on_return(cx: &App) {
-    if let Some(account) = cx.try_global::<crate::application_services::PlatformAccount>()
-        && account.platform.awaiting_plan()
-    {
-        let executor = cx.background_executor().clone();
-        executor
-            .spawn(watch_checkout(account.clone(), executor.clone()))
-            .detach();
-    }
+pub fn watch_plan_on_return(cx: &mut App) {
+    let Some(account) = cx
+        .try_global::<crate::application_services::PlatformAccount>()
+        .filter(|account| account.platform.awaiting_plan())
+        .cloned()
+    else {
+        return;
+    };
+    set_plan_notice(Some(PlanNotice::Updating), cx);
+    let executor = cx.background_executor().clone();
+    cx.spawn(async move |cx| {
+        if watch_checkout(account.clone(), executor).await {
+            let checkout = account
+                .platform
+                .from_checkout
+                .load(std::sync::atomic::Ordering::Relaxed);
+            cx.update(|cx| set_plan_notice(checkout.then_some(PlanNotice::Unchanged), cx));
+        }
+    })
+    .detach();
 }
 
 /// How often, and for how long, the plan is read again once a billing page opens, and on the
@@ -115,7 +153,7 @@ const PLAN_WATCH: std::time::Duration = std::time::Duration::from_secs(120);
 async fn watch_checkout(
     account: crate::application_services::PlatformAccount,
     executor: gpui::BackgroundExecutor,
-) {
+) -> bool {
     let plan = |account: &crate::application_services::PlatformAccount| {
         account
             .platform
@@ -144,6 +182,7 @@ async fn watch_checkout(
         },
     )
     .await;
+    NEWEST.load(Relaxed) == mine
 }
 
 /// Refreshes every [`PLAN_POLL`] until the plan differs from `before`, [`PLAN_WATCH`] ends or
