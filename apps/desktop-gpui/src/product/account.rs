@@ -83,11 +83,9 @@ pub fn open_checkout_then(cx: &mut App, on_error: impl FnOnce(String, &mut App) 
         track_opening(
             async move {
                 open.await?;
-                if checkout {
-                    executor
-                        .spawn(watch_checkout(account, executor.clone()))
-                        .detach();
-                }
+                executor
+                    .spawn(watch_checkout(account, executor.clone()))
+                    .detach();
                 Ok::<_, desktop_runtime::ServiceError>(())
             },
             cx,
@@ -96,8 +94,21 @@ pub fn open_checkout_then(cx: &mut App, on_error: impl FnOnce(String, &mut App) 
     }
 }
 
-/// How often, and for how long, the plan is read again once checkout opens. Coming back to
-/// the app reads it too, so a slower payment still shows.
+/// Coming back from checkout or the billing portal with the plan unchanged watches it again:
+/// the payment can reach the account after the person is already here.
+pub fn watch_plan_on_return(cx: &App) {
+    if let Some(account) = cx.try_global::<crate::application_services::PlatformAccount>()
+        && account.platform.awaiting_plan()
+    {
+        let executor = cx.background_executor().clone();
+        executor
+            .spawn(watch_checkout(account.clone(), executor.clone()))
+            .detach();
+    }
+}
+
+/// How often, and for how long, the plan is read again once a billing page opens, and on the
+/// way back from it.
 const PLAN_POLL: std::time::Duration = std::time::Duration::from_secs(3);
 const PLAN_WATCH: std::time::Duration = std::time::Duration::from_secs(120);
 
@@ -112,15 +123,20 @@ async fn watch_checkout(
             .claims
             .map(|claims| (claims.plan, claims.status))
     };
-    // One watch at a time: another checkout click while it runs doesn't add a second poller.
-    static WATCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if WATCHING.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        return;
-    }
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    // One watch at a time: the newest starts the two minutes again and the older one stops.
+    static NEWEST: AtomicU64 = AtomicU64::new(0);
+    let mine = NEWEST.fetch_add(1, Relaxed) + 1;
     let before = plan(&account);
     watch_plan(
         before,
-        || executor.timer(PLAN_POLL),
+        || {
+            let timer = executor.timer(PLAN_POLL);
+            async move {
+                timer.await;
+                NEWEST.load(Relaxed) == mine
+            }
+        },
         || {
             let refresh = account.refresh();
             let account = account.clone();
@@ -128,15 +144,15 @@ async fn watch_checkout(
         },
     )
     .await;
-    WATCHING.store(false, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Refreshes every [`PLAN_POLL`] until the plan differs from `before` or [`PLAN_WATCH`] ends.
+/// Refreshes every [`PLAN_POLL`] until the plan differs from `before`, [`PLAN_WATCH`] ends or
+/// `wait` says the watch is no longer wanted.
 /// `refresh` yields the plan after a good refresh. With no plan `before`, the first good read
 /// becomes it. Returns how many refreshes ran.
 async fn watch_plan<
     P: PartialEq,
-    W: std::future::Future,
+    W: std::future::Future<Output = bool>,
     R: std::future::Future<Output = Option<Option<P>>>,
 >(
     mut before: Option<P>,
@@ -145,7 +161,9 @@ async fn watch_plan<
 ) -> u32 {
     let polls = (PLAN_WATCH.as_secs() / PLAN_POLL.as_secs()) as u32;
     for poll in 1..=polls {
-        wait().await;
+        if !wait().await {
+            return poll - 1;
+        }
         let Some(plan) = refresh().await else {
             continue;
         };
@@ -572,7 +590,7 @@ mod tests {
             let mut refreshes = 0;
             block_on(super::watch_plan(
                 Some("none"),
-                || ready(()),
+                || ready(true),
                 || {
                     refreshes += 1;
                     // A failed refresh in the middle keeps watching.
@@ -590,12 +608,30 @@ mod tests {
     }
 
     #[test]
+    fn a_watch_that_a_newer_one_replaced_reads_nothing_more() {
+        use futures::{executor::block_on, future::ready};
+        let (mut waits, mut refreshes) = (0, 0);
+        let polls = block_on(super::watch_plan(
+            Some("none"),
+            || {
+                waits += 1;
+                ready(waits < 3)
+            },
+            || {
+                refreshes += 1;
+                ready(Some(Some("none")))
+            },
+        ));
+        assert_eq!((polls, refreshes), (2, 2));
+    }
+
+    #[test]
     fn with_no_plan_at_checkout_the_first_read_is_the_baseline() {
         use futures::{executor::block_on, future::ready};
         let mut refreshes = 0;
         let polls = block_on(super::watch_plan(
             None,
-            || ready(()),
+            || ready(true),
             || {
                 refreshes += 1;
                 ready(Some(Some(if refreshes >= 4 { "light" } else { "trial" })))

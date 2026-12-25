@@ -290,10 +290,8 @@ impl PlatformAccount {
         let (platform, host) = (self.platform.clone(), self.host.clone());
         Box::pin(async move {
             host.open_url(url?).await?;
-            if checkout {
-                // Coming back to the app reads the plan again, even inside the recheck window.
-                platform.checkout_opened();
-            }
+            // Coming back to the app reads the plan again, even inside the recheck window.
+            platform.checkout_opened();
             Ok(())
         })
     }
@@ -669,6 +667,16 @@ mod tests {
         // Reading the plan back doesn't wait for the lane either.
         futures::executor::block_on(account.refresh()).unwrap();
         futures::executor::block_on(account.recheck(std::time::Duration::ZERO)).unwrap();
+    }
+
+    #[gpui::test]
+    fn coming_back_from_the_billing_portal_reads_the_plan_too(cx: &mut gpui::TestAppContext) {
+        let (account, _directory) = account(cx);
+        assert!(!account.platform.awaiting_plan());
+        let open = cx.background_executor.spawn(account.billing(false));
+        cx.run_until_parked();
+        futures::executor::block_on(open).unwrap();
+        assert!(account.platform.awaiting_plan());
     }
 
     #[gpui::test]

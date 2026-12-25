@@ -939,10 +939,15 @@ impl Platform {
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// Checkout opened: returns read the plan until it changes, for up to [`CHECKOUT_WINDOW`].
+    /// Checkout or the billing portal opened: returns read the plan until it changes, for up to [`CHECKOUT_WINDOW`].
     pub fn checkout_opened(&self) {
         let before = plan_of(&self.account());
         *self.checkout_pending() = Some((std::time::Instant::now(), before));
+    }
+
+    /// A billing page was opened and the plan hasn't changed since.
+    pub fn awaiting_plan(&self) -> bool {
+        self.checkout_pending().is_some()
     }
 
     fn checkout_pending(&self) -> std::sync::MutexGuard<'_, PendingCheckout> {

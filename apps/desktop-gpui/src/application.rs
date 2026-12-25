@@ -200,6 +200,7 @@ impl ApplicationView {
                             std::time::Duration::from_secs(300)
                         };
                         reread_plan(within, cx);
+                        crate::product::account::watch_plan_on_return(cx);
                         this.plan_on_screen = Some(Self::poll_plan_on_screen(cx));
                     } else {
                         this.plan_on_screen = None;
