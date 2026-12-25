@@ -5,6 +5,10 @@ use serde_json::Value;
 use crate::eval::types::Expectation;
 
 pub(crate) fn evaluate_output(expectations: &[Expectation], output: &str) -> Result<(), String> {
+    // An empty reply would pass every "must not contain" rule.
+    if output.trim().is_empty() {
+        return Err("empty reply".to_string());
+    }
     for expectation in expectations {
         expectation.check(output)?;
     }
@@ -217,5 +221,17 @@ fn collect_text(node: &Node, result: &mut String) {
         for child in children {
             collect_text(child, result);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_reply_fails() {
+        let rules = [Expectation::NotContains("x".to_string())];
+        assert!(evaluate_output(&rules, " \n").is_err());
+        assert!(evaluate_output(&rules, "a").is_ok());
     }
 }

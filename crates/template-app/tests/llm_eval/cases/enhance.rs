@@ -126,7 +126,7 @@ pub fn structured_summary(samples: usize) -> Result<EvalCase, Failed> {
         ],
         required_pass_rate: 0.8,
         samples,
-        max_tokens: 400,
+        max_tokens: 8192,
         response_format: None,
     })
 }
