@@ -123,7 +123,7 @@ fn set_plan_notice(notice: Option<PlanNotice>, cx: &mut App) {
 /// Only the first return from checkout says it's updating. Once "hasn't changed yet" shows,
 /// later returns check quietly and keep the buttons; the portal is always quiet.
 fn notice_on_return(shown: Option<PlanNotice>, checkout: bool) -> Option<PlanNotice> {
-    shown.or_else(|| checkout.then_some(PlanNotice::Updating))
+    checkout.then(|| shown.unwrap_or(PlanNotice::Updating))
 }
 
 /// The person asked, so it says it's updating again.
@@ -143,13 +143,13 @@ pub fn watch_plan_on_return(cx: &mut App) {
         return;
     };
     let shown = cx.try_global::<Returned>().and_then(|returned| returned.0);
-    // The watch already running will answer.
-    if shown == Some(PlanNotice::Updating) {
-        return;
-    }
     let checkout = account
         .from_checkout
         .load(std::sync::atomic::Ordering::Relaxed);
+    // The watch already running will answer.
+    if checkout && shown == Some(PlanNotice::Updating) {
+        return;
+    }
     set_plan_notice(notice_on_return(shown, checkout), cx);
     let executor = cx.background_executor().clone();
     cx.spawn(async move |cx| {
@@ -685,7 +685,7 @@ mod tests {
         use super::{PlanNotice::*, notice_on_return};
         assert_eq!(notice_on_return(None, true), Some(Updating));
         assert_eq!(notice_on_return(Some(Unchanged), true), Some(Unchanged));
-        assert_eq!(notice_on_return(None, false), None);
+        assert_eq!(notice_on_return(Some(Unchanged), false), None);
     }
 
     #[test]
