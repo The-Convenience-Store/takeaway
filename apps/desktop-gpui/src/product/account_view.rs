@@ -1261,7 +1261,7 @@ impl ProductPane {
                                     .a11y_keyboard_activate(
                                         &self.account_focus.check_again,
                                         cx,
-                                        |_, _, cx| account::watch_plan_on_return(cx),
+                                        |_, _, cx| account::check_plan_again(cx),
                                     ),
                                 )
                             })

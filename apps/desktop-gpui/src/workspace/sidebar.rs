@@ -352,7 +352,7 @@ fn upgrade_card(colors: Theme, cx: &mut Context<WorkspaceView>) -> Option<gpui::
                         .when(!opening, |button| {
                             button.cursor_pointer().on_click(move |_, _, cx| {
                                 if unchanged {
-                                    crate::product::account::watch_plan_on_return(cx)
+                                    crate::product::account::check_plan_again(cx)
                                 } else {
                                     crate::product::account::open_checkout(cx)
                                 }

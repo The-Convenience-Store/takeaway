@@ -120,6 +120,18 @@ fn set_plan_notice(notice: Option<PlanNotice>, cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// Only the first return from checkout says it's updating. Once "hasn't changed yet" shows,
+/// later returns check quietly and keep the buttons; the portal is always quiet.
+fn notice_on_return(shown: Option<PlanNotice>, checkout: bool) -> Option<PlanNotice> {
+    shown.or_else(|| checkout.then_some(PlanNotice::Updating))
+}
+
+/// The person asked, so it says it's updating again.
+pub fn check_plan_again(cx: &mut App) {
+    set_plan_notice(None, cx);
+    watch_plan_on_return(cx);
+}
+
 /// Coming back from checkout or the billing portal with the plan unchanged watches it again:
 /// the payment can reach the account after the person is already here.
 pub fn watch_plan_on_return(cx: &mut App) {
@@ -130,15 +142,20 @@ pub fn watch_plan_on_return(cx: &mut App) {
     else {
         return;
     };
-    // Most visits to the portal change nothing, so that watch is quiet.
+    let shown = cx.try_global::<Returned>().and_then(|returned| returned.0);
+    // The watch already running will answer.
+    if shown == Some(PlanNotice::Updating) {
+        return;
+    }
     let checkout = account
         .from_checkout
         .load(std::sync::atomic::Ordering::Relaxed);
-    set_plan_notice(checkout.then_some(PlanNotice::Updating), cx);
+    set_plan_notice(notice_on_return(shown, checkout), cx);
     let executor = cx.background_executor().clone();
     cx.spawn(async move |cx| {
         if watch_checkout(account.clone(), executor).await {
-            cx.update(|cx| set_plan_notice(checkout.then_some(PlanNotice::Unchanged), cx));
+            let unchanged = checkout && account.awaiting_plan();
+            cx.update(|cx| set_plan_notice(unchanged.then_some(PlanNotice::Unchanged), cx));
         }
     })
     .detach();
@@ -661,6 +678,14 @@ mod tests {
             },
         ));
         assert_eq!((polls, refreshes), (2, 2));
+    }
+
+    #[test]
+    fn only_the_first_return_from_checkout_says_it_is_updating() {
+        use super::{PlanNotice::*, notice_on_return};
+        assert_eq!(notice_on_return(None, true), Some(Updating));
+        assert_eq!(notice_on_return(Some(Unchanged), true), Some(Unchanged));
+        assert_eq!(notice_on_return(None, false), None);
     }
 
     #[test]
