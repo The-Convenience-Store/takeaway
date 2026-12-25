@@ -238,6 +238,21 @@ mod tests {
         }
     }
 
+    /// A transcript long enough to write notes from.
+    fn spoken_words() -> String {
+        let words: Vec<_> = "We agreed to ship the update after reviewing all details. "
+            .repeat(8)
+            .split_whitespace()
+            .enumerate()
+            .map(|(index, word)| {
+                let start_ms = index as i64 * 100;
+                json!({"id": format!("w-{index}"), "text": word, "start_ms": start_ms,
+                       "end_ms": start_ms + 80, "channel": 0})
+            })
+            .collect();
+        json!(words).to_string()
+    }
+
     /// No window is ever opened here.
     #[gpui::test]
     fn notes_are_written_once_after_stop_with_no_window(cx: &mut gpui::TestAppContext) {
@@ -264,17 +279,7 @@ mod tests {
             )
             .unwrap()
         };
-        let words: Vec<_> = "We agreed to ship the update after reviewing all details. "
-            .repeat(8)
-            .split_whitespace()
-            .enumerate()
-            .map(|(index, word)| {
-                let start_ms = index as i64 * 100;
-                json!({"id": format!("w-{index}"), "text": word, "start_ms": start_ms,
-                       "end_ms": start_ms + 80, "channel": 0})
-            })
-            .collect();
-        let words = json!(words).to_string();
+        let words = spoken_words();
         sql(
             "INSERT INTO app_settings(id,value_json) VALUES
              ('current_llm_provider','\"openai\"'), ('current_llm_model','\"gpt-5\"'),

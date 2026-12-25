@@ -131,8 +131,8 @@ fn seam_additions(
     // time a short word far enough off that only its edges touch the other copy.
     let meets = |a: &Word, b: &Word| {
         let touch = a.start_ms <= b.end_ms && b.start_ms <= a.end_ms;
-        let inside = (b.start_ms..=b.end_ms).contains(&mid(a))
-            || (a.start_ms..=a.end_ms).contains(&mid(b));
+        let inside =
+            (b.start_ms..=b.end_ms).contains(&mid(a)) || (a.start_ms..=a.end_ms).contains(&mid(b));
         let one_side = a.channel == b.channel || a.channel == 2 || b.channel == 2;
         touch && (plain(a) == plain(b) || inside && one_side)
     };
