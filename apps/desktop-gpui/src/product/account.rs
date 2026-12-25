@@ -102,7 +102,6 @@ pub fn open_checkout_then(cx: &mut App, on_error: impl FnOnce(String, &mut App) 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PlanNotice {
     Updating,
-    /// Checkout only: most visits to the portal change nothing, so they end quietly.
     Unchanged,
 }
 
@@ -131,14 +130,15 @@ pub fn watch_plan_on_return(cx: &mut App) {
     else {
         return;
     };
-    set_plan_notice(Some(PlanNotice::Updating), cx);
+    // Most visits to the portal change nothing, so that watch is quiet.
+    let checkout = account
+        .platform
+        .from_checkout
+        .load(std::sync::atomic::Ordering::Relaxed);
+    set_plan_notice(checkout.then_some(PlanNotice::Updating), cx);
     let executor = cx.background_executor().clone();
     cx.spawn(async move |cx| {
         if watch_checkout(account.clone(), executor).await {
-            let checkout = account
-                .platform
-                .from_checkout
-                .load(std::sync::atomic::Ordering::Relaxed);
             cx.update(|cx| set_plan_notice(checkout.then_some(PlanNotice::Unchanged), cx));
         }
     })

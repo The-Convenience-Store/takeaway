@@ -698,6 +698,12 @@ mod tests {
         futures::executor::block_on(open).unwrap();
         cx.update(watch_plan_on_return);
         assert_eq!(cx.update(|cx| plan_notice(cx)), Some(PlanNotice::Updating));
+
+        let open = cx.background_executor.spawn(account.billing(false));
+        cx.run_until_parked();
+        futures::executor::block_on(open).unwrap();
+        cx.update(watch_plan_on_return);
+        assert_eq!(cx.update(|cx| plan_notice(cx)), None, "the portal is quiet");
     }
 
     #[gpui::test]
