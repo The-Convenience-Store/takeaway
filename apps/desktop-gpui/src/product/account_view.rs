@@ -237,9 +237,9 @@ fn plan_status(
     }
 }
 
-/// "Check again" does the round refresh button's job, so only one of them shows.
+/// While the card talks about a checkout, the round refresh button gives way to it.
 fn shows_refresh(notice: Option<account::PlanNotice>) -> bool {
-    notice != Some(account::PlanNotice::Unchanged)
+    notice.is_none()
 }
 
 /// Billing's buttons as (checkout, billing portal). A team seat is bought by the team, and only
@@ -1625,7 +1625,7 @@ mod tests {
     fn check_again_replaces_the_refresh_button() {
         use crate::product::account::PlanNotice::*;
         assert!(!super::shows_refresh(Some(Unchanged)));
-        assert!(super::shows_refresh(Some(Updating)));
+        assert!(!super::shows_refresh(Some(Updating)));
         assert!(super::shows_refresh(None));
     }
 
