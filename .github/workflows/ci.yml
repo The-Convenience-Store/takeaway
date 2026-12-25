@@ -214,6 +214,22 @@ jobs:
           cargo test --config .github/ci-rust.toml --locked $packages
           cargo clippy --config .github/ci-rust.toml --locked --all-targets --no-deps $packages -- -D warnings
 
+  # The same portable crates on Windows, so a Windows regression shows before the app is ported.
+  crates-windows:
+    needs: quick-crates
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - shell: bash
+        run: |
+          python -I .github/scripts/portable_crates.py check
+          packages=$(python -I .github/scripts/portable_crates.py package | tr -d '\r')
+          cargo test --config .github/ci-rust.toml --locked --no-fail-fast $packages
+
   quick-app:
     needs: [changes, identical]
     if: needs.changes.outputs.skip-app != 'true' && needs.identical.outputs.same != 'true'
@@ -498,6 +514,7 @@ jobs:
       - dmg-size
       - quick-crates
       - crates-portable
+      - crates-windows
       - crates-checks
       - quick-app
       - app-checks
@@ -523,6 +540,7 @@ jobs:
           test "${{ needs.dmg-size.result }}" = "$DMG"
           test "${{ needs.quick-crates.result }}" = "$CRATES"
           test "${{ needs.crates-portable.result }}" = "$CRATES"
+          test "${{ needs.crates-windows.result }}" = "$CRATES"
           test "${{ needs.crates-checks.result }}" = "${PROVEN:-$CRATES}"
           test "${{ needs.quick-app.result }}" = "$APP"
           test "${{ needs.app-checks.result }}" = "${PROVEN:-$APP}"

@@ -113,6 +113,10 @@ async fn test_normal_close_frame_ends_stream_without_error() {
 }
 
 #[tokio::test]
+#[cfg_attr(
+    windows,
+    ignore = "Windows discards unread data when a connection resets"
+)]
 async fn test_buffered_text_frame_is_yielded_before_send_error() {
     let addr = spawn_ws_server(move |ws_stream| async move {
         let mut ws_stream = ws_stream;

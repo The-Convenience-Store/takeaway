@@ -12,7 +12,10 @@ use std::{
     },
     time::Duration,
 };
-use tokio::{io::AsyncWriteExt, net::TcpListener};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpListener,
+};
 use tokio_tungstenite::{
     accept_async,
     tungstenite::{
@@ -219,6 +222,8 @@ pub(crate) async fn http_error_server(
                 "HTTP/1.1 {status_line}\r\n{headers}Content-Length: {}\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n{body}",
                 body.len()
             );
+            // Read the request first: closing on unread data resets the connection on Windows.
+            let _ = stream.read(&mut [0; 4096]).await;
             let _ = stream.write_all(response.as_bytes()).await;
         }
     });

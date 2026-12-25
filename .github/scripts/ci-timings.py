@@ -91,6 +91,7 @@ def report():
         "app-checks (clippy)",
         "app-checks (test)",
         "crates-portable",
+        "crates-windows",
         "crates-checks (clippy)",
         "crates-checks (test)",
     ):

@@ -78,6 +78,8 @@ jobs:
     environment: production
     outputs:
       version: ${{ steps.build.outputs.version }}
+      # Belongs to the production environment, which the tag job is not in.
+      downloads: ${{ vars.TAKEAWAY_PRODUCTION_DOWNLOADS_URL }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -156,8 +158,8 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-  # A tag per published version, on the commit it was built from. Runs only when the whole chain before it
-  # succeeded: verify-ci, the API deploy and the Mac publish.
+  # A tag and a GitHub release per published version, on the commit it was built from. Runs only when the
+  # whole chain before it succeeded: verify-ci, the API deploy and the Mac publish.
   tag:
     needs: mac
     runs-on: ubuntu-latest
@@ -165,7 +167,32 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: apps/desktop-gpui/changelog
+      # Safe to run again if a later step fails: a tag already on this commit is fine.
       - env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.mac.outputs.version }}
-        run: gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/v$VERSION" -f sha="$GITHUB_SHA" > /dev/null
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/v$VERSION" -f sha="$GITHUB_SHA" > /dev/null ||
+            [ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" -q .object.sha)" = "$GITHUB_SHA" ]
+      # The same file the website serves, with the changelog the app shows.
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.mac.outputs.version }}
+          PRODUCTION_DOWNLOADS: ${{ needs.mac.outputs.downloads }}
+        run: |
+          curl -fsS --retry 3 -o Takeaway.dmg "$PRODUCTION_DOWNLOADS/releases/$VERSION/Takeaway.dmg"
+          # Everything after the front matter.
+          awk 'body; /^---$/ && ++marks == 2 { body = 1 }' "apps/desktop-gpui/changelog/$VERSION.md" > notes.md
+          printf '\n**[Download Takeaway for Mac](%s/Takeaway.dmg)**\n\nAlready using Takeaway? It offers you the update by itself.\n' "$PRODUCTION_DOWNLOADS" >> notes.md
+          # One already there (made by hand, or left a draft by an earlier run) is brought up to date.
+          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "v$VERSION" --repo "$GITHUB_REPOSITORY" --clobber Takeaway.dmg
+            gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --latest --title "Takeaway $VERSION" --notes-file notes.md
+          else
+            gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag --latest --title "Takeaway $VERSION" --notes-file notes.md Takeaway.dmg
+          fi

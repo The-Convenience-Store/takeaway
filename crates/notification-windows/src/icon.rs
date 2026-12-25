@@ -452,7 +452,11 @@ mod tests {
             std::env::set_var("HOME", "/home/user");
             std::env::remove_var("USERPROFILE");
         }
-        assert_eq!(expand_home("~/icons/zoom.png"), "/home/user/icons/zoom.png");
+        // As paths: Windows joins with its own separator.
+        assert_eq!(
+            std::path::Path::new(&expand_home("~/icons/zoom.png")),
+            std::path::Path::new("/home/user/icons/zoom.png")
+        );
         assert_eq!(expand_home("/usr/share/zoom.png"), "/usr/share/zoom.png");
         match previous_home {
             Some(home) => unsafe { std::env::set_var("HOME", home) },

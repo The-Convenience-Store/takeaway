@@ -14,7 +14,7 @@ import sys
 REQUIRED = {
     "changes", "api-checks", "repo-guard", "mac-native",
     "quick-crates", "quick-app", "rust-crates", "mac-app", "mac-checks", "takeaway-api",
-    "crates-portable", "crates-checks (test)", "crates-checks (clippy)", "app-checks (test)", "app-checks (clippy)",
+    "crates-portable", "crates-windows", "crates-checks (test)", "crates-checks (clippy)", "app-checks (test)", "app-checks (clippy)",
 }
 # What main's own run must show when its heavy lanes were skipped because staging already proved the same tree:
 # the history and secret scan really ran, and the four named checks passed.

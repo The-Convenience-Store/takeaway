@@ -93,6 +93,8 @@ Build it yourself with the [Mac app README](apps/desktop-gpui/README.md).
 
 Pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md); contributors sign the [CLA](CLA.md) on their first pull request. To report a security problem, see [SECURITY.md](SECURITY.md).
 
+Nothing merges into `staging` without Aayush's own approval on GitHub. Only Aayush merges `staging` into `main`. Agents never approve, never merge without that approval, and never push straight to either branch: open a pull request and ask Aayush.
+
 ## Licence
 
 Copyright (C) 2026 Jino Labs. Takeaway is licensed under the GNU Affero General Public License, version 3 only (AGPL-3.0-only). You can run it, change it and host it yourself for free. If you let others use a changed version, including over a network, you must publish your changes under the same licence. Full details are in [docs/licensing.md](docs/licensing.md).

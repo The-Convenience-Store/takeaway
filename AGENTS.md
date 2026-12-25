@@ -86,3 +86,5 @@ Never commit a secret, a real address, an account id or meeting content. Secrets
 ## Commits and pull requests
 
 Branches are `staging` and `main`. Work lands on `staging` first. One change per commit, with an imperative subject of 72 characters or fewer. Follow [CONTRIBUTING.md](CONTRIBUTING.md) and the [pull request template](.github/PULL_REQUEST_TEMPLATE.md).
+
+Nothing merges into `staging` without Aayush's own approval on GitHub. Only Aayush merges `staging` into `main`. Agents never approve, never merge without that approval, and never push straight to either branch: open a pull request and ask Aayush.

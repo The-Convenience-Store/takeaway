@@ -121,6 +121,8 @@ pnpm check:clean
 - A maintainer reviews it, usually with a few comments.
 - Small, focused changes land fastest.
 
+Nothing merges into `staging` without Aayush's own approval on GitHub. Only Aayush merges `staging` into `main`. Agents never approve, never merge without that approval, and never push straight to either branch: open a pull request and ask Aayush.
+
 ## Secrets and private data
 
 Never commit credentials, keys, tokens, customer configuration, meeting content or any other private data. This covers commit messages and file names too. If you find a secret in the repository, report it as [SECURITY.md](SECURITY.md) says. Do not open a public issue.

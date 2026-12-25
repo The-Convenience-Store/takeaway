@@ -294,7 +294,13 @@ pub async fn fetch(
 
 /// Flushes the verified bytes to disk before the rename makes them the cached copy.
 async fn publish(partial: &Path, dest: &Path) -> Result<PathBuf> {
-    tokio::fs::File::open(partial).await?.sync_all().await?;
+    // Windows refuses to flush a handle that can't write.
+    tokio::fs::OpenOptions::new()
+        .write(true)
+        .open(partial)
+        .await?
+        .sync_all()
+        .await?;
     tokio::fs::rename(partial, dest).await?;
     Ok(dest.to_path_buf())
 }
