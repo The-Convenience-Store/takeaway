@@ -128,6 +128,115 @@ fn trial_ends_line(claims: &account::Claims, locale: &str, now: i64) -> Option<S
         .then(|| crate::product::trial::ends_line_for(locale, end, now))
 }
 
+/// The line under the plan's name.
+fn plan_status(
+    claims: &account::Claims,
+    label: Option<&String>,
+    notice: Option<account::PlanNotice>,
+    now: i64,
+    colors: &Theme,
+    cx: &gpui::App,
+) -> Option<AnyElement> {
+    let standing_now = claims.standing(now);
+    let standing = standing_now.map(|standing| match standing {
+        account::Standing::PastDue => crate::i18n::t(
+            "Your payment didn't go through. Update your card to keep your plan.",
+            cx,
+        )
+        .to_owned(),
+        account::Standing::Ending(end) => crate::i18n::tf(
+            "Your plan ends {formattedPeriodEnd}.",
+            &[("formattedPeriodEnd", &date(end))],
+            cx,
+        ),
+        account::Standing::Canceled => crate::i18n::t("Your plan is canceled.", cx).to_owned(),
+        account::Standing::Ended => crate::i18n::t("Your plan has ended.", cx).to_owned(),
+    });
+    let locale = crate::i18n::current_locale(cx);
+    let trial_end = claims
+        .period_end
+        .filter(|_| claims.trial_days_left(now).is_some());
+    if notice == Some(account::PlanNotice::Updating) {
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(crate::chat::spinner(
+                    "billing-updating-spinner",
+                    12.,
+                    colors.primary,
+                ))
+                .child(crate::i18n::t("Updating your plan…", cx).to_owned())
+                .into_any_element(),
+        )
+    } else if notice == Some(account::PlanNotice::Unchanged) {
+        Some(
+            div()
+                .child(
+                    crate::i18n::t(
+                        "Your plan hasn’t changed yet. If you paid, it can take a few minutes.",
+                        cx,
+                    )
+                    .to_owned(),
+                )
+                .into_any_element(),
+        )
+    } else if trial_end.is_some() {
+        Some(
+            div()
+                .children(trial_hours_line(claims, locale).map(|line| {
+                    div()
+                        .text_color(colors.foreground)
+                        .font_weight(crate::ui::theme::MEDIUM)
+                        .child(line)
+                }))
+                .when_some(trial_ends_line(claims, locale, now), |view, ends| {
+                    view.child(div().child(ends))
+                })
+                .into_any_element(),
+        )
+    } else if let Some(line) = standing {
+        Some(div().child(line).into_any_element())
+    } else if trial_refused(claims) {
+        Some(
+            div()
+                .child(crate::i18n::t(
+                    "A free trial isn't available for this account",
+                    cx,
+                ))
+                .into_any_element(),
+        )
+    } else if trial_ended(claims) {
+        Some(
+            div()
+                .child(crate::i18n::t("Your trial has ended", cx))
+                .into_any_element(),
+        )
+    } else {
+        // The plan name heads the card, so the status line adds the next date instead
+        // of repeating it.
+        label
+            .as_ref()
+            .filter(|_| claims.plan != account::NO_PLAN)
+            .map(|_| {
+                let status_line = claims
+                    .period_end
+                    .filter(|_| claims.status == "active")
+                    .map(|end| {
+                        let formatted = date(end);
+                        crate::i18n::tf(
+                            "Renews {formattedPeriodEnd}",
+                            &[("formattedPeriodEnd", &formatted)],
+                            cx,
+                        )
+                    })
+                    .unwrap_or_else(|| crate::i18n::t("Active", cx).to_owned());
+                div().child(status_line).into_any_element()
+            })
+    }
+}
+
 /// Billing's buttons as (checkout, billing portal). A team seat is bought by the team, and only
 /// a subscription has a portal to manage. A canceled plan still running is renewed in the
 /// portal, since a fresh checkout would start a second subscription.
@@ -1093,103 +1202,7 @@ impl ProductPane {
             .claims
             .as_ref()
             .map(|claims| plan_label(&claims.plan, cx));
-        let standing = standing_now.map(|standing| match standing {
-            account::Standing::PastDue => crate::i18n::t(
-                "Your payment didn't go through. Update your card to keep your plan.",
-                cx,
-            )
-            .to_owned(),
-            account::Standing::Ending(end) => crate::i18n::tf(
-                "Your plan ends {formattedPeriodEnd}.",
-                &[("formattedPeriodEnd", &date(end))],
-                cx,
-            ),
-            account::Standing::Canceled => crate::i18n::t("Your plan is canceled.", cx).to_owned(),
-            account::Standing::Ended => crate::i18n::t("Your plan has ended.", cx).to_owned(),
-        });
-        let locale = crate::i18n::current_locale(cx);
-        let trial_end = claims
-            .period_end
-            .filter(|_| claims.trial_days_left(now).is_some());
-        let status: Option<AnyElement> = if updating {
-            Some(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(crate::chat::spinner(
-                        "billing-updating-spinner",
-                        12.,
-                        colors.primary,
-                    ))
-                    .child(crate::i18n::t("Updating your plan…", cx).to_owned())
-                    .into_any_element(),
-            )
-        } else if unchanged {
-            Some(
-                div()
-                    .child(
-                        crate::i18n::t(
-                            "Your plan hasn’t changed yet. If you paid, it can take a few minutes.",
-                            cx,
-                        )
-                        .to_owned(),
-                    )
-                    .into_any_element(),
-            )
-        } else if trial_end.is_some() {
-            Some(
-                div()
-                    .children(trial_hours_line(&claims, locale).map(|line| {
-                        div()
-                            .text_color(colors.foreground)
-                            .font_weight(crate::ui::theme::MEDIUM)
-                            .child(line)
-                    }))
-                    .when_some(trial_ends_line(&claims, locale, now), |view, ends| {
-                        view.child(div().child(ends))
-                    })
-                    .into_any_element(),
-            )
-        } else if let Some(line) = standing {
-            Some(div().child(line).into_any_element())
-        } else if trial_refused(&claims) {
-            Some(
-                div()
-                    .child(crate::i18n::t(
-                        "A free trial isn't available for this account",
-                        cx,
-                    ))
-                    .into_any_element(),
-            )
-        } else if trial_ended(&claims) {
-            Some(
-                div()
-                    .child(crate::i18n::t("Your trial has ended", cx))
-                    .into_any_element(),
-            )
-        } else {
-            // The plan name heads the card, so the status line adds the next date instead
-            // of repeating it.
-            label
-                .as_ref()
-                .filter(|_| claims.plan != account::NO_PLAN)
-                .map(|_| {
-                    let status_line = claims
-                        .period_end
-                        .filter(|_| claims.status == "active")
-                        .map(|end| {
-                            let formatted = date(end);
-                            crate::i18n::tf(
-                                "Renews {formattedPeriodEnd}",
-                                &[("formattedPeriodEnd", &formatted)],
-                                cx,
-                            )
-                        })
-                        .unwrap_or_else(|| crate::i18n::t("Active", cx).to_owned());
-                    div().child(status_line).into_any_element()
-                })
-        };
+        let status = plan_status(&claims, label.as_ref(), notice, now, colors, cx);
         div()
             .child(plan_section(
                 plan_note(&claims, now).map(|note| note.localized(cx)),

@@ -150,11 +150,18 @@ pub struct PlatformAccount {
     /// sign-in can hold a slot for minutes.
     tokio: tokio::runtime::Handle,
     host: Arc<NativeHost>,
+    /// The billing page last opened was checkout, not the portal.
+    pub from_checkout: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl gpui::Global for PlatformAccount {}
 
 impl PlatformAccount {
+    /// A billing page was opened and the plan hasn't changed since.
+    pub fn awaiting_plan(&self) -> bool {
+        self.platform.checkout_pending().is_some()
+    }
+
     /// Reloads who is signed in and their plan.
     pub fn refresh(&self) -> BoxFuture<'static, Result<()>> {
         let platform = self.platform.clone();
@@ -288,12 +295,11 @@ impl PlatformAccount {
             .join(path)
             .map_err(|_| failure("Invalid billing address"));
         let (platform, host) = (self.platform.clone(), self.host.clone());
+        let from_checkout = self.from_checkout.clone();
         Box::pin(async move {
             host.open_url(url?).await?;
             // Coming back to the app reads the plan again, even inside the recheck window.
-            platform
-                .from_checkout
-                .store(checkout, std::sync::atomic::Ordering::Relaxed);
+            from_checkout.store(checkout, std::sync::atomic::Ordering::Relaxed);
             platform.checkout_opened();
             Ok(())
         })
@@ -379,8 +385,7 @@ impl NativeServices {
         host: Arc<NativeHost>,
     ) -> Result<Self> {
         let profile = storage.root;
-        // A channel run uses the channel's secure store, so the secrets already saved are found
-        // in place.
+        // A channel run finds the secrets already saved in the channel's secure store.
         let (identifier, store): (&str, Arc<dyn SecureStore>) = match storage.channel {
             Some(channel) => (
                 channel.identifier(),
@@ -417,6 +422,7 @@ impl NativeServices {
                     runtime: runtime.clone(),
                     tokio,
                     host: host.clone(),
+                    from_checkout: Default::default(),
                 })
             }
             None => None,
@@ -644,6 +650,7 @@ mod tests {
             runtime,
             tokio,
             host,
+            from_checkout: Default::default(),
         };
         (account, directory)
     }
@@ -675,11 +682,11 @@ mod tests {
     #[gpui::test]
     fn coming_back_from_the_billing_portal_reads_the_plan_too(cx: &mut gpui::TestAppContext) {
         let (account, _directory) = account(cx);
-        assert!(!account.platform.awaiting_plan());
+        assert!(!account.awaiting_plan());
         let open = cx.background_executor.spawn(account.billing(false));
         cx.run_until_parked();
         futures::executor::block_on(open).unwrap();
-        assert!(account.platform.awaiting_plan());
+        assert!(account.awaiting_plan());
     }
 
     #[gpui::test]

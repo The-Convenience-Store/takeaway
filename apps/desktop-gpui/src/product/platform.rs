@@ -325,8 +325,6 @@ pub struct Platform {
     /// Set when checkout opens, with the plan and status then: returns read the plan until it
     /// changes or [`CHECKOUT_WINDOW`] ends.
     checkout: std::sync::Mutex<PendingCheckout>,
-    /// The billing page last opened was checkout, not the portal.
-    pub from_checkout: std::sync::atomic::AtomicBool,
     /// Reads the machine's own ID for the trial key. Swapped in tests.
     machine_uid: fn() -> Option<String>,
     /// The refresh token last read from or written to the store, to tell a session another
@@ -401,7 +399,6 @@ impl Platform {
             checked_at: std::sync::Mutex::new(None),
             grow_pending: std::sync::atomic::AtomicBool::new(false),
             checkout: std::sync::Mutex::new(None),
-            from_checkout: Default::default(),
             machine_uid: takeaway_host::machine_uid,
             in_store: std::sync::Mutex::new(in_store),
             issued: std::sync::Mutex::new(None),
@@ -948,12 +945,7 @@ impl Platform {
         *self.checkout_pending() = Some((std::time::Instant::now(), before));
     }
 
-    /// A billing page was opened and the plan hasn't changed since.
-    pub fn awaiting_plan(&self) -> bool {
-        self.checkout_pending().is_some()
-    }
-
-    fn checkout_pending(&self) -> std::sync::MutexGuard<'_, PendingCheckout> {
+    pub(crate) fn checkout_pending(&self) -> std::sync::MutexGuard<'_, PendingCheckout> {
         let mut checkout = self
             .checkout
             .lock()

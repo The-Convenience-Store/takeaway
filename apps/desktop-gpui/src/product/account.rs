@@ -112,7 +112,7 @@ impl gpui::Global for Returned {}
 pub fn plan_notice(cx: &App) -> Option<PlanNotice> {
     let account = cx.try_global::<crate::application_services::PlatformAccount>()?;
     let notice = cx.try_global::<Returned>()?.0;
-    notice.filter(|_| account.platform.awaiting_plan())
+    notice.filter(|_| account.awaiting_plan())
 }
 
 fn set_plan_notice(notice: Option<PlanNotice>, cx: &mut App) {
@@ -125,14 +125,13 @@ fn set_plan_notice(notice: Option<PlanNotice>, cx: &mut App) {
 pub fn watch_plan_on_return(cx: &mut App) {
     let Some(account) = cx
         .try_global::<crate::application_services::PlatformAccount>()
-        .filter(|account| account.platform.awaiting_plan())
+        .filter(|account| account.awaiting_plan())
         .cloned()
     else {
         return;
     };
     // Most visits to the portal change nothing, so that watch is quiet.
     let checkout = account
-        .platform
         .from_checkout
         .load(std::sync::atomic::Ordering::Relaxed);
     set_plan_notice(checkout.then_some(PlanNotice::Updating), cx);

@@ -192,8 +192,7 @@ impl ApplicationView {
                     this.main_window_active = active;
                     if active {
                         this.floating_pinned_session = None;
-                        // A plan bought on the website shows when the person comes back: at once
-                        // when it's on screen, otherwise at most every 5 minutes.
+                        // A plan bought on the website shows on return: at once if on screen.
                         let within = if this.plan_shown(cx) {
                             std::time::Duration::ZERO
                         } else {
