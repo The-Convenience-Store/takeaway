@@ -422,7 +422,7 @@ impl ProviderServices {
             let rows = services
                 .executor
                 .execute(
-                    "SELECT 1 FROM sessions WHERE id = ? AND deleted_at IS NULL AND json_valid(metadata_json) AND (json_array_length(metadata_json, '$.pause_gaps') > 0 OR json_array_length(metadata_json, '$.sleep_gaps') > 0)".into(),
+                    "SELECT 1 FROM sessions WHERE id = ? AND deleted_at IS NULL AND json_valid(metadata_json) AND (json_array_length(metadata_json, '$.pause_gaps') > 0 OR json_array_length(metadata_json, '$.sleep_gaps') > 0 OR json_extract(metadata_json, '$.paused_at') IS NOT NULL)".into(),
                     vec![json!(session)],
                 )
                 .await
