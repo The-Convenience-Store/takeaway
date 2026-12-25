@@ -1,6 +1,6 @@
 //! Adds what a recovered or hosted piece heard to the saved transcript.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use desktop_runtime::{Reply, Result};
@@ -105,6 +105,9 @@ impl TranscriptStore {
     }
 }
 
+/// How far apart two pieces can time one word. The widest seen was 196 ms.
+const SLIP_MS: i64 = 250;
+
 /// A piece starts with the last seconds of the one before it, which was cut there,
 /// mid-word if need be. From the middle of that overlap on, the later piece is the
 /// one that heard each word whole: returns the words to add and the saved ids they
@@ -127,14 +130,48 @@ fn seam_additions(
             .flat_map(char::to_lowercase)
             .collect::<String>()
     };
+    let one_side = |a: &Word, b: &Word| a.channel == b.channel || a.channel == 2 || b.channel == 2;
     // The same stretch of one voice. A piece can put an echoed word on the other side, and
     // time a short word far enough off that only its edges touch the other copy.
     let meets = |a: &Word, b: &Word| {
         let touch = a.start_ms <= b.end_ms && b.start_ms <= a.end_ms;
         let inside =
             (b.start_ms..=b.end_ms).contains(&mid(a)) || (a.start_ms..=a.end_ms).contains(&mid(b));
-        let one_side = a.channel == b.channel || a.channel == 2 || b.channel == 2;
-        touch && (plain(a) == plain(b) || inside && one_side)
+        touch && (plain(a) == plain(b) || inside && one_side(a, b))
+    };
+    // A short word gets a sliver of time, so its two copies can miss each other altogether.
+    // Each word saved in the repeated stretch may claim one such copy, never more: a word
+    // said twice stays twice.
+    let apart = |a: &Word, b: &Word| (a.start_ms - b.end_ms).max(b.start_ms - a.end_ms);
+    let saved = || {
+        before.iter().chain(
+            current
+                .iter()
+                .filter(|word| !before.iter().any(|old| old.id == word.id)),
+        )
+    };
+    let mut twins: HashMap<String, &str> = HashMap::new();
+    for old in saved().filter(|old| (overlap.start..overlap.end).contains(&mid(old))) {
+        if recovered.iter().any(|word| meets(word, old)) {
+            continue;
+        }
+        let twin = recovered
+            .iter()
+            .filter(|word| {
+                mid(word) >= seam
+                    && apart(word, old) <= SLIP_MS
+                    && one_side(word, old)
+                    && plain(word) == plain(old)
+                    && !twins.contains_key(&word.id)
+                    && !saved().any(|other| meets(word, other))
+            })
+            .min_by_key(|word| apart(word, old));
+        if let Some(twin) = twin {
+            twins.insert(twin.id.clone(), &old.id);
+        }
+    }
+    let same = |word: &Word, old: &Word| {
+        meets(word, old) || twins.get(&word.id).is_some_and(|id| *id == old.id)
     };
     // Saved by the piece before, at its cut end, and untouched since.
     let cut_off = |saved: &Word| {
@@ -156,13 +193,13 @@ fn seam_additions(
             word.validate().is_ok()
                 && mid(word) >= seam
                 && word.start_ms < end
-                && !kept.iter().any(|saved| meets(word, saved))
+                && !kept.iter().any(|saved| same(word, saved))
                 && ids.insert(word.id.clone())
         })
         .collect();
     let replaced = current
         .iter()
-        .filter(|saved| cut_off(saved) && additions.iter().any(|word| meets(word, saved)))
+        .filter(|saved| cut_off(saved) && additions.iter().any(|word| same(word, saved)))
         .map(|saved| saved.id.clone())
         .collect();
     (additions, replaced)
@@ -274,6 +311,45 @@ mod tests {
         // Said twice, the first before the seam.
         let twice = [("no", 58_700, 58_950), ("no", 59_100, 59_300)];
         assert_eq!(stitched(&twice, &twice), ["no", "no"]);
+        // Times seen on a long recording: 60 ms words whose copies don't even touch.
+        for (saved, heard) in [(59_010, 59_084), (58_754, 59_010), (59_264, 59_444)] {
+            assert_eq!(
+                stitched(&[("the", saved, saved + 60)], &[("the", heard, heard + 60)]),
+                ["the"],
+                "{saved} {heard}"
+            );
+        }
+        // Said twice this close: heard twice by both pieces, or only once by the earlier one.
+        let saved = [("very", 59_010, 59_070), ("very", 59_200, 59_260)];
+        let heard = [("very", 59_100, 59_160), ("very", 59_290, 59_350)];
+        assert_eq!(stitched(&saved, &heard), ["very", "very"]);
+        assert_eq!(
+            stitched(&saved[..1], &[heard[0], ("very", 59_300, 59_360)]),
+            ["very", "very"]
+        );
+        // One piece's own repeat is never merged, nor a word further apart than a slip.
+        assert_eq!(stitched(&[], &heard), ["very", "very"]);
+        assert_eq!(
+            stitched(&[("no", 58_500, 58_560)], &[("no", 59_100, 59_160)]),
+            ["no", "no"]
+        );
+        // The other side saying the same word is not a copy.
+        let mine = vec![word("mine".into(), "yes", 59_010, 59_070)];
+        let mut theirs = word("theirs".into(), "yes", 59_100, 59_160);
+        theirs.channel = 1;
+        let overlap = Interval {
+            start: 58_000,
+            end: 60_000,
+        };
+        let (additions, replaced) = seam_additions(
+            vec![theirs],
+            &mine,
+            &mine,
+            overlap,
+            120_000,
+            &HashSet::new(),
+        );
+        assert_eq!((additions.len(), replaced.len()), (1, 0));
     }
 
     #[test]
