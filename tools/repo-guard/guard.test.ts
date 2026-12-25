@@ -2,20 +2,29 @@
 // *.example.jsonc holds, allow markers, and the refusal when no local files exist.
 // Run: node --test tools/repo-guard/guard.test.ts
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 
 import { accountValues } from './account-values.ts';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 
+const made: string[] = [];
+function tempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  made.push(dir);
+  return dir;
+}
+// Runs whether the tests pass or fail.
+after(() => made.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+
 /** A fresh git repo holding a copy of the guard, with these files committed. */
 function repo(files: Record<string, string>, ignored: Record<string, string> = {}): string {
-  const dir = mkdtempSync(join(tmpdir(), 'guard-'));
+  const dir = tempDir('guard-');
   const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: 'ignore' });
   git('init', '-q');
   git('config', 'user.email', 'tester@users.noreply.github.com');
@@ -39,7 +48,7 @@ const guard = (dir: string, ...flags: string[]) =>
 const VARIED_HEX = ['9f3a7c1e5b2d', '4a8f6c0e1d3b', '7a5c9e2f4b6d', '8c0a1e3f5d7b'].join('');
 
 test('account values skip what the example holds, public keys and JSONC comments', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'values-'));
+  const dir = tempDir('values-');
   const local = join(dir, 'wrangler.local.jsonc');
   writeFileSync(
     local,
@@ -142,9 +151,18 @@ test('reserved .example and .test addresses are not findings', () => {
 });
 
 test('a cron schedule in a local wrangler config is not an account value', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'guard-cron-'));
+  const dir = tempDir('guard-cron-');
   writeFileSync(join(dir, 'wrangler.staging.example.jsonc'), '{ "name": "x" }');
   const local = join(dir, 'wrangler.staging.local.jsonc');
   writeFileSync(local, '{ "name": "x", "account_id": "a1b2c3d4e5f6a7b8", "triggers": { "crons": ["0 * * * *", "*/15 2-4 * * 1,3"] } }');
   assert.deepEqual(accountValues(local), ['a1b2c3d4e5f6a7b8']);
+});
+
+test('a run leaves no temp folder behind', { skip: !!process.env.GUARD_NESTED }, () => {
+  const tmp = tempDir('nested-');
+  const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp, GUARD_NESTED: '1' };
+  delete env.NODE_TEST_CONTEXT;
+  const run = spawnSync(process.execPath, ['--test', fileURLToPath(import.meta.url)], { env, encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stdout);
+  assert.deepEqual(readdirSync(tmp), []);
 });
