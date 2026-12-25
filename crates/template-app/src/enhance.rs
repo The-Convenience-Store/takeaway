@@ -358,14 +358,14 @@ End with next steps."#
     Session: Standup
 
 
-    # Pre-Takeaway
+    # My notes before the meeting
 
     - follow up on PR review
     - align on priorities
 
 
 
-    # Takeaway
+    # My notes
 
     - check CI
     - ship before EOD

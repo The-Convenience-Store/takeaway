@@ -6,13 +6,13 @@
 {{- macros::participants_list(participants=participants) }}
 {% if !pre_meeting_memo.is_empty() %}
 
-# Pre-Takeaway
+# My notes before the meeting
 
 {{ pre_meeting_memo }}
 {% endif %}
 {% if !post_meeting_memo.is_empty() %}
 
-# Takeaway
+# My notes
 
 {{ post_meeting_memo }}
 {% endif %}{% if !recording_pauses.is_empty() %}
