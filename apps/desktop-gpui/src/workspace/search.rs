@@ -7,7 +7,7 @@ use std::sync::Arc;
 use desktop_runtime::SessionId;
 
 use super::navigation::Route;
-use crate::product::navigation::{PAGES, Page, opens_workspace};
+use crate::product::navigation::{Page, opens_workspace, pages};
 
 /// Recently opened notes kept (and persisted), newest first; the dialog shows the first five.
 pub const MAX_RECENT: usize = 10;
@@ -114,9 +114,7 @@ pub fn rows_for_locale(
     let locale = crate::i18n::resolve_display_locale(locale);
     let trimmed = query.trim().to_lowercase();
     let empty = trimmed.is_empty();
-    let pages = PAGES
-        .iter()
-        .copied()
+    let pages = pages()
         .chain([SETTINGS])
         .filter(|page| {
             if empty {
@@ -434,7 +432,7 @@ mod tests {
             ["All notes", "Roadmap review"]
         );
         let settings = rows(&library(), &[], "settings");
-        assert_eq!(settings.iter().filter(|row| row.selectable()).count(), 16);
+        assert_eq!(settings.iter().filter(|row| row.selectable()).count(), 17);
         assert_eq!(
             settings[1].destination(),
             Some((Route::Settings("app".into()), true))

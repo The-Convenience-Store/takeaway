@@ -2,6 +2,7 @@ mod contacts;
 mod handle;
 mod notifications;
 mod recurrence;
+mod reminders;
 mod transforms;
 
 pub use contacts::ContactFetcher;

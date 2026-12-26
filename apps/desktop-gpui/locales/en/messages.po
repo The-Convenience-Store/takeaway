@@ -2916,3 +2916,24 @@ msgstr "Writing your transcript"
 
 msgid "{0} of {1} minutes written"
 msgstr "{0} of {1} minutes written"
+
+msgid "Each action item gets a Send to Reminders button. Reminders go to your default list."
+msgstr "Each action item gets a Send to Reminders button. Reminders go to your default list."
+
+msgid "Send action items to Reminders"
+msgstr "Send action items to Reminders"
+
+msgid "Send to Reminders"
+msgstr "Send to Reminders"
+
+msgid "Sent to Reminders"
+msgstr "Sent to Reminders"
+
+msgid "Allow Takeaway to use Reminders in System Settings, under Privacy & Security."
+msgstr "Allow Takeaway to use Reminders in System Settings, under Privacy & Security."
+
+msgid "Reminders has no default list. Add a list in Reminders and try again."
+msgstr "Reminders has no default list. Add a list in Reminders and try again."
+
+msgid "Could not send to Reminders. Try again."
+msgstr "Could not send to Reminders. Try again."

@@ -414,11 +414,7 @@ impl ProductPane {
         let locale = crate::i18n::current_locale(cx);
         let focused = self.search.focus_handle(cx).is_focused(window);
         let mut groups: Vec<(&'static str, Vec<navigation::Page>)> = Vec::new();
-        for page in navigation::PAGES
-            .iter()
-            .copied()
-            .filter(|page| navigation::matches(*page, &query, locale))
-        {
+        for page in navigation::pages().filter(|page| navigation::matches(*page, &query, locale)) {
             match groups.last_mut() {
                 Some((group, pages)) if *group == page.group => pages.push(page),
                 _ => groups.push((page.group, vec![page])),

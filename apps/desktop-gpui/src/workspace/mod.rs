@@ -28,6 +28,7 @@ mod persistence_tests;
 mod picker;
 pub mod pins;
 pub mod proposals;
+pub mod reminders;
 pub mod resource_list;
 mod search;
 pub(crate) mod series_template_picker;

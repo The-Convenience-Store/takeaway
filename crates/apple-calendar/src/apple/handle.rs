@@ -73,7 +73,11 @@ impl Handle {
     }
 
     pub fn authorization_status() -> CalendarAuthStatus {
-        let status = unsafe { EKEventStore::authorizationStatusForEntityType(EKEntityType::Event) };
+        Self::status_for(EKEntityType::Event)
+    }
+
+    pub(super) fn status_for(entity: EKEntityType) -> CalendarAuthStatus {
+        let status = unsafe { EKEventStore::authorizationStatusForEntityType(entity) };
         match status {
             EKAuthorizationStatus::NotDetermined => CalendarAuthStatus::NotDetermined,
             EKAuthorizationStatus::FullAccess => CalendarAuthStatus::Authorized,

@@ -25,7 +25,7 @@ const fn page_entry(
     }
 }
 
-pub const PAGES: &[Page] = &[
+const PAGES: &[Page] = &[
     page_entry(
         "app",
         "App",
@@ -196,6 +196,13 @@ pub const PAGES: &[Page] = &[
         &[],
     ),
     page_entry(
+        "todo",
+        "Workspace",
+        "Ticket",
+        "product/CheckmarkCircle02Icon.svg",
+        &["Apple Reminders", "Send action items to Reminders"],
+    ),
+    page_entry(
         "imports",
         "Data",
         "Imports",
@@ -239,10 +246,20 @@ pub fn opens_workspace(page: Page) -> bool {
     matches!(page.id, "folders" | "calendar" | "templates")
 }
 
+/// The pages this build shows.
+pub fn pages() -> impl Iterator<Item = Page> {
+    shown(cfg!(target_os = "macos"))
+}
+
+// Ticket holds only Apple Reminders, which exists on macOS alone.
+fn shown(macos: bool) -> impl Iterator<Item = Page> {
+    PAGES
+        .iter()
+        .copied()
+        .filter(move |page| macos || page.id != "todo")
+}
+
 pub fn page(id: &str) -> Page {
-    if id == "todo" {
-        return page_entry("todo", "Workspace", "Todo", "", &[]);
-    }
     let id = match id {
         "data" => "imports",
         "personalization" => "dictionary",
@@ -250,11 +267,7 @@ pub fn page(id: &str) -> Page {
         "stats" => "insights",
         id => id,
     };
-    PAGES
-        .iter()
-        .find(|page| page.id == id)
-        .copied()
-        .unwrap_or(PAGES[0])
+    pages().find(|page| page.id == id).unwrap_or(PAGES[0])
 }
 
 /// Every whitespace-separated query term must appear in the English or localized
@@ -322,8 +335,19 @@ mod tests {
             found("microphone"),
             ["notifications", "dictation", "meetings", "permissions"]
         );
+        assert_eq!(found("reminders"), ["todo"]);
+        // The GitHub section of the Ticket page is hidden.
+        assert!(!found("github").contains(&"todo"));
         assert!(found("no such setting").is_empty());
         assert_eq!(found("").len(), PAGES.len());
+    }
+
+    #[test]
+    fn ticket_is_listed_only_on_macos() {
+        let listed = |macos| shown(macos).any(|page| page.id == "todo");
+        assert!(listed(true));
+        assert!(!listed(false));
+        assert_eq!(shown(false).count() + 1, PAGES.len());
     }
 
     #[test]
