@@ -150,7 +150,7 @@ pub fn all(samples: usize) -> Result<Vec<EvalCase>, Failed> {
                     .collect(),
                 required_pass_rate: 0.8,
                 samples,
-                max_tokens: 400,
+                max_tokens: 8192,
                 response_format: None,
             })
         })
