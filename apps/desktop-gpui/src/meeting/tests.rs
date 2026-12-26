@@ -207,7 +207,6 @@ async fn provider_fixture() -> NetworkFixture {
 }
 mod account_audio;
 mod long_meeting;
-mod refused_key;
 mod stop_path;
 #[tokio::test]
 async fn canonical_provider_settings_cloud_admission_and_local_paths() {

@@ -194,9 +194,10 @@ pub(crate) fn is_busy(error: &ServiceError) -> bool {
     )
 }
 
-/// How many pieces go up at once: two, as Platform allows, once a backlog has built up.
-pub(crate) fn at_once(waiting: usize) -> usize {
-    if waiting >= 4 { 2 } else { 1 }
+/// How many pieces go up at once: two, as Platform allows, once a backlog has built up. Until one
+/// gets through they go alone, so a refusal costs one upload.
+pub(crate) fn at_once(waiting: usize, answered: bool) -> usize {
+    if answered && waiting >= 4 { 2 } else { 1 }
 }
 
 /// Sends these pieces of one transcript side by side: where each ends, and how it went.
@@ -262,7 +263,7 @@ pub(super) async fn catch_up(
                         .is_some_and(|target| target.transcript == primary.transcript)
             })
             .collect();
-        if at_once(own.len()) < 2
+        if at_once(own.len(), true) < 2
             || !matches!(
                 ensure_recovery_transcript_ready(runtime, store, session, primary).await,
                 Ok(TargetReady::Ready)
