@@ -1,7 +1,8 @@
 use std::ops::Range;
 
 use gpui::{
-    Bounds, Context, EntityInputHandler, KeyDownEvent, Pixels, Point, UTF16Selection, Window, px,
+    Bounds, Context, EntityInputHandler, KeyDownEvent, Modifiers, Pixels, Point, UTF16Selection,
+    Window, px,
 };
 
 use super::{
@@ -21,47 +22,8 @@ impl EditorPane {
         let raw_key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
 
-        // Escape cancels an active image resize without committing.
-        if self.resize.is_some() && raw_key == "escape" {
-            self.resize = None;
-            cx.stop_propagation();
-            cx.notify();
+        if self.key_prompts(raw_key, window, cx) {
             return;
-        }
-
-        // Spellcheck context menu keyboard navigation.
-        if self.spell_menu.is_some() {
-            match raw_key {
-                "escape" => {
-                    self.spell_menu = None;
-                    cx.stop_propagation();
-                    cx.notify();
-                    return;
-                }
-                "up" | "down" => {
-                    if let Some(menu) = &mut self.spell_menu {
-                        let count = menu.item_count();
-                        if count > 0 {
-                            menu.selected = if raw_key == "down" {
-                                (menu.selected + 1) % count
-                            } else {
-                                (menu.selected + count - 1) % count
-                            };
-                        }
-                    }
-                    cx.stop_propagation();
-                    cx.notify();
-                    return;
-                }
-                "enter" => {
-                    self.activate_spell_menu_selection(window, cx);
-                    cx.stop_propagation();
-                    return;
-                }
-                _ => {
-                    self.spell_menu = None;
-                }
-            }
         }
 
         // Link editor input owns its own keys while open; Escape closes it from anywhere.
@@ -73,128 +35,11 @@ impl EditorPane {
             return;
         }
 
-        // Node-selected image handling:
-        // Escape deselects without leaving the editor; Backspace/Delete removes the image;
-        // arrows deselect and move adjacent; modifier-only chords don't drop selection.
-        if let Some((start, id)) = self.selected_image {
-            match raw_key {
-                "escape" => {
-                    self.selected_image = None;
-                    cx.stop_propagation();
-                    cx.notify();
-                    return;
-                }
-                "backspace" | "delete" if !self.read_only => {
-                    self.selected_image = None;
-                    if let Some(model) = &mut self.model {
-                        let before = model.revision;
-                        let result = model.remove_block_atom(start, id);
-                        self.edited(before, result, cx);
-                    }
-                    cx.stop_propagation();
-                    return;
-                }
-                "left" | "up" => {
-                    self.selected_image = None;
-                    if let Some(model) = &mut self.model {
-                        let target = model
-                            .atom_path(start, id)
-                            .and_then(|path| {
-                                super::transform::adjacent_block(&model.document, &path, false)
-                            })
-                            .unwrap_or_else(|| model.document.first_caret());
-                        model.select(Selection::caret(target));
-                        self.wrap_end = false;
-                        self.preferred_x = None;
-                    }
-                    self.reveal_caret();
-                    cx.stop_propagation();
-                    cx.notify();
-                    return;
-                }
-                "right" | "down" | "enter" => {
-                    self.selected_image = None;
-                    if let Some(model) = &mut self.model {
-                        let target = model
-                            .atom_path(start, id)
-                            .and_then(|path| {
-                                super::transform::adjacent_block(&model.document, &path, true)
-                            })
-                            .unwrap_or_else(|| model.document.edge_caret(true));
-                        model.select(Selection::caret(target));
-                        self.wrap_end = false;
-                        self.preferred_x = None;
-                    }
-                    self.reveal_caret();
-                    cx.stop_propagation();
-                    cx.notify();
-                    return;
-                }
-                _ if !modifiers.secondary(cx) && !modifiers.control && !modifiers.alt => {
-                    self.selected_image = None;
-                }
-                _ => {}
-            }
-        }
-
-        if raw_key == "k" && modifiers.secondary(cx) && !modifiers.shift && !modifiers.alt {
-            if !self.read_only {
-                self.open_link_editor(window, cx);
-            }
-            cx.stop_propagation();
+        if self.key_selected_image(raw_key, modifiers, cx) {
             return;
         }
-
-        if let Some(menu) = &mut self.mention {
-            match raw_key {
-                "up" | "down" => {
-                    let len = menu.results.candidates.len();
-                    if len > 0 {
-                        menu.selected =
-                            (menu.selected + if raw_key == "down" { 1 } else { len - 1 }) % len;
-                    }
-                    cx.notify();
-                    cx.stop_propagation();
-                    return;
-                }
-                "escape" => {
-                    self.dismiss_mention();
-                    cx.notify();
-                    cx.stop_propagation();
-                    return;
-                }
-                "enter" => {
-                    self.commit_mention(cx);
-                    cx.stop_propagation();
-                    return;
-                }
-                _ => {}
-            }
-        }
-        if let Some(menu) = &mut self.slash
-            && !menu.items().is_empty()
-        {
-            match raw_key {
-                "up" | "down" => {
-                    menu.step(raw_key == "down");
-                    cx.notify();
-                    cx.stop_propagation();
-                    return;
-                }
-                "escape" => {
-                    self.slash_dismissed = Some(menu.start);
-                    self.slash = None;
-                    cx.notify();
-                    cx.stop_propagation();
-                    return;
-                }
-                "enter" => {
-                    self.slash_commit(cx);
-                    cx.stop_propagation();
-                    return;
-                }
-                _ => {}
-            }
+        if self.key_menus(raw_key, modifiers, window, cx) {
+            return;
         }
         if self.model.as_ref().is_some_and(EditorModel::composing) {
             if raw_key == "escape" {
@@ -669,6 +514,193 @@ impl EditorPane {
         self.update_slash();
         self.update_mention(cx);
         cx.stop_propagation();
+    }
+
+    fn key_prompts(&mut self, raw_key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // Escape cancels an active image resize without committing.
+        if self.resize.is_some() && raw_key == "escape" {
+            self.resize = None;
+            cx.stop_propagation();
+            cx.notify();
+            return true;
+        }
+
+        // Spellcheck context menu keyboard navigation.
+        if self.spell_menu.is_some() {
+            match raw_key {
+                "escape" => {
+                    self.spell_menu = None;
+                    cx.stop_propagation();
+                    cx.notify();
+                    return true;
+                }
+                "up" | "down" => {
+                    if let Some(menu) = &mut self.spell_menu {
+                        let count = menu.item_count();
+                        if count > 0 {
+                            menu.selected = if raw_key == "down" {
+                                (menu.selected + 1) % count
+                            } else {
+                                (menu.selected + count - 1) % count
+                            };
+                        }
+                    }
+                    cx.stop_propagation();
+                    cx.notify();
+                    return true;
+                }
+                "enter" => {
+                    self.activate_spell_menu_selection(window, cx);
+                    cx.stop_propagation();
+                    return true;
+                }
+                _ => {
+                    self.spell_menu = None;
+                }
+            }
+        }
+        false
+    }
+
+    fn key_selected_image(
+        &mut self,
+        raw_key: &str,
+        modifiers: Modifiers,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        // Node-selected image handling:
+        // Escape deselects without leaving the editor; Backspace/Delete removes the image;
+        // arrows deselect and move adjacent; modifier-only chords don't drop selection.
+        if let Some((start, id)) = self.selected_image {
+            match raw_key {
+                "escape" => {
+                    self.selected_image = None;
+                    cx.stop_propagation();
+                    cx.notify();
+                    return true;
+                }
+                "backspace" | "delete" if !self.read_only => {
+                    self.selected_image = None;
+                    if let Some(model) = &mut self.model {
+                        let before = model.revision;
+                        let result = model.remove_block_atom(start, id);
+                        self.edited(before, result, cx);
+                    }
+                    cx.stop_propagation();
+                    return true;
+                }
+                "left" | "up" => {
+                    self.selected_image = None;
+                    if let Some(model) = &mut self.model {
+                        let target = model
+                            .atom_path(start, id)
+                            .and_then(|path| {
+                                super::transform::adjacent_block(&model.document, &path, false)
+                            })
+                            .unwrap_or_else(|| model.document.first_caret());
+                        model.select(Selection::caret(target));
+                        self.wrap_end = false;
+                        self.preferred_x = None;
+                    }
+                    self.reveal_caret();
+                    cx.stop_propagation();
+                    cx.notify();
+                    return true;
+                }
+                "right" | "down" | "enter" => {
+                    self.selected_image = None;
+                    if let Some(model) = &mut self.model {
+                        let target = model
+                            .atom_path(start, id)
+                            .and_then(|path| {
+                                super::transform::adjacent_block(&model.document, &path, true)
+                            })
+                            .unwrap_or_else(|| model.document.edge_caret(true));
+                        model.select(Selection::caret(target));
+                        self.wrap_end = false;
+                        self.preferred_x = None;
+                    }
+                    self.reveal_caret();
+                    cx.stop_propagation();
+                    cx.notify();
+                    return true;
+                }
+                _ if !modifiers.secondary(cx) && !modifiers.control && !modifiers.alt => {
+                    self.selected_image = None;
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    fn key_menus(
+        &mut self,
+        raw_key: &str,
+        modifiers: Modifiers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if raw_key == "k" && modifiers.secondary(cx) && !modifiers.shift && !modifiers.alt {
+            if !self.read_only {
+                self.open_link_editor(window, cx);
+            }
+            cx.stop_propagation();
+            return true;
+        }
+
+        if let Some(menu) = &mut self.mention {
+            match raw_key {
+                "up" | "down" => {
+                    let len = menu.results.candidates.len();
+                    if len > 0 {
+                        menu.selected =
+                            (menu.selected + if raw_key == "down" { 1 } else { len - 1 }) % len;
+                    }
+                    cx.notify();
+                    cx.stop_propagation();
+                    return true;
+                }
+                "escape" => {
+                    self.dismiss_mention();
+                    cx.notify();
+                    cx.stop_propagation();
+                    return true;
+                }
+                "enter" => {
+                    self.commit_mention(cx);
+                    cx.stop_propagation();
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        if let Some(menu) = &mut self.slash
+            && !menu.items().is_empty()
+        {
+            match raw_key {
+                "up" | "down" => {
+                    menu.step(raw_key == "down");
+                    cx.notify();
+                    cx.stop_propagation();
+                    return true;
+                }
+                "escape" => {
+                    self.slash_dismissed = Some(menu.start);
+                    self.slash = None;
+                    cx.notify();
+                    cx.stop_propagation();
+                    return true;
+                }
+                "enter" => {
+                    self.slash_commit(cx);
+                    cx.stop_propagation();
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        false
     }
 }
 
