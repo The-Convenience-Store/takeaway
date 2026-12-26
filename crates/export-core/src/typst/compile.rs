@@ -105,6 +105,14 @@ mod tests {
         export("## Next ⏰\n\nRedo ↩️, wait ⌛ ⏳, step 1️⃣, play ▶️").unwrap();
     }
 
+    #[test]
+    fn bold_and_italic_inside_a_word_export() {
+        let md = "in**ter**national, follow*up* note, **a**(b), *c*.d";
+        let typst = crate::typst::markdown::markdown_to_typst(md);
+        assert!(!typst.contains(['*', '_']), "{typst}");
+        export(md).unwrap();
+    }
+
     /// Bold or italic letters pasted from social media have no glyph in the export fonts; they
     /// export as the plain letters, in the title, headings, body and code alike.
     #[test]
