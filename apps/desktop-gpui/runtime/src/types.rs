@@ -50,12 +50,14 @@ pub enum ServiceError {
 }
 
 /// What went wrong with a recording's transcription. The names are the hosted Worker's wire
-/// values (apps/takeaway-api/contract/transcription.json), plus `offline` and `other`.
+/// values (apps/takeaway-api/contract/transcription.json), plus `offline`, `other` and `key_refused`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TranscriptionErrorKind {
     /// Signed out, or the token can't record: signing in again lets it go on.
     SignedOut,
+    /// The person's own service refused their key: waits like a sign-out, yet counts as a try.
+    KeyRefused,
     /// The plan's hours ran out: a plan change lets it go on.
     OutOfHours,
     /// Hosted transcription is paused until the next UTC day.
@@ -106,6 +108,7 @@ mod transcription_error_tests {
     fn kinds_keep_the_workers_wire_names() {
         let names = [
             (TranscriptionErrorKind::SignedOut, "signed_out"),
+            (TranscriptionErrorKind::KeyRefused, "key_refused"),
             (TranscriptionErrorKind::OutOfHours, "out_of_hours"),
             (TranscriptionErrorKind::Paused, "paused"),
             (TranscriptionErrorKind::Offline, "offline"),

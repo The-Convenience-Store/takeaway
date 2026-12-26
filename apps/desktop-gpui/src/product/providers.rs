@@ -1449,6 +1449,7 @@ impl ProviderView {
                         } = part
                         {
                             if wrote_secret {
+                                crate::application::retry::kick("key_saved", cx);
                                 let rev = this
                                     .secret_revisions
                                     .entry((this.kind, provider.to_owned()))
@@ -2519,6 +2520,8 @@ mod tests {
         }
     }
 
+    mod saved_key;
+
     #[gpui::test]
     fn saving_the_model_keeps_an_api_key_typed_but_not_saved(cx: &mut TestAppContext) {
         let fixture = fixture(cx);
@@ -2542,48 +2545,6 @@ mod tests {
         view.read_with(cx, |view, cx| {
             assert_eq!(view.secret.read(cx).buffer.text, "typed-key");
             assert!(view.has_unsaved(cx));
-        });
-        fixture.shutdown();
-    }
-
-    #[gpui::test]
-    fn rejected_model_choice_keeps_unsaved_provider_card_drafts(cx: &mut TestAppContext) {
-        let fixture = fixture(cx);
-        fixture.set_on_device(
-            crate::meeting::config::OnDeviceStatus {
-                soniqo_available: true,
-                apple_speech_available: true,
-                installed_stt_models: Default::default(),
-                apple_foundation_unavailable: Some(
-                    "Enable Apple Intelligence in System Settings.".into(),
-                ),
-            },
-            cx,
-        );
-        let view = fixture.view.clone();
-        view.update(cx, |view, cx| {
-            view.select_kind(ProviderKind::Llm, cx);
-            view.expanded = Some("openai");
-            view.secret.update(cx, |input, cx| {
-                input.set_text("unsaved-openai-key".into(), cx);
-                cx.emit(InputEvent::Changed);
-            });
-            view.dirty_card = true;
-            view.draft = Some("apple_foundation");
-            view.model.update(cx, |input, cx| {
-                input.set_text(provider_catalog::APPLE_FOUNDATION_MODEL.into(), cx);
-            });
-            view.save_choice(cx);
-        });
-        fixture.settle(cx);
-        view.read_with(cx, |view, cx| {
-            assert_eq!(view.secret.read(cx).buffer.text, "unsaved-openai-key");
-            assert!(view.has_unsaved(cx));
-            assert!(
-                view.status.contains("Enable Apple Intelligence"),
-                "{}",
-                view.status
-            );
         });
         fixture.shutdown();
     }

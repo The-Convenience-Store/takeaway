@@ -6438,7 +6438,7 @@ async fn repair_current_once(
                 }
             }
             while !own.is_empty() {
-                let next = own.drain(..at_once(own.len())).collect();
+                let next = own.drain(..at_once(own.len(), repaired_any)).collect();
                 persistence.flush().await?;
                 let sent = send(
                     &repair.recovery,

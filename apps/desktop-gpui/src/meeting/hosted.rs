@@ -76,6 +76,7 @@ pub(crate) fn transcription_failure(error: takeaway_listener2_core::Error) -> Se
     use speech_client::TranscriptionErrorKind as Wire;
     let kind = match error.transcription_kind() {
         Wire::SignedOut => Kind::SignedOut,
+        Wire::KeyRefused => Kind::KeyRefused,
         Wire::OutOfHours => Kind::OutOfHours,
         Wire::Paused => Kind::Paused,
         Wire::Offline => Kind::Offline,

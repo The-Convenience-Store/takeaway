@@ -484,10 +484,13 @@ pub(super) async fn run_direct_batch_with_timeout<A: BatchSttAdapter>(
             Ok(Err(err)) => {
                 let raw_error = format!("{err:?}");
                 // An own key pays for every resend, so a cut one counts towards the retry limit.
-                let kind = if !A::HOSTED && err.cut_mid_send() {
-                    speech_client::TranscriptionErrorKind::Other
-                } else {
-                    err.transcription_kind()
+                // And signing in can't fix another service refusing it (401 or 403).
+                use speech_client::TranscriptionErrorKind as Kind;
+                let kind = match err.transcription_kind() {
+                    kind if A::HOSTED => kind,
+                    Kind::SignedOut => Kind::KeyRefused,
+                    _ if err.cut_mid_send() => Kind::Other,
+                    kind => kind,
                 };
                 let message = hosted::message::<A>(kind)
                     .map(String::from)
