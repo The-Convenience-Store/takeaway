@@ -2984,6 +2984,7 @@ dependencies = [
  "user-error",
  "uuid",
  "windows 0.62.2",
+ "windows-future 0.3.2",
  "windows-registry",
  "wiremock",
  "x11rb",
