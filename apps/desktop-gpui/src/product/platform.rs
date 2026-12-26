@@ -947,13 +947,13 @@ impl Platform {
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// Checkout opened: returns read the plan until it changes, for up to [`CHECKOUT_WINDOW`].
+    /// Checkout or the billing portal opened: returns read the plan until it changes, for up to [`CHECKOUT_WINDOW`].
     pub fn checkout_opened(&self) {
         let before = plan_of(&self.account());
         *self.checkout_pending() = Some((std::time::Instant::now(), before));
     }
 
-    fn checkout_pending(&self) -> std::sync::MutexGuard<'_, PendingCheckout> {
+    pub(crate) fn checkout_pending(&self) -> std::sync::MutexGuard<'_, PendingCheckout> {
         let mut checkout = self
             .checkout
             .lock()
