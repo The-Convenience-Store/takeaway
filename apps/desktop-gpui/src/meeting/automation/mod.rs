@@ -60,6 +60,30 @@ pub fn record_pause_gap(
     record_gap(runtime, session, from, to, "pause_gaps")
 }
 
+/// Notes that a pause began. A gap is saved only when it ends, so this is all a crash leaves.
+pub fn record_pause_start(
+    runtime: &RuntimeHandle,
+    session: SessionId,
+    from: chrono::DateTime<Utc>,
+) -> Result<desktop_runtime::Reply<()>> {
+    let from = from.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    runtime.submit(move |services| async move {
+        services
+            .executor
+            .execute(
+                "UPDATE sessions SET metadata_json = json_set(
+                    CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END,
+                    '$.paused_at', ?2)
+                 WHERE id = ?1 AND deleted_at IS NULL"
+                    .into(),
+                vec![json!(session.0), json!(from)],
+            )
+            .await
+            .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+        Ok(())
+    })
+}
+
 fn record_gap(
     runtime: &RuntimeHandle,
     session: SessionId,
@@ -258,7 +282,15 @@ impl MeetingAutomation {
             subscriptions.push(cx.observe(&live, |this, live, cx| {
                 let current = live.read(cx).current().filter(|live| live.live());
                 let live = current.is_some();
-                if let Some((session, from, to)) = this.manual_pause.sync(current, Utc::now())
+                let was = this.manual_pause.since.clone();
+                let closed = this.manual_pause.sync(current, Utc::now());
+                if this.manual_pause.since != was
+                    && let Some((session, from)) = this.manual_pause.since.clone()
+                    && let Err(error) = record_pause_start(&this.runtime, session, from)
+                {
+                    tracing::warn!(%error, "recording pause not recorded");
+                }
+                if let Some((session, from, to)) = closed
                     && let Err(error) = record_pause_gap(&this.runtime, session, from, to)
                 {
                     tracing::warn!(%error, "recording pause not recorded");

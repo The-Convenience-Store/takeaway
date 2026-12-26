@@ -86,6 +86,17 @@ async fn an_upload_asks_to_leave_paused_time_out_only_when_the_note_recorded_a_p
     };
 
     assert!(!trims(&services).await, "no gaps recorded");
+    // The app can die while paused, before any gap is saved.
+    crate::meeting::automation::record_pause_start(
+        &fixture.runtime,
+        fixture.session.clone(),
+        chrono::Utc::now(),
+    )
+    .unwrap()
+    .receive()
+    .await
+    .unwrap();
+    assert!(trims(&services).await, "a pause that never ended");
     for key in ["pause_gaps", "sleep_gaps"] {
         fixture
             .sql(
@@ -100,6 +111,9 @@ async fn an_upload_asks_to_leave_paused_time_out_only_when_the_note_recorded_a_p
             )
             .await;
         assert!(trims(&services).await, "{key} recorded");
+        // Recovery and Re-transcribe from saved pieces build their upload here instead.
+        let recovery = services.recovery_resolver()(fixture.session.clone(), path.clone());
+        assert!(recovery.await.unwrap().trim_pauses, "{key} on recovery");
     }
     fixture.close().await;
 }
