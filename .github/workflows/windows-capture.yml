@@ -1,5 +1,5 @@
-# Runs the recording crates' tests on Windows with made-up audio streams (issues 80 and 81). A real
-# microphone and speaker need a PC. Not a required check yet.
+# Runs the recording crates' tests, then the app's record-to-note test, on Windows with made-up audio
+# streams (issues 80 and 81). A real microphone and speaker need a PC. Not a required check yet.
 name: Windows capture
 
 on:
@@ -9,6 +9,7 @@ on:
       - .github/workflows/windows-capture.yml
       - crates/audio*/**
       - crates/listener-core/**
+      - apps/desktop-gpui/src/meeting/**
       - Cargo.toml
       - Cargo.lock
 
@@ -33,3 +34,19 @@ jobs:
           persist-credentials: false
       - run: rustup show active-toolchain || rustup toolchain install
       - run: cargo test --config .github/ci-rust.toml --locked --no-fail-fast -p audio-actual -p audio-device -p audio-mock -p listener-core
+
+  # Record to note in the app: a made-up stream on both sides, stopped, sent once and saved.
+  note:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - working-directory: apps/desktop-gpui
+        shell: bash
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          cargo test --config ../../.github/ci-rust.toml --locked stop_path | tee stop_path.log
+          # A filter that matches nothing also passes, so check that a test ran.
+          grep -q "test result: ok\. [1-9]" stop_path.log
