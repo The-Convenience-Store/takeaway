@@ -2806,6 +2806,13 @@ mod tests {
         // StartReply::Done without touching playback or capture.
         let (go_paused, result_paused) =
             drive_to_go(cx, &bridge, &mut bridge_rx, &handler_tx, &tokio_rt);
+        // Pausing flushes the mounted editor, which fails while its note is still loading.
+        wait_for(cx, |cx| {
+            cx.read(|cx| {
+                let editor = app_entity.read(cx).editor.as_ref();
+                editor.is_none_or(|editor| editor.read(cx).is_loaded())
+            })
+        });
         let pause = cx.update(|cx| app_entity.update(cx, |app, cx| app.pause_writers(cx)));
         let (pause_tx, mut pause_rx) = oneshot::channel();
         cx.spawn(async move |_| {
