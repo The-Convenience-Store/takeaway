@@ -9,6 +9,14 @@ use std::{
 const LOCALES_DIR: &str = "locales";
 
 fn main() {
+    // GPUI loads icon 1 from the executable for the window and the taskbar.
+    #[cfg(target_os = "windows")]
+    {
+        println!("cargo:rerun-if-changed=windows.rc");
+        embed_resource::compile("windows.rc", embed_resource::NONE)
+            .manifest_optional()
+            .expect("the app icon");
+    }
     #[cfg(target_os = "macos")]
     swift_rs::SwiftLinker::new("14.2")
         .with_package("local-llm-swift", "swift/local-llm-swift")
