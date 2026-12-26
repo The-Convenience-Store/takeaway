@@ -2795,7 +2795,6 @@ mod tests {
                 assert!(matches!(go, ExtensionStartCommand::Go(ref g) if g.go));
                 (go, result)
             };
-
         // 1. Writers paused AFTER Request passed and BEFORE Go is handled: Go must refuse via
         // StartReply::Done without touching playback or capture.
         let (go_paused, result_paused) =
