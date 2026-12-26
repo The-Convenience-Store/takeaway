@@ -81,13 +81,20 @@ mod macos {
     }
 }
 
+/// Whether the lock stays offered for a Windows Hello availability state, `None` when the check
+/// failed or took too long. Offered means an enabled lock stays on, so only a PC that plainly has
+/// no Hello may turn it off.
+#[cfg(any(target_os = "windows", test))]
+fn hello_offered(state: Option<i32>) -> bool {
+    // DeviceNotPresent, NotConfiguredForUser, DisabledByPolicy
+    !matches!(state, Some(1..=3))
+}
+
 #[cfg(target_os = "windows")]
 mod hello {
     use futures::channel::oneshot;
     use windows::{
-        Security::Credentials::UI::{
-            UserConsentVerificationResult, UserConsentVerifier, UserConsentVerifierAvailability,
-        },
+        Security::Credentials::UI::{UserConsentVerificationResult, UserConsentVerifier},
         Win32::{
             System::WinRT::IUserConsentVerifierInterop,
             UI::WindowsAndMessaging::GetForegroundWindow,
@@ -97,9 +104,15 @@ mod hello {
     use windows_future::IAsyncOperation;
 
     pub fn available() -> bool {
-        UserConsentVerifier::CheckAvailabilityAsync()
-            .and_then(|check| check.join())
-            .is_ok_and(|state| state == UserConsentVerifierAvailability::Available)
+        // Waited for on another thread with a limit, so a stuck service can't hang the window.
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let state =
+                UserConsentVerifier::CheckAvailabilityAsync().and_then(|check| check.join());
+            let _ = sender.send(state.map(|state| state.0).ok());
+        });
+        let state = receiver.recv_timeout(std::time::Duration::from_secs(2));
+        super::hello_offered(state.ok().flatten())
     }
 
     pub fn evaluate(reason: &str, sender: oneshot::Sender<bool>) {
@@ -173,5 +186,19 @@ impl DeviceAuth for NativeDeviceAuth {
             let _ = (reason, sender.send(false));
         }
         receiver
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_a_pc_without_hello_turns_the_lock_off() {
+        use super::hello_offered;
+        for state in [None, Some(0), Some(4), Some(99)] {
+            assert!(hello_offered(state), "{state:?}");
+        }
+        for state in [1, 2, 3] {
+            assert!(!hello_offered(Some(state)), "{state}");
+        }
     }
 }
