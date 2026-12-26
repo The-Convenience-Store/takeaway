@@ -2645,6 +2645,20 @@ mod tests {
             panic!("condition did not become true in time");
         }
 
+        fn next_command(
+            cx: &mut gpui::TestAppContext,
+            commands: &mut futures::channel::mpsc::UnboundedReceiver<ExtensionStartCommand>,
+            tokio: &tokio::runtime::Runtime,
+        ) -> ExtensionStartCommand {
+            let mut next = None;
+            wait_for(cx, |_| {
+                tokio.block_on(tokio::task::yield_now());
+                next = commands.try_recv().ok();
+                next.is_some()
+            });
+            next.unwrap()
+        }
+
         let _capture_lock = block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
         crate::platform::os::go_headless();
         cx.executor().allow_parking();
@@ -2773,39 +2787,25 @@ mod tests {
                     let outcome = starts.start_for_account("acct-1".into()).await;
                     *result_slot.lock().unwrap() = Some(outcome);
                 });
-                let mut req = None;
-                wait_for(cx, |_| {
-                    tokio_rt.block_on(tokio::task::yield_now());
-                    if let Ok(cmd) = bridge_rx.try_recv() {
-                        req = Some(cmd);
-                        true
-                    } else {
-                        false
-                    }
-                });
-                let req = req.unwrap();
+                let req = next_command(cx, bridge_rx, tokio_rt);
                 assert!(matches!(req, ExtensionStartCommand::Request(_)));
                 handler_tx.unbounded_send(req).unwrap();
 
-                let mut go = None;
-                wait_for(cx, |_| {
-                    tokio_rt.block_on(tokio::task::yield_now());
-                    if let Ok(cmd) = bridge_rx.try_recv() {
-                        go = Some(cmd);
-                        true
-                    } else {
-                        false
-                    }
-                });
-                let go = go.unwrap();
+                let go = next_command(cx, bridge_rx, tokio_rt);
                 assert!(matches!(go, ExtensionStartCommand::Go(ref g) if g.go));
                 (go, result)
             };
-
         // 1. Writers paused AFTER Request passed and BEFORE Go is handled: Go must refuse via
         // StartReply::Done without touching playback or capture.
         let (go_paused, result_paused) =
             drive_to_go(cx, &bridge, &mut bridge_rx, &handler_tx, &tokio_rt);
+        // Pausing flushes the mounted editor, which fails while its note is still loading.
+        wait_for(cx, |cx| {
+            cx.read(|cx| {
+                let editor = app_entity.read(cx).editor.as_ref();
+                editor.is_some_and(|editor| editor.read(cx).is_loaded())
+            })
+        });
         let pause = cx.update(|cx| app_entity.update(cx, |app, cx| app.pause_writers(cx)));
         let (pause_tx, mut pause_rx) = oneshot::channel();
         cx.spawn(async move |_| {
