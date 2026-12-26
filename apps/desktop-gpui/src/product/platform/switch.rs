@@ -59,7 +59,7 @@ impl Platform {
             .bearer_auth(access)
             .send()
             .await
-            .map_err(|_| failure("Takeaway couldn't reach its server. Check your connection."))?;
+            .map_err(account::no_server)?;
         if !response.status().is_success() {
             return Ok(Err(response.status()));
         }

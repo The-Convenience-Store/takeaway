@@ -25,7 +25,7 @@ use tokio::{
 use zeroize::Zeroizing;
 
 use super::{
-    account::{Account, Claims, LANGUAGE, NO_PLAN, TRANSCRIPTION, TrialTier, User},
+    account::{self, Account, Claims, LANGUAGE, NO_PLAN, TRANSCRIPTION, TrialTier, User},
     secure_store::SecureStore,
 };
 use crate::meeting::config::CloudAccess;
@@ -515,7 +515,7 @@ impl Platform {
             .form(form)
             .send()
             .await
-            .map_err(|_| failure("Takeaway couldn't reach sign-in. Check your connection."))?;
+            .map_err(account::no_sign_in)?;
         if response.status() == StatusCode::BAD_REQUEST
             || response.status() == StatusCode::UNAUTHORIZED
         {
@@ -806,9 +806,7 @@ impl Platform {
             if let Some(body) = &body {
                 request = request.json(body);
             }
-            let response = request.send().await.map_err(|_| {
-                failure("Takeaway couldn't reach its server. Check your connection.")
-            })?;
+            let response = request.send().await.map_err(account::no_server)?;
             if response.status() != StatusCode::UNAUTHORIZED {
                 if !response.status().is_success() {
                     return Err(failure("Takeaway's server didn't answer. Try again."));

@@ -134,6 +134,22 @@ pub(super) async fn partial_notes(
     }))
 }
 
+impl super::NoteView {
+    /// Retry on a failed run asks again the way that run was started, so notes that wrote
+    /// themselves keep their guard.
+    pub(super) fn retry_failed(&mut self, cx: &mut Context<Self>) {
+        // Checked first: taking the error's target forgets the failed run.
+        let session = self.session_id().filter(|_| !self.waits_offline(cx));
+        let Some(session) = session.cloned() else {
+            return;
+        };
+        let (target, trigger) = SummaryJobs::global(cx)
+            .update(cx, |jobs, cx| jobs.take_error_target(&session, cx))
+            .unwrap_or((None, SummaryTrigger::Manual));
+        self.generate_summary_with_trigger(session, target, None, trigger, cx);
+    }
+}
+
 impl SummaryJobs {
     /// Every Stop asks for notes, open note or not. A transcript still on its way skips here,
     /// and `transcript_landed` asks again when it is whole.

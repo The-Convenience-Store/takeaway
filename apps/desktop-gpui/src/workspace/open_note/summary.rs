@@ -717,22 +717,9 @@ impl NoteView {
         template: Option<Option<String>>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(session) = self
-            .current
-            .as_ref()
-            .map(|session| session.summary.id.clone())
-        {
-            self.generate_summary_for(session, target, template, cx);
-        }
-    }
-
-    fn generate_summary_for(
-        &mut self,
-        session: SessionId,
-        target: Option<DocumentId>,
-        template: Option<Option<String>>,
-        cx: &mut Context<Self>,
-    ) {
+        let Some(session) = self.session_id().cloned() else {
+            return;
+        };
         self.generate_summary_with_trigger(session, target, template, SummaryTrigger::Manual, cx);
     }
 
@@ -744,6 +731,10 @@ impl NoteView {
         trigger: SummaryTrigger,
         cx: &mut Context<Self>,
     ) {
+        // Offline, no click may start a run the network can't finish.
+        if self.waits_offline(cx) {
+            return;
+        }
         // A clean editor of the summary being replaced reopens on the generated revision.
         if let Some(target) = &target
             && self
@@ -834,6 +825,15 @@ impl NoteView {
         }
     }
 
+    /// Whether this note waits for the network that rewriting its notes needs too.
+    pub(super) fn waits_offline(&self, cx: &gpui::App) -> bool {
+        !self.model.is_some_and(|model| model.local)
+            && self
+                .session_id()
+                .and_then(|session| crate::application::retry::Waiting::of(session, cx))
+                .is_some_and(|waiting| waiting.offline)
+    }
+
     /// The summary body for a tab without an editor: generating, failed, set-up or empty.
     pub(super) fn summary_state(
         &mut self,
@@ -856,9 +856,11 @@ impl NoteView {
             });
         }
         let hosted_access = crate::product::account::has(crate::product::account::LANGUAGE, cx);
-        let config_error = self
-            .model
-            .is_some_and(|model| !model.configured || (model.hosted && !hosted_access));
+        // Offline or signed out, no plan can be read: the waiting line says what to do.
+        let config_error = !crate::application::retry::Waiting::offline_or_signed_out(&session, cx)
+            && self
+                .model
+                .is_some_and(|model| !model.configured || (model.hosted && !hosted_access));
         match document {
             None if config_error => Some(self.config_error(colors, cx)),
             // Nothing to clean up until the recording is transcribed.
@@ -1041,19 +1043,7 @@ impl NoteView {
                         colors.primary_foreground,
                     ))
                     .flex_row_reverse()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let Some(session) = this
-                            .current
-                            .as_ref()
-                            .map(|session| session.summary.id.clone())
-                        else {
-                            return;
-                        };
-                        let (target, trigger) = SummaryJobs::global(cx)
-                            .update(cx, |jobs, cx| jobs.take_error_target(&session, cx))
-                            .unwrap_or((None, SummaryTrigger::Manual));
-                        this.generate_summary_with_trigger(session, target, None, trigger, cx);
-                    })),
+                    .on_click(cx.listener(|this, _, _, cx| this.retry_failed(cx))),
             )
             .into_any_element()
     }
@@ -1224,7 +1214,7 @@ impl NoteView {
                         div()
                             .id("summary-regenerate")
                             .a11y_button(regenerate.text)
-                            .a11y_disabled(generating)
+                            .a11y_disabled(generating || self.waits_offline(cx))
                             .flex_shrink_0()
                             .flex()
                             .items_center()
@@ -1237,7 +1227,7 @@ impl NoteView {
                             .font_weight(crate::ui::theme::MEDIUM)
                             .text_color(colors.muted_foreground)
                             .when_else(
-                                generating,
+                                generating || self.waits_offline(cx),
                                 |button| button.opacity(0.7).cursor_not_allowed(),
                                 |button| {
                                     button
@@ -1506,6 +1496,8 @@ fn first_heading(body: &str) -> Option<String> {
 #[cfg(test)]
 mod markdown_tests;
 
+#[cfg(test)]
+mod offline_tests;
 #[cfg(test)]
 mod tests {
     #[test]

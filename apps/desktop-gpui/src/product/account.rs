@@ -6,6 +6,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use desktop_runtime::ServiceError;
 use gpui::{App, Global};
 
 /// The allowance key for hosted transcription time.
@@ -25,6 +26,10 @@ pub const TRIAL_PAUSED: &str =
     "Hosted is busy today. Your notes still work on this Mac. We'll be back tomorrow.";
 /// Shown when the hosted service is briefly unavailable or busy.
 pub const UNAVAILABLE: &str = "Takeaway is busy right now. Try again shortly.";
+/// Shown when a request to sign-in got no answer.
+pub(crate) const NO_SIGN_IN: &str = "Takeaway couldn't reach sign-in. Check your connection.";
+/// Shown when a request to Takeaway's server got no answer.
+const NO_SERVER: &str = "Takeaway couldn't reach its server. Check your connection.";
 /// The verified hosted-audio data flow, shared by onboarding, recording status and Settings.
 pub const HOSTED_AUDIO_COPY: &str = "Your audio goes to our servers and the speech and AI providers we use, and is deleted once it's transcribed.";
 
@@ -61,6 +66,40 @@ pub fn limit_message(error: &str) -> Option<String> {
     // Unquoted: the batch path hands over the error's Debug form, where quotes are escaped.
     // Platform has no daily limits, so a stray daily_limit reads as the plan one.
     error.contains("limit_reached").then(|| PLAN_LIMIT.into())
+}
+
+/// A request to sign-in that got no answer.
+pub(crate) fn no_sign_in(_: reqwest::Error) -> ServiceError {
+    unreached(NO_SIGN_IN, routed())
+}
+
+/// A request to Takeaway's server that got no answer.
+pub(crate) fn no_server(_: reqwest::Error) -> ServiceError {
+    unreached(NO_SERVER, routed())
+}
+
+/// `Offline` only when this Mac has no network, whatever the request failed on.
+fn unreached(message: &'static str, routed: bool) -> ServiceError {
+    let kind = if routed {
+        ServiceError::Failed
+    } else {
+        ServiceError::Offline
+    };
+    kind(message.into())
+}
+
+/// Whether this Mac has a route out. Connecting a UDP socket asks the routing table: nothing is
+/// sent. shortcut: a VPN, or Wi-Fi with no internet behind it, reads as online; use a path monitor
+/// if the app gains one.
+pub(crate) fn routed() -> bool {
+    // Documentation addresses (RFC 5737, RFC 3849): routed like any other, and nobody's.
+    [("0.0.0.0:0", "192.0.2.1:9"), ("[::]:0", "[2001:db8::1]:9")]
+        .iter()
+        .any(|(local, remote)| {
+            std::net::UdpSocket::bind(local)
+                .and_then(|socket| socket.connect(remote))
+                .is_ok()
+        })
 }
 
 /// Opens checkout in the browser. The account refreshes on its own while payment finishes.
@@ -894,5 +933,17 @@ mod tests {
         account.user = None;
         assert!(!account.has(LANGUAGE) && !account.has_any());
         assert!(!Account::default().has_any());
+    }
+
+    #[test]
+    fn a_request_is_offline_only_when_the_mac_has_no_route() {
+        assert!(matches!(
+            unreached(NO_SERVER, false),
+            ServiceError::Offline(_)
+        ));
+        assert!(matches!(
+            unreached(NO_SERVER, true),
+            ServiceError::Failed(_)
+        ));
     }
 }

@@ -1842,12 +1842,12 @@ impl NoteView {
                     .current
                     .as_ref()
                     .zip(summary::SummaryJobs::try_global(cx))
-                    .and_then(|(session, jobs)| {
+                    .is_some_and(|(session, jobs)| {
                         jobs.read(cx)
                             .job(&session.summary.id)
-                            .map(|job| (job.shows(id), job.running()))
-                    })
-                    .is_some_and(|(shows, running)| shows && running);
+                            .is_some_and(|job| job.shows(id) && job.running())
+                    });
+                let blocked = generating || self.waits_offline(cx);
                 let empty = self
                     .details
                     .summaries
@@ -1860,7 +1860,7 @@ impl NoteView {
                     NoteTab::Summary(id) => Some(id),
                     _ => None,
                 });
-                let mut items = vec![("Copy", empty, false), ("Regenerate", generating, false)];
+                let mut items = vec![("Copy", empty, false), ("Regenerate", blocked, false)];
                 if primary.as_ref() != Some(id) {
                     items.push(("Remove", generating, true));
                 }
@@ -2750,7 +2750,7 @@ impl NoteView {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         // The active summary tab opens the template picker.
                         if active && summary_tab {
-                            if !generating && this.picker.is_none() {
+                            if !generating && this.picker.is_none() && !this.waits_offline(cx) {
                                 this.open_picker(window, cx);
                             }
                         } else if active && editable_transcript {

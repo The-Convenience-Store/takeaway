@@ -37,16 +37,19 @@ pub(crate) struct Waiting {
 impl Global for Waiting {}
 
 impl Waiting {
+    /// `routed` is whether this Mac has a route out: with one, a server that didn't answer is a
+    /// failure like any other, not the person's network.
     pub(crate) fn after(
         sessions: HashSet<SessionId>,
         error: Option<&desktop_runtime::ServiceError>,
+        routed: bool,
     ) -> Self {
         Self {
             sessions,
             gave_up: HashMap::new(),
             paid_only: HashSet::new(),
             sign_in: error.is_some_and(needs_sign_in),
-            offline: error.is_some_and(offline),
+            offline: !routed && error.is_some_and(offline),
             failing: error.is_some(),
             out_of_hours: error.is_some_and(recovery::is_out_of_hours),
         }
@@ -67,6 +70,11 @@ impl Waiting {
         let held = Self::of(session, cx)
             .is_some_and(|waiting| waiting.sign_in || waiting.offline || waiting.failing);
         held || gave_up(session, cx).is_some()
+    }
+
+    /// Whether `session` waits for the network or for sign-in, when no plan can be read.
+    pub(crate) fn offline_or_signed_out(session: &SessionId, cx: &App) -> bool {
+        Self::of(session, cx).is_some_and(|waiting| waiting.sign_in || waiting.offline)
     }
 
     /// `Some` while `session` waits to be transcribed.
@@ -94,12 +102,15 @@ fn needs_sign_in(error: &desktop_runtime::ServiceError) -> bool {
         || error.transcription_kind() == Some(TranscriptionErrorKind::SignedOut)
 }
 
-/// Whether a failed pass could not reach the network at all. A transcription failure says so by
-/// kind; anything else, such as reaching the account service first, by its transport's words.
+/// Whether a failed pass could not reach the network at all. A transcription failure and the
+/// account say so by type; anything else by its transport's words.
 fn offline(error: &desktop_runtime::ServiceError) -> bool {
     match error.transcription_kind() {
         Some(kind) => kind == TranscriptionErrorKind::Offline,
-        None => offline_text(&error.to_string()),
+        None => {
+            matches!(error, desktop_runtime::ServiceError::Offline(_))
+                || offline_text(&error.to_string())
+        }
     }
 }
 
@@ -513,7 +524,8 @@ pub(crate) fn start(
                     });
                     gave_up.retain(|session, _| sessions.contains(session));
                     sessions.retain(|session| !gave_up.contains_key(session));
-                    let mut waiting = Waiting::after(sessions, error.as_ref());
+                    let routed = crate::product::account::routed();
+                    let mut waiting = Waiting::after(sessions, error.as_ref(), routed);
                     waiting.paid_only = tries
                         .paid_only()
                         .into_iter()
@@ -602,7 +614,7 @@ mod tests {
     #[test]
     fn a_timeout_is_not_offline() {
         let error = ServiceError::Failed("operation timed out".into());
-        assert!(!Waiting::after(HashSet::new(), Some(&error)).offline);
+        assert!(!Waiting::after(HashSet::new(), Some(&error), false).offline);
     }
 
     #[test]
@@ -634,10 +646,14 @@ mod tests {
         let session = SessionId("s".into());
         cx.update(|cx| {
             assert!(!Waiting::blocked(&session, cx));
-            cx.set_global(Waiting::after([session.clone()].into(), None));
+            cx.set_global(Waiting::after([session.clone()].into(), None, false));
             assert!(!Waiting::blocked(&session, cx));
             let failed = ServiceError::Failed("refused".into());
-            cx.set_global(Waiting::after([session.clone()].into(), Some(&failed)));
+            cx.set_global(Waiting::after(
+                [session.clone()].into(),
+                Some(&failed),
+                false,
+            ));
             assert!(Waiting::blocked(&session, cx));
         });
     }
@@ -650,7 +666,7 @@ mod tests {
                 kind: TranscriptionErrorKind::OutOfHours,
                 message: "no hours".into(),
             };
-            cx.set_global(Waiting::after([session.clone()].into(), Some(&out)));
+            cx.set_global(Waiting::after([session.clone()].into(), Some(&out), false));
             let line = banner(&session, true, cx).map(|(_, note)| note);
             assert!(line.is_some_and(|note| note.contains("more hours")));
             let mut stopped = Waiting::default();
@@ -665,12 +681,42 @@ mod tests {
         });
     }
 
+    /// Hosted tokens last minutes, so a Mac offline for longer fails at the account first.
+    #[test]
+    fn only_a_mac_with_no_network_waits_offline_at_the_account() {
+        let words = crate::product::account::NO_SIGN_IN;
+        let offline = ServiceError::Offline(words.into());
+        let down = ServiceError::Failed(words.into());
+        assert!(Waiting::after(HashSet::new(), Some(&offline), false).offline);
+        // The same words with the Mac online: a failure like any other.
+        assert!(!Waiting::after(HashSet::new(), Some(&down), false).offline);
+        let (mut waited, mut failed) = (Tries::default(), Tries::default());
+        for _ in 0..MAX_TRIES {
+            waited.record(&[report("s", Err(offline.clone()))]);
+            failed.record(&[report("s", Err(down.clone()))]);
+        }
+        assert!(waited.gave_up().is_empty());
+        assert!(failed.gave_up().contains_key(&SessionId("s".into())));
+    }
+
+    /// Every request the transcription server leaves unanswered comes back as `Offline`.
+    #[test]
+    fn a_server_that_does_not_answer_is_offline_only_without_a_route_out() {
+        let unanswered = ServiceError::Transcription {
+            kind: TranscriptionErrorKind::Offline,
+            message: "no answer".into(),
+        };
+        let server_down = Waiting::after(HashSet::new(), Some(&unanswered), true);
+        assert!(!server_down.offline && server_down.failing);
+        assert!(Waiting::after(HashSet::new(), Some(&unanswered), false).offline);
+    }
+
     #[test]
     fn a_connect_error_marks_waiting_offline() {
         let error = ServiceError::Failed(
             "error sending request for url (https://api.example.com/v1/transcriptions)".into(),
         );
-        let waiting = Waiting::after(HashSet::new(), Some(&error));
+        let waiting = Waiting::after(HashSet::new(), Some(&error), false);
         assert!(waiting.offline && !waiting.sign_in);
         assert_eq!(
             waiting.note(),
@@ -882,11 +928,13 @@ mod tests {
         let offline = Waiting::after(
             HashSet::new(),
             Some(&typed(TranscriptionErrorKind::Offline)),
+            false,
         );
         assert!(offline.offline && !offline.sign_in);
         let sign_in = Waiting::after(
             HashSet::new(),
             Some(&typed(TranscriptionErrorKind::SignedOut)),
+            false,
         );
         assert!(sign_in.sign_in && !sign_in.offline);
         let mut tries = Tries::default();
@@ -944,10 +992,10 @@ mod tests {
     #[test]
     fn a_sign_in_error_is_not_offline() {
         let error = ServiceError::SignedOut("Sign in to transcribe this recording.".into());
-        let waiting = Waiting::after(HashSet::new(), Some(&error));
+        let waiting = Waiting::after(HashSet::new(), Some(&error), false);
         assert!(waiting.sign_in && !waiting.offline);
         assert_eq!(waiting.note(), "Waiting to transcribe. Sign in to start.");
-        let plain = Waiting::after(HashSet::new(), None);
+        let plain = Waiting::after(HashSet::new(), None, false);
         assert!(!plain.offline);
         assert_eq!(plain.note(), "Waiting to transcribe");
     }
