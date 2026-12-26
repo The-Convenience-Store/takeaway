@@ -1,6 +1,6 @@
 use gpui::{
     AnyElement, Context, FocusHandle, KeyDownEvent, Keystroke, MouseButton, Window, anchored,
-    deferred, div, point, prelude::*, px, svg,
+    deferred, div, point, prelude::*, px,
 };
 
 use super::ApplicationView;
@@ -278,29 +278,6 @@ impl ApplicationView {
             .text_sm()
             .line_height(px(20.))
             .text_color(colors.muted_foreground)
-            .child(
-                div()
-                    .ml_2()
-                    .size(px(28.))
-                    .id("title-sidebar")
-                    .rounded(radius::CONTROL)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .hover(|style| style.bg(colors.accent).text_color(colors.foreground))
-                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.workspace
-                            .update(cx, |view, cx| view.toggle_sidebar(cx));
-                    }))
-                    .child(
-                        svg()
-                            .path("workspace/SidebarLeftIcon.svg")
-                            .size(px(16.))
-                            .text_color(colors.muted_foreground),
-                    ),
-            )
             .child(div().ml_2().flex().children(MENUS.iter().enumerate().map(
                 |(index, (label, _))| {
                     let label = crate::i18n::t_resolved(label, cx);

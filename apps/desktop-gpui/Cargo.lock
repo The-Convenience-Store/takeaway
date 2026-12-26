@@ -2914,6 +2914,7 @@ dependencies = [
  "detect",
  "dictation-ui-macos",
  "dirs",
+ "embed-resource",
  "embedding",
  "export-core",
  "flate2",
