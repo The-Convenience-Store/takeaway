@@ -2803,7 +2803,7 @@ mod tests {
         wait_for(cx, |cx| {
             cx.read(|cx| {
                 let editor = app_entity.read(cx).editor.as_ref();
-                editor.is_none_or(|editor| editor.read(cx).is_loaded())
+                editor.is_some_and(|editor| editor.read(cx).is_loaded())
             })
         });
         let pause = cx.update(|cx| app_entity.update(cx, |app, cx| app.pause_writers(cx)));
