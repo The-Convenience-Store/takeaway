@@ -97,7 +97,7 @@ mod hello {
         Security::Credentials::UI::{UserConsentVerificationResult, UserConsentVerifier},
         Win32::{
             System::WinRT::IUserConsentVerifierInterop,
-            UI::WindowsAndMessaging::GetForegroundWindow,
+            UI::Input::KeyboardAndMouse::GetActiveWindow,
         },
         core::{HSTRING, factory},
     };
@@ -116,12 +116,13 @@ mod hello {
     }
 
     pub fn evaluate(reason: &str, sender: oneshot::Sender<bool>) {
-        // A desktop app has to name the window the Hello prompt belongs to.
+        // A desktop app has to name the window the Hello prompt belongs to. The active window is
+        // one of ours or none, never another app's.
         let request = factory::<UserConsentVerifier, IUserConsentVerifierInterop>().and_then(
             |verifier| unsafe {
                 verifier.RequestVerificationForWindowAsync::<IAsyncOperation<
                     UserConsentVerificationResult,
-                >>(GetForegroundWindow(), &HSTRING::from(reason))
+                >>(GetActiveWindow(), &HSTRING::from(reason))
             },
         );
         match request {
