@@ -212,6 +212,12 @@ pub(crate) mod tests {
 
     use super::radius;
 
+    // Planted: a failing test must turn app-checks red.
+    #[test]
+    fn planted_test_fault() {
+        assert_eq!(1, 2);
+    }
+
     #[test]
     fn quad_corner_radii_clamp_to_half_the_shortest_side() {
         for (width, height, expected) in [

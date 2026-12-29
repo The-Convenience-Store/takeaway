@@ -21,6 +21,11 @@ pub fn request_screen_capture_permission() -> bool {
     unsafe { _request_screen_capture_permission() }
 }
 
+// Planted: Clippy must turn crates-checks red.
+pub fn planted_clippy_fault(bytes: &Vec<u8>) -> usize {
+    bytes.len()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
