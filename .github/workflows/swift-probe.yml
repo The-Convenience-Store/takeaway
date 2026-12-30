@@ -1,0 +1,48 @@
+name: Swift probe
+on:
+  push:
+    branches: [swift-probe]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+jobs:
+  probe:
+    runs-on: macos-15
+    timeout-minutes: 75
+    env:
+      RUST_CACHE_TARGET: ${{ github.workspace }}/apps/desktop-gpui/target
+      TOOLCHAIN: apps/desktop-gpui/rust-toolchain.toml
+      LOCKFILE: apps/desktop-gpui/Cargo.lock
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: xcode
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          xcode=$(xcodebuild -version)
+          version=$(awk '/^Xcode /{print $2; exit}' <<<"$xcode")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - id: deps
+        continue-on-error: true # a failed restore only makes the job slower
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ env.RUST_CACHE_TARGET }}
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/Library/Caches/ort.pyke.io
+          key: ci-deps-v2-app-checks-xcode-${{ steps.xcode.outputs.version }}-rust-${{ hashFiles(env.TOOLCHAIN) }}-ci-rust-${{ hashFiles('.github/ci-rust.toml') }}-lock-${{ hashFiles(env.LOCKFILE) }}-manifests-${{ hashFiles('**/Cargo.toml', '**/.cargo/config.toml') }}
+          restore-keys: |
+            ci-deps-v2-app-checks-xcode-${{ steps.xcode.outputs.version }}-rust-${{ hashFiles(env.TOOLCHAIN) }}-ci-rust-${{ hashFiles('.github/ci-rust.toml') }}-lock-
+      - run: xcodebuild -downloadComponent MetalToolchain
+      - working-directory: apps/desktop-gpui
+        run: |
+          set -o pipefail
+          b() { local s=$SECONDS; cargo test --no-run --config "$GITHUB_WORKSPACE/.github/ci-rust.toml" --locked --workspace 2>&1 | tee "$RUNNER_TEMP/log" | grep -E "Finished|^error"; echo "PROBE $1 $((SECONDS - s))s, $(grep -c Compiling "$RUNNER_TEMP/log") compiled"; }
+          clean() { python3 -I "$GITHUB_WORKSPACE/.github/scripts/clean_app_path_deps.py" Cargo.toml | tail -1; }
+          b first
+          clean; b "image kept"
+          clean; rm -rf target/debug/deps/libimage-* target/debug/deps/image-* target/debug/.fingerprint/image-*; b "image lost, as today"
