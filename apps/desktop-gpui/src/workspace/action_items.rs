@@ -1,7 +1,7 @@
 //! Action items inbox: follow-ups mirrored from notes and summaries into `action_items`,
 //! grouped across meetings with edit, status, assignee and a path back to the source note.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use desktop_runtime::{CancellationToken, RuntimeHandle, ServiceError, SessionId};
 use gpui::{
@@ -18,6 +18,7 @@ use crate::product::controls;
 use crate::ui::a11y::Accessible;
 use crate::ui::input::{InputEvent, TextInput};
 use crate::ui::theme::{Theme, radius, theme};
+use crate::workspace::reminders::{self, SendError};
 
 pub enum ActionItemsEvent {
     OpenSession(SessionId),
@@ -91,6 +92,7 @@ struct DetailFocus {
     save: FocusHandle,
     toggle: FocusHandle,
     open: FocusHandle,
+    reminders: FocusHandle,
 }
 
 impl DetailFocus {
@@ -99,6 +101,7 @@ impl DetailFocus {
             save: cx.focus_handle().tab_stop(true),
             toggle: cx.focus_handle().tab_stop(true),
             open: cx.focus_handle().tab_stop(true),
+            reminders: cx.focus_handle().tab_stop(true),
         }
     }
 }
@@ -155,6 +158,8 @@ const HEADER_SUBTITLE: &str = "Follow-ups from all your meetings.";
 
 pub(crate) const ITEMS_SQL: &str = "SELECT a.id, a.session_id, a.source_type, a.source_id, a.text, a.status, a.assignee_human_id, COALESCE(h.name, '') AS assignee_name, a.due_at, a.updated_at, COALESCE(s.title, '') AS meeting_title, COALESCE(s.title, '') AS title, COALESCE(s.started_at, s.created_at, '') AS meeting_at, s.id AS resolved_session FROM action_items a LEFT JOIN session_documents sd ON a.source_type = 'enhanced_note' AND sd.id = a.source_id AND sd.deleted_at IS NULL JOIN sessions s ON s.id = COALESCE(CASE WHEN a.source_type = 'session_raw_note' THEN a.source_id END, CASE WHEN a.source_type = 'enhanced_note' THEN sd.session_id END, NULLIF(a.session_id, ''), NULLIF(a.source_id, '')) AND s.deleted_at IS NULL LEFT JOIN humans h ON h.id = a.assignee_human_id AND h.deleted_at IS NULL WHERE a.deleted_at IS NULL AND (s.locked = 0 OR s.id IN (SELECT value FROM json_each(?1))) ORDER BY CASE WHEN a.status IN ('done', 'completed') THEN 1 ELSE 0 END, a.updated_at DESC, a.id LIMIT 500";
 
+const REMINDERS_SQL: &str = "SELECT value_json FROM app_settings WHERE id = ?1";
+
 const ASSIGNEES_SQL: &str = "SELECT DISTINCT h.id AS id, h.name AS name FROM humans h JOIN session_participants p ON p.human_id = h.id AND p.session_id = ?1 AND p.deleted_at IS NULL AND p.source <> 'excluded' WHERE h.deleted_at IS NULL AND TRIM(h.name) <> '' ORDER BY h.name COLLATE NOCASE LIMIT 50";
 
 fn lookup_matches_selected_session(selected: Option<&str>, requested: &str) -> bool {
@@ -172,6 +177,11 @@ pub struct ActionItemsView {
     assignees_for: Option<String>,
     loading: bool,
     saving: bool,
+    /// The Reminders switch in Settings, read with the items.
+    reminders_on: bool,
+    sending: bool,
+    // Id and text sent. shortcut: forgotten on restart; store it with the item if needed.
+    sent: HashSet<(String, String)>,
     error: String,
     load_error: String,
     progress_from: f32,
@@ -216,6 +226,9 @@ impl ActionItemsView {
             assignees_for: None,
             loading: false,
             saving: false,
+            reminders_on: false,
+            sending: false,
+            sent: HashSet::new(),
             error: String::new(),
             load_error: String::new(),
             progress_from: 0.,
@@ -275,10 +288,20 @@ impl ActionItemsView {
                 .execute(ITEMS_SQL.into(), vec![crate::meeting::access::param()])
                 .await
                 .map_err(failure)?;
-            Ok(rows
+            let reminders_on = services
+                .executor
+                .execute(REMINDERS_SQL.into(), vec![reminders::SETTING.into()])
+                .await
+                .is_ok_and(|setting| {
+                    setting
+                        .first()
+                        .is_some_and(|row| row["value_json"] == "true")
+                });
+            let items = rows
                 .iter()
                 .filter_map(Item::from_row)
-                .collect::<Vec<Item>>())
+                .collect::<Vec<Item>>();
+            Ok((items, reminders_on))
         });
         cx.spawn(async move |this, cx| {
             let result = match reply {
@@ -291,7 +314,8 @@ impl ActionItemsView {
                 }
                 this.loading = false;
                 match result {
-                    Ok(mut items) => {
+                    Ok((mut items, reminders_on)) => {
+                        this.reminders_on = reminders_on;
                         // Capture can keep a note open to meeting work after the UI relocks.
                         items.retain(|item| item.accessible(cx));
                         this.load_error.clear();
@@ -535,6 +559,116 @@ impl ActionItemsView {
 
     fn assign(&mut self, id: String, assignee: String, cx: &mut Context<Self>) {
         self.apply_edit(id, InboxEdit::Assignee(assignee), cx);
+    }
+
+    fn send_to_reminders(&mut self, id: String, cx: &mut Context<Self>) {
+        let Some(item) = self.items.iter().find(|item| item.id == id) else {
+            return;
+        };
+        if self.sending {
+            return;
+        }
+        self.sending = true;
+        self.error.clear();
+        let reminders = reminders::reminders(cx);
+        let (title, notes) = (item.text.clone(), item.meeting_title.clone());
+        let sent_title = title.clone();
+        // The first send waits on the system's access prompt.
+        let sent = cx
+            .background_executor()
+            .spawn(async move { reminders.send(&title, &notes) });
+        cx.spawn(async move |this, cx| {
+            let result = sent.await;
+            let _ = this.update(cx, |this, cx| {
+                this.sending = false;
+                match result {
+                    Ok(()) => {
+                        this.sent.insert((id, sent_title));
+                    }
+                    Err(error) => {
+                        let message = match error {
+                            SendError::Denied => {
+                                "Allow Takeaway to use Reminders in System Settings, under Privacy & Security."
+                            }
+                            SendError::NoList => {
+                                "Reminders has no default list. Add a list in Reminders and try again."
+                            }
+                            SendError::Failed => "Could not send to Reminders. Try again.",
+                        };
+                        this.error = crate::i18n::t(message, cx).into();
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn source_actions(
+        &self,
+        item: &Item,
+        colors: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let open = crate::i18n::t_resolved("Open meeting", cx);
+        let session_id = item.session_id.clone();
+        let sent = self.sent.contains(&(item.id.clone(), item.text.clone()));
+        // An unsaved edit is saved first, so Reminders never holds text the item does not.
+        let saved = self.draft.read(cx).buffer.text.trim() == item.text;
+        let can_send = !sent && !self.sending && saved && !item.text.is_empty();
+        let send = crate::i18n::t(
+            if sent {
+                "Sent to Reminders"
+            } else {
+                "Send to Reminders"
+            },
+            cx,
+        );
+        let id = item.id.clone();
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                Self::action_button(
+                    SharedString::from("action-item-open-meeting"),
+                    open.text,
+                    false,
+                    !session_id.is_empty(),
+                    self.detail_focus.open.is_focused(window),
+                    colors,
+                )
+                .when(!session_id.is_empty(), |button| {
+                    button.a11y_keyboard_activate(&self.detail_focus.open, cx, move |_, _, cx| {
+                        if !session_id.is_empty() {
+                            cx.emit(ActionItemsEvent::OpenSession(SessionId(
+                                session_id.clone().into(),
+                            )));
+                        }
+                    })
+                }),
+            )
+            .when(self.reminders_on, |row| {
+                row.child(
+                    Self::action_button(
+                        SharedString::from("action-item-send-to-reminders"),
+                        send,
+                        false,
+                        can_send,
+                        self.detail_focus.reminders.is_focused(window),
+                        colors,
+                    )
+                    .when(can_send, |button| {
+                        button.a11y_keyboard_activate(
+                            &self.detail_focus.reminders,
+                            cx,
+                            move |this, _, cx| this.send_to_reminders(id.clone(), cx),
+                        )
+                    }),
+                )
+            })
     }
 
     fn action_button(
@@ -1004,7 +1138,6 @@ impl ActionItemsView {
         let done = item.done();
         let save = crate::i18n::t_resolved("Save", cx);
         let toggle = crate::i18n::t_resolved(if done { "Mark as open" } else { "Mark done" }, cx);
-        let open = crate::i18n::t_resolved("Open meeting", cx);
         let assignee_heading = crate::i18n::t_resolved("Assignee", cx);
         let source_heading = crate::i18n::t_resolved("Source", cx);
         let unassigned = crate::i18n::t_resolved("Unassigned", cx);
@@ -1057,7 +1190,6 @@ impl ActionItemsView {
                 })
                 .child(SharedString::from(option.name))
         };
-        let session_id = item.session_id.clone();
         div()
             .w(px(300.))
             .flex_none()
@@ -1221,29 +1353,7 @@ impl ActionItemsView {
                             .line_height(px(20.))
                             .child(SharedString::from(meeting)),
                     )
-                    .child(
-                        Self::action_button(
-                            SharedString::from("action-item-open-meeting"),
-                            open.text,
-                            false,
-                            !session_id.is_empty(),
-                            self.detail_focus.open.is_focused(window),
-                            colors,
-                        )
-                        .when(!session_id.is_empty(), |button| {
-                            button.a11y_keyboard_activate(
-                                &self.detail_focus.open,
-                                cx,
-                                move |_, _, cx| {
-                                    if !session_id.is_empty() {
-                                        cx.emit(ActionItemsEvent::OpenSession(SessionId(
-                                            session_id.clone().into(),
-                                        )));
-                                    }
-                                },
-                            )
-                        }),
-                    ),
+                    .child(self.source_actions(item, colors, window, cx)),
             )
             .into_any_element()
     }
@@ -1523,7 +1633,14 @@ impl Render for ActionItemsView {
 
 #[cfg(test)]
 mod tests {
-    use super::lookup_matches_selected_session;
+    use std::sync::{Arc, Mutex};
+
+    use desktop_runtime::RuntimeHandle;
+    use gpui::{Role, px};
+
+    use super::{ActionItemsView, lookup_matches_selected_session};
+    use crate::ui::a11y::TestA11yWindow;
+    use crate::workspace::reminders::{Reminders, RemindersOverride, SETTING, SendError};
 
     #[test]
     fn stale_assignee_lookup_is_ignored_after_selection_changes() {
@@ -1532,5 +1649,162 @@ mod tests {
             "previous"
         ));
         assert!(lookup_matches_selected_session(Some("current"), "current"));
+    }
+
+    /// Answers every send with `reply`, keeping what it was asked to send.
+    struct Scripted {
+        reply: Result<(), SendError>,
+        asked: Mutex<Vec<(String, String)>>,
+    }
+
+    impl Reminders for Scripted {
+        fn send(&self, title: &str, notes: &str) -> Result<(), SendError> {
+            self.asked
+                .lock()
+                .unwrap()
+                .push((title.into(), notes.into()));
+            self.reply.clone()
+        }
+    }
+
+    struct Inbox {
+        window: TestA11yWindow<ActionItemsView>,
+        reminders: Arc<Scripted>,
+        runtime: RuntimeHandle,
+        _directory: tempfile::TempDir,
+    }
+
+    impl Inbox {
+        /// One action item from one meeting, loaded and selected.
+        fn open(switch_on: bool, reply: Result<(), SendError>) -> Self {
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+                database: directory.path().join("reminders.sqlite"),
+            })
+            .unwrap();
+            futures::executor::block_on(ready.receive()).unwrap();
+            let seed = runtime
+                .submit(move |services| async move {
+                    sqlx::raw_sql(
+                        "INSERT INTO sessions (id, title) VALUES ('launch', 'Launch review');
+                         INSERT INTO action_items (id, source_type, source_id, text) VALUES
+                         ('a', 'session_raw_note', 'launch', 'Send the deck');",
+                    )
+                    .execute(services.db.pool())
+                    .await
+                    .map_err(crate::meeting::model::failure)?;
+                    sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?1, ?2)")
+                        .bind(SETTING)
+                        .bind(switch_on.to_string())
+                        .execute(services.db.pool())
+                        .await
+                        .map(|_| ())
+                        .map_err(crate::meeting::model::failure)
+                })
+                .unwrap();
+            futures::executor::block_on(seed.receive()).unwrap();
+
+            let reminders = Arc::new(Scripted {
+                reply,
+                asked: Mutex::default(),
+            });
+            let installed = reminders.clone();
+            let view_runtime = runtime.clone();
+            let window = TestA11yWindow::open(
+                gpui::size(px(900.), px(600.)),
+                move |cx| {
+                    cx.set_global(crate::i18n::LocaleState::new("en"));
+                    cx.set_global(RemindersOverride(installed));
+                },
+                move |_, cx| {
+                    let mut view = ActionItemsView::new(view_runtime, cx);
+                    view.activate(cx);
+                    view
+                },
+            );
+            let inbox = Self {
+                window,
+                reminders,
+                runtime,
+                _directory: directory,
+            };
+            inbox.settle(|view| view.loaded_item_ids().is_some());
+            inbox
+                .window
+                .update_view(|view, _, cx| view.select("a".into(), cx));
+            inbox
+        }
+
+        fn settle(&self, done: impl Fn(&ActionItemsView) -> bool) {
+            for _ in 0..12_000 {
+                self.window.platform.dispatcher.run_until_parked();
+                if self.window.update_view(|view, _, _| done(view)) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("the action items view did not settle");
+        }
+
+        fn press_send(&self) {
+            let send = self
+                .window
+                .draw_tree()
+                .find(Role::Button, "Send to Reminders")
+                .id;
+            self.window.press(send);
+            self.settle(|view| !view.sending);
+        }
+
+        fn alerts(&self) -> usize {
+            self.window.draw_tree().root().items(Role::Alert).len()
+        }
+
+        fn close(self) {
+            futures::executor::block_on(self.runtime.shutdown()).unwrap();
+        }
+    }
+
+    #[test]
+    fn send_to_reminders_sends_the_item_with_its_meeting() {
+        let inbox = Inbox::open(true, Ok(()));
+        inbox.press_send();
+
+        assert_eq!(
+            *inbox.reminders.asked.lock().unwrap(),
+            [("Send the deck".to_owned(), "Launch review".to_owned())]
+        );
+        inbox
+            .window
+            .draw_tree()
+            .find(Role::Button, "Sent to Reminders");
+        inbox.close();
+    }
+
+    #[test]
+    fn the_send_button_is_absent_while_the_reminders_switch_is_off() {
+        let inbox = Inbox::open(false, Ok(()));
+
+        let tree = inbox.window.draw_tree();
+        tree.find(Role::Button, "Open meeting");
+        assert!(
+            tree.try_find(Role::Button, "Send to Reminders").is_none(),
+            "{}",
+            tree.outline()
+        );
+        inbox.close();
+    }
+
+    #[test]
+    fn refused_reminders_access_is_reported_and_the_item_stays_unsent() {
+        let inbox = Inbox::open(true, Err(SendError::Denied));
+        assert_eq!(inbox.alerts(), 0);
+        inbox.press_send();
+
+        assert_eq!(inbox.alerts(), 1);
+        let tree = inbox.window.draw_tree();
+        assert!(tree.try_find(Role::Button, "Sent to Reminders").is_none());
+        assert!(!tree.find(Role::Button, "Send to Reminders").disabled());
+        inbox.close();
     }
 }

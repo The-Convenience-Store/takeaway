@@ -45,9 +45,9 @@ impl Render for Harness {
     }
 }
 
-struct Fixture {
+pub(super) struct Fixture {
     harness: Entity<Harness>,
-    editor: Entity<EditorPane>,
+    pub(super) editor: Entity<EditorPane>,
     directory: tempfile::TempDir,
     _runtime: RuntimeHandle,
 }
@@ -61,7 +61,7 @@ fn fixture(cx: &mut TestAppContext, content: Vec<Value>) -> (Fixture, &mut Visua
 }
 
 /// With a title, the editor is the one the AI's summary opens in.
-fn fixture_titled<'a>(
+pub(super) fn fixture_titled<'a>(
     cx: &'a mut TestAppContext,
     content: Vec<Value>,
     title: Option<&'static str>,
@@ -118,7 +118,7 @@ fn fixture_titled<'a>(
     (fixture, cx)
 }
 
-fn frame(cx: &mut VisualTestContext) {
+pub(super) fn frame(cx: &mut VisualTestContext) {
     cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 

@@ -413,22 +413,34 @@ pub fn context_menu(colors: Theme) -> gpui::Div {
         .border_color(colors.border)
 }
 
+/// A right-click menu item; the same states as [`menu_item`], in a shorter row.
 pub fn context_item(
     id: impl Into<gpui::ElementId>,
     label: &'static str,
+    destructive: bool,
+    disabled: bool,
     colors: Theme,
 ) -> Stateful<gpui::Div> {
     div()
         .id(id)
         .a11y_menu_item(label)
+        .a11y_disabled(disabled)
         .h(px(30.))
         .px_3()
         .rounded(radius::CONTROL)
         .flex()
         .items_center()
         .text_sm()
-        .cursor_pointer()
-        .hover(|style| style.bg(colors.accent))
+        .text_color(if destructive {
+            colors.destructive
+        } else {
+            colors.foreground
+        })
+        .when_else(
+            disabled,
+            |item| item.opacity(0.5),
+            |item| item.cursor_pointer().hover(|style| style.bg(colors.accent)),
+        )
         .child(label)
 }
 
@@ -761,6 +773,52 @@ impl WarningToast {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct Rows(usize);
+
+    impl gpui::Render for Rows {
+        fn render(
+            &mut self,
+            window: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            let colors = crate::ui::theme::theme(window);
+            context_menu(colors)
+                .child(
+                    context_item("delete", "Delete", true, false, colors)
+                        .on_click(cx.listener(|rows, _, _, _| rows.0 += 1)),
+                )
+                .child(context_item(
+                    "clear",
+                    "Clear transcript",
+                    true,
+                    true,
+                    colors,
+                ))
+        }
+    }
+
+    #[gpui::test]
+    fn a_right_click_row_is_drawn_and_a_disabled_one_says_so(cx: &mut gpui::TestAppContext) {
+        let window = crate::ui::a11y::TestA11yWindow::open(
+            gpui::size(px(300.), px(200.)),
+            |cx| {
+                crate::ui::theme::UiFonts::init(cx);
+                cx.set_global(crate::i18n::LocaleState::new("en"));
+            },
+            |_, _| Rows(0),
+        );
+        let tree = window.draw_tree();
+        assert!(
+            tree.find(gpui::Role::MenuItem, "Clear transcript")
+                .disabled()
+        );
+        let delete = tree.find(gpui::Role::MenuItem, "Delete");
+        assert!(!delete.disabled());
+        window.press(delete.id);
+        assert_eq!(window.update_view(|rows, _, _| rows.0), 1);
+        let _ = cx;
+    }
 
     #[test]
     fn stored_icons_normalize() {

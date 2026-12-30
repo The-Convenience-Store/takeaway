@@ -48,10 +48,12 @@ pub fn markdown_to_typst(md: &str) -> String {
             Event::End(TagEnd::Paragraph) => {
                 result.push_str("\n\n");
             }
-            Event::Start(Tag::Strong) => result.push('*'),
-            Event::End(TagEnd::Strong) => result.push('*'),
-            Event::Start(Tag::Emphasis) => result.push('_'),
-            Event::End(TagEnd::Emphasis) => result.push('_'),
+            // `*` and `_` open nothing inside a word, and Thai writes sentences without spaces. The
+            // `;` keeps a following `(` or `.` as text.
+            Event::Start(Tag::Strong) => result.push_str("#strong["),
+            Event::End(TagEnd::Strong) => result.push_str("];"),
+            Event::Start(Tag::Emphasis) => result.push_str("#emph["),
+            Event::End(TagEnd::Emphasis) => result.push_str("];"),
             Event::Start(Tag::Strikethrough) => result.push_str("#strike["),
             Event::End(TagEnd::Strikethrough) => result.push(']'),
             Event::Start(Tag::Link { dest_url, .. }) => {

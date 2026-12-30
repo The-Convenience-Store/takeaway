@@ -1876,12 +1876,12 @@ impl NoteView {
                     .current
                     .as_ref()
                     .zip(summary::SummaryJobs::try_global(cx))
-                    .and_then(|(session, jobs)| {
+                    .is_some_and(|(session, jobs)| {
                         jobs.read(cx)
                             .job(&session.summary.id)
-                            .map(|job| (job.shows(id), job.running()))
-                    })
-                    .is_some_and(|(shows, running)| shows && running);
+                            .is_some_and(|job| job.shows(id) && job.running())
+                    });
+                let blocked = generating || self.waits_offline(cx);
                 let empty = self
                     .details
                     .summaries
@@ -1894,7 +1894,7 @@ impl NoteView {
                     NoteTab::Summary(id) => Some(id),
                     _ => None,
                 });
-                let mut items = vec![("Copy", empty, false), ("Regenerate", generating, false)];
+                let mut items = vec![("Copy", empty, false), ("Regenerate", blocked, false)];
                 if primary.as_ref() != Some(id) {
                     items.push(("Remove", generating, true));
                 }
@@ -2794,7 +2794,7 @@ impl NoteView {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         // The active summary tab opens the template picker.
                         if active && summary_tab {
-                            if !generating && this.picker.is_none() {
+                            if !generating && this.picker.is_none() && !this.waits_offline(cx) {
                                 this.open_picker(window, cx);
                             }
                         } else if active && editable_transcript {
@@ -3496,36 +3496,21 @@ impl NoteView {
                             let row = crate::i18n::locale_scope(
                                 SharedString::from(format!("note-tab-menu-locale-{msgid}")),
                                 label.locale,
-                                div()
-                                    .id(SharedString::from(format!("note-tab-menu-{msgid}")))
-                                    .a11y_menu_item(label.text)
-                                    .a11y_disabled(disabled)
-                                    .h(px(30.))
-                                    .px_3()
-                                    .rounded(radius::CONTROL)
-                                    .flex()
-                                    .items_center()
-                                    .text_sm()
-                                    .when(highlighted, |row| {
-                                        row.bg(colors.accent).aria_active_descendant()
-                                    })
-                                    .when_else(
-                                        disabled,
-                                        |row| row.opacity(0.5),
-                                        |row| {
-                                            row.cursor_pointer()
-                                                .hover(|style| style.bg(colors.accent))
-                                                .on_click(cx.listener(
-                                                    move |this, _, window, cx| {
-                                                        let menu = menu.clone();
-                                                        this.choose_tab_menu(
-                                                            menu, msgid, window, cx,
-                                                        )
-                                                    },
-                                                ))
-                                        },
-                                    )
-                                    .child(label.text),
+                                resource_list::context_item(
+                                    SharedString::from(format!("note-tab-menu-{msgid}")),
+                                    label.text,
+                                    msgid == "Remove",
+                                    disabled,
+                                    colors,
+                                )
+                                .when(highlighted, |row| {
+                                    row.bg(colors.accent).aria_active_descendant()
+                                })
+                                .when(!disabled, |row| {
+                                    row.on_click(cx.listener(move |this, _, window, cx| {
+                                        this.choose_tab_menu(menu.clone(), msgid, window, cx)
+                                    }))
+                                }),
                             )
                             .into_any_element();
                             separator.into_iter().chain([row])

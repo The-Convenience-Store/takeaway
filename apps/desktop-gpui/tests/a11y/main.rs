@@ -230,7 +230,12 @@ impl Harness {
     }
 
     pub fn keys(&self, keys: &[&'static str]) {
-        let window: AnyWindowHandle = self.window.into();
+        self.window_keys(self.window.into(), keys);
+        self.settle();
+    }
+
+    /// Keys for another window the scenario opened.
+    pub fn window_keys(&self, window: AnyWindowHandle, keys: &[&'static str]) {
         for key in keys {
             self.app.update(|cx| {
                 cx.update_window(window, |_, window, cx| {
@@ -241,7 +246,35 @@ impl Harness {
             });
             self.platform.dispatcher.run_until_parked();
         }
-        self.settle();
+    }
+
+    pub fn right_click(&self, window: AnyWindowHandle, position: gpui::Point<gpui::Pixels>) {
+        self.app.update(|cx| {
+            cx.update_window(window, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.dispatch_event(
+                    gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                        button: gpui::MouseButton::Right,
+                        position,
+                        modifiers: gpui::Modifiers::default(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }),
+                    cx,
+                );
+                window.dispatch_event(
+                    gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                        button: gpui::MouseButton::Right,
+                        position,
+                        modifiers: gpui::Modifiers::default(),
+                        click_count: 1,
+                    }),
+                    cx,
+                );
+            })
+            .unwrap()
+        });
+        self.platform.dispatcher.run_until_parked();
     }
 
     pub fn key_press(&self, key: &'static str) {

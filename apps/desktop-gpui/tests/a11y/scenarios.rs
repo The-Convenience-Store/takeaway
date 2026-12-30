@@ -190,6 +190,119 @@ fn note_tasks_are_checkboxes_and_slash_commands_a_listbox() {
 }
 
 #[test]
+fn typing_an_at_sign_lists_what_can_be_mentioned() {
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-sync".into())));
+    app.keys(&["end", "enter", "@"]);
+    let tree = app.tree();
+    let mentions = tree.find(Role::ListBox, "Mentions");
+    let options = mentions.items(Role::ListBoxOption);
+    assert!(!options.is_empty(), "{}", mentions.outline());
+    assert_eq!(
+        options
+            .iter()
+            .filter(|option| option.selected() == Some(true))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn a_right_click_on_a_misspelled_word_lists_its_spelling_choices() {
+    use desktop_gpui::{
+        contracts::{EditorInit, LaneContext},
+        editor::EditorPane,
+        platform::spellcheck::{Misspelling, SpellChecker, tokenize_words},
+    };
+    use gpui::{AppContext as _, Bounds, WindowBounds, WindowOptions, point, px, size};
+
+    // The harness runs headless, where the app's own checker finds nothing.
+    struct OneTypo;
+
+    impl SpellChecker for OneTypo {
+        fn check(&self, text: &str) -> Vec<Misspelling> {
+            tokenize_words(text)
+                .into_iter()
+                .filter(|range| &text[range.clone()] == "speling")
+                .map(|range| Misspelling { range })
+                .collect()
+        }
+
+        fn suggestions(&self, _: &str) -> Vec<String> {
+            vec!["spelling".into()]
+        }
+
+        fn ignore(&self, _: &str) {}
+
+        fn learn(&self, _: &str) {}
+    }
+
+    let app = Harness::start();
+    let note = futures::executor::block_on(
+        app.runtime
+            .create_note("Spelling".into())
+            .unwrap()
+            .receive(),
+    )
+    .unwrap();
+    let context = LaneContext {
+        runtime: app.runtime.clone(),
+    };
+    let window: gpui::AnyWindowHandle = app
+        .app
+        .update(|cx| {
+            cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                        point(px(0.), px(0.)),
+                        size(px(800.), px(600.)),
+                    ))),
+                    focus: false,
+                    show: false,
+                    ..Default::default()
+                },
+                |window, cx| {
+                    cx.new(|cx| {
+                        let init = EditorInit {
+                            session_id: note.summary.id.clone(),
+                            document: note.note.clone().unwrap(),
+                            return_focus: cx.focus_handle(),
+                        };
+                        let mut editor = EditorPane::new(context, init, window, cx);
+                        editor.set_spell_checker(std::sync::Arc::new(OneTypo), cx);
+                        editor
+                    })
+                },
+            )
+            .unwrap()
+        })
+        .into();
+    app.settle();
+    app.window_keys(window, &["s", "p", "e", "l", "i", "n", "g"]);
+    let word = {
+        let tree = app.window_tree(window);
+        let run = tree
+            .root()
+            .items(Role::TextRun)
+            .into_iter()
+            .find(|run| run.value().is_some_and(|value| value.contains("speling")))
+            .unwrap_or_else(|| panic!("{}", tree.outline()));
+        let bounds = run.raw().bounds().expect("where the word is drawn");
+        point(
+            px(((bounds.x0 + bounds.x1) / 2.) as f32),
+            px(((bounds.y0 + bounds.y1) / 2.) as f32),
+        )
+    };
+
+    app.right_click(window, word);
+    let tree = app.window_tree(window);
+    let menu = tree.find(Role::Menu, "Spelling");
+    menu.find(Role::MenuItem, "spelling");
+    // The suggestion, then ignoring the word and adding it to the dictionary.
+    assert_eq!(menu.items(Role::MenuItem).len(), 3, "{}", menu.outline());
+}
+
+#[test]
 fn chat_panel_names_its_toolbar_history_and_composer() {
     use desktop_gpui::chat::state::ChatEvent;
 

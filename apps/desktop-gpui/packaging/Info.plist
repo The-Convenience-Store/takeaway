@@ -8,6 +8,8 @@
     <string>Takeaway records the other people's voices in meetings you choose to record.</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
     <string>Takeaway reads your calendar to show your upcoming meetings and name their notes.</string>
+    <key>NSRemindersFullAccessUsageDescription</key>
+    <string>Takeaway adds the action items you send to your Reminders.</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Takeaway connects to models and services on your network when you choose them in Settings.</string>
     <key>CFBundleIconName</key>

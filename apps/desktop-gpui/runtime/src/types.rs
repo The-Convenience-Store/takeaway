@@ -41,6 +41,9 @@ pub enum ServiceError {
     /// there, so a passing fault that happens to say "Sign in…" never signs anyone out.
     #[error("{0}")]
     SignedOut(Arc<str>),
+    /// This Mac has no network, so nothing was sent.
+    #[error("{0}")]
+    Offline(Arc<str>),
     /// Transcription failed in a way the app acts on by `kind`, never by the words in `message`.
     #[error("{message}")]
     Transcription {

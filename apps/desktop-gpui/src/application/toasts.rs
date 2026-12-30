@@ -9,14 +9,14 @@ use std::{
 };
 
 use gpui::{
-    Animation, AnimationExt, App, AppContext, Context, ElementId, Entity, FontWeight, Global, Hsla,
-    InteractiveElement, IntoElement, ParentElement, Render, SharedString,
+    Animation, AnimationExt, AnyElement, App, AppContext, Context, ElementId, Entity, FontWeight,
+    Global, Hsla, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, Task, Transformation, Window, div, img, percentage,
     prelude::FluentBuilder, px, relative, svg,
 };
 
 use crate::ui::a11y::Accessible;
-use crate::ui::theme::{MEDIUM, radius, system_font, theme};
+use crate::ui::theme::{MEDIUM, Theme, radius, system_font, theme};
 
 /// How long each kind of toast stays.
 /// Where a toast's description and buttons start: the header's padding, icon and gap.
@@ -531,32 +531,7 @@ impl Toasts {
         let behind = stacked && depth > 0;
         let expanded = item.expanded && !behind;
         let remaining = item.remaining(now);
-        let (icon, color) = tone_icon(toast.tone, &colors);
-        let leading = if let Some(image) = &toast.image {
-            img(image.clone())
-                .size(px(20.))
-                .rounded(radius::SM)
-                .into_any_element()
-        } else if toast.loading {
-            svg()
-                .path("product/LoaderCircleIcon.svg")
-                .size(px(16.))
-                .text_color(colors.popover_foreground)
-                .with_animation(
-                    ElementId::Name(format!("toast-spin-{id}").into()),
-                    Animation::new(Duration::from_secs(1)).repeat(),
-                    |icon, delta| {
-                        icon.with_transformation(Transformation::rotate(percentage(delta)))
-                    },
-                )
-                .into_any_element()
-        } else {
-            svg()
-                .path(icon)
-                .size(px(16.))
-                .text_color(color)
-                .into_any_element()
-        };
+        let leading = self.leading(toast, &colors);
         let toggle = {
             let id = id.clone();
             cx.listener(move |this: &mut Self, _, _, cx| {
@@ -570,119 +545,8 @@ impl Toasts {
                 }
             })
         };
-        // Handlers run outside this store's update: they may post or dismiss toasts.
-        let store = cx.entity().downgrade();
-        let run = move |id: SharedString, handler: Option<Handler>| {
-            let store = store.clone();
-            move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
-                cx.stop_propagation();
-                if let Some(handler) = &handler {
-                    handler(window, cx);
-                }
-                let _ = store.update(cx, |this, cx| this.close(id.clone(), cx));
-            }
-        };
-        let mut actions = Vec::new();
-        if !behind {
-            if let Some(action) = toast.action.clone() {
-                actions.push(
-                    button(
-                        format!("toast-action-{id}").into(),
-                        action.label,
-                        true,
-                        &colors,
-                    )
-                    .when_some(action.locale, |button, locale| button.a11y_language(locale))
-                    .on_click(run(id.clone(), Some(action.handler))),
-                );
-            }
-            if toast.dismissible {
-                let dismiss = crate::i18n::t_resolved("Dismiss", cx);
-                actions.push(
-                    button(
-                        format!("toast-dismiss-{id}").into(),
-                        dismiss.text.into(),
-                        false,
-                        &colors,
-                    )
-                    .a11y_language(dismiss.locale)
-                    .on_click(run(id.clone(), toast.on_dismiss.clone())),
-                );
-            }
-        }
-        let gauge = toast.gauge.filter(|_| expanded).map(|(started, total)| {
-            let left = total.saturating_sub(now.saturating_duration_since(started));
-            left.as_secs_f32() / total.as_secs_f32().max(f32::EPSILON)
-        });
-        let footer = remaining.filter(|_| expanded).map(|remaining| {
-            let total = toast.duration.unwrap_or(remaining).as_secs_f32();
-            let progress = (remaining.as_secs_f32() / total.max(f32::EPSILON)).clamp(0., 1.);
-            let seconds = remaining.as_millis().div_ceil(1_000);
-            let paused = item.deadline.is_none();
-            let bar = match toast.tone {
-                Tone::Error => colors.destructive,
-                Tone::Success => colors.success,
-                _ => colors.primary,
-            };
-            let id = id.clone();
-            div()
-                .id(SharedString::from(format!("toast-timer-{id}")))
-                .w_full()
-                .min_h(px(32.))
-                .px(px(10.))
-                .py(px(6.))
-                .when(gauge.is_none(), |view| view.rounded_b(radius::XL - px(1.)))
-                .flex()
-                .flex_col()
-                .gap(px(5.))
-                .border_t_1()
-                .border_color(colors.border)
-                .bg(colors.muted.opacity(0.5))
-                .text_color(colors.muted_foreground)
-                .text_size(px(11.))
-                .line_height(px(16.5))
-                .cursor_pointer()
-                .hover(|style| style.bg(colors.muted))
-                .a11y_button(if paused {
-                    "Resume timer"
-                } else {
-                    "Pause timer"
-                })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.toggle_timer(&id, Instant::now());
-                    this.watch(cx);
-                    cx.notify();
-                }))
-                .child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(12.))
-                        .child(
-                            div()
-                                .flex()
-                                .gap(px(3.))
-                                .child(if paused { "Timer paused" } else { "Closing in" })
-                                .child(
-                                    div()
-                                        .text_color(colors.foreground)
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child(seconds.to_string()),
-                                )
-                                .child(if seconds == 1 { "second" } else { "seconds" }),
-                        )
-                        .child(
-                            div()
-                                .text_color(colors.foreground)
-                                .font_weight(MEDIUM)
-                                .child(crate::i18n::t(if paused { "Resume" } else { "Pause" }, cx)),
-                        ),
-                )
-                .child(progress_track(progress, 2., colors.border, bar))
-        });
+        let actions = self.actions(toast, behind, &colors, cx);
+        let (gauge, footer) = self.footer(item, remaining, expanded, now, &colors, cx);
         let scale = (1. - depth as f32 * STACK_SCALE_STEP).max(0.88);
         let width = (window.viewport_size().width - px(32.)).min(px(WIDTH));
         let card = div()
@@ -815,6 +679,179 @@ impl Toasts {
                 )
                 .into_any_element(),
         }
+    }
+
+    /// The image, loading spinner or tone icon at the start of the card.
+    fn leading(&self, toast: &Toast, colors: &Theme) -> AnyElement {
+        let id = &toast.id;
+        let (icon, color) = tone_icon(toast.tone, colors);
+        if let Some(image) = &toast.image {
+            img(image.clone())
+                .size(px(20.))
+                .rounded(radius::SM)
+                .into_any_element()
+        } else if toast.loading {
+            svg()
+                .path("product/LoaderCircleIcon.svg")
+                .size(px(16.))
+                .text_color(colors.popover_foreground)
+                .with_animation(
+                    ElementId::Name(format!("toast-spin-{id}").into()),
+                    Animation::new(Duration::from_secs(1)).repeat(),
+                    |icon, delta| {
+                        icon.with_transformation(Transformation::rotate(percentage(delta)))
+                    },
+                )
+                .into_any_element()
+        } else {
+            svg()
+                .path(icon)
+                .size(px(16.))
+                .text_color(color)
+                .into_any_element()
+        }
+    }
+
+    fn actions(
+        &self,
+        toast: &Toast,
+        behind: bool,
+        colors: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let id = &toast.id;
+        // Handlers run outside this store's update: they may post or dismiss toasts.
+        let store = cx.entity().downgrade();
+        let run = move |id: SharedString, handler: Option<Handler>| {
+            let store = store.clone();
+            move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                cx.stop_propagation();
+                if let Some(handler) = &handler {
+                    handler(window, cx);
+                }
+                let _ = store.update(cx, |this, cx| this.close(id.clone(), cx));
+            }
+        };
+        let mut actions = Vec::new();
+        if !behind {
+            if let Some(action) = toast.action.clone() {
+                actions.push(
+                    button(
+                        format!("toast-action-{id}").into(),
+                        action.label,
+                        true,
+                        colors,
+                    )
+                    .when_some(action.locale, |button, locale| button.a11y_language(locale))
+                    .on_click(run(id.clone(), Some(action.handler))),
+                );
+            }
+            if toast.dismissible {
+                let dismiss = crate::i18n::t_resolved("Dismiss", cx);
+                actions.push(
+                    button(
+                        format!("toast-dismiss-{id}").into(),
+                        dismiss.text.into(),
+                        false,
+                        colors,
+                    )
+                    .a11y_language(dismiss.locale)
+                    .on_click(run(id.clone(), toast.on_dismiss.clone())),
+                );
+            }
+        }
+        actions
+            .into_iter()
+            .map(IntoElement::into_any_element)
+            .collect()
+    }
+
+    /// The undo gauge's remaining fraction, which `card` also lays out around, and the timer footer.
+    fn footer(
+        &self,
+        item: &Item,
+        remaining: Option<Duration>,
+        expanded: bool,
+        now: Instant,
+        colors: &Theme,
+        cx: &mut Context<Self>,
+    ) -> (Option<f32>, Option<AnyElement>) {
+        let toast = &item.toast;
+        let id = &toast.id;
+        let gauge = toast.gauge.filter(|_| expanded).map(|(started, total)| {
+            let left = total.saturating_sub(now.saturating_duration_since(started));
+            left.as_secs_f32() / total.as_secs_f32().max(f32::EPSILON)
+        });
+        let footer = remaining.filter(|_| expanded).map(|remaining| {
+            let total = toast.duration.unwrap_or(remaining).as_secs_f32();
+            let progress = (remaining.as_secs_f32() / total.max(f32::EPSILON)).clamp(0., 1.);
+            let seconds = remaining.as_millis().div_ceil(1_000);
+            let paused = item.deadline.is_none();
+            let bar = match toast.tone {
+                Tone::Error => colors.destructive,
+                Tone::Success => colors.success,
+                _ => colors.primary,
+            };
+            let id = id.clone();
+            div()
+                .id(SharedString::from(format!("toast-timer-{id}")))
+                .w_full()
+                .min_h(px(32.))
+                .px(px(10.))
+                .py(px(6.))
+                .when(gauge.is_none(), |view| view.rounded_b(radius::XL - px(1.)))
+                .flex()
+                .flex_col()
+                .gap(px(5.))
+                .border_t_1()
+                .border_color(colors.border)
+                .bg(colors.muted.opacity(0.5))
+                .text_color(colors.muted_foreground)
+                .text_size(px(11.))
+                .line_height(px(16.5))
+                .cursor_pointer()
+                .hover(|style| style.bg(colors.muted))
+                .a11y_button(if paused {
+                    "Resume timer"
+                } else {
+                    "Pause timer"
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.toggle_timer(&id, Instant::now());
+                    this.watch(cx);
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(12.))
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(3.))
+                                .child(if paused { "Timer paused" } else { "Closing in" })
+                                .child(
+                                    div()
+                                        .text_color(colors.foreground)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(seconds.to_string()),
+                                )
+                                .child(if seconds == 1 { "second" } else { "seconds" }),
+                        )
+                        .child(
+                            div()
+                                .text_color(colors.foreground)
+                                .font_weight(MEDIUM)
+                                .child(crate::i18n::t(if paused { "Resume" } else { "Pause" }, cx)),
+                        ),
+                )
+                .child(progress_track(progress, 2., colors.border, bar))
+        });
+        (gauge, footer.map(IntoElement::into_any_element))
     }
 }
 

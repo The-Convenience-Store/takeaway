@@ -1,3 +1,5 @@
+use std::ops::RangeInclusive;
+use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -150,7 +152,7 @@ fn has_hangul(text: &str) -> bool {
     })
 }
 
-/// macOS's own CJK faces, read only when a PDF has that script: nothing ships or downloads.
+/// macOS's own faces, read only when a PDF has that script: nothing ships or downloads.
 struct SystemFaces {
     language: &'static str,
     family: &'static str,
@@ -186,6 +188,79 @@ const EMOJI: SystemFaces = SystemFaces {
     paths: &["/System/Library/Fonts/Apple Color Emoji.ttc"],
 };
 
+const fn face(
+    language: &'static str,
+    family: &'static str,
+    paths: &'static [&'static str],
+) -> SystemFaces {
+    SystemFaces {
+        language,
+        family,
+        paths,
+    }
+}
+
+/// Thai and the Indian scripts, by Unicode block. ฿ is left out: the built-in fonts have it.
+/// Ol Chiki and Meetei Mayek come in one weight, so their headings match the body.
+static BY_BLOCK: [(RangeInclusive<char>, SystemFaces); 11] = [
+    (
+        '\u{0980}'..='\u{09FF}',
+        face("Bengali", "Kohinoor Bangla", &["KohinoorBangla.ttc"]),
+    ),
+    (
+        '\u{0A00}'..='\u{0A7F}',
+        face("Punjabi", "MuktaMahee", &["MuktaMahee.ttc"]),
+    ),
+    (
+        '\u{0A80}'..='\u{0AFF}',
+        face("Gujarati", "Kohinoor Gujarati", &["KohinoorGujarati.ttc"]),
+    ),
+    (
+        '\u{0B00}'..='\u{0B7F}',
+        face("Odia", "Noto Sans Oriya", &["NotoSansOriya.ttc"]),
+    ),
+    (
+        '\u{0B80}'..='\u{0BFF}',
+        face("Tamil", "Tamil Sangam MN", &["Tamil Sangam MN.ttc"]),
+    ),
+    (
+        '\u{0C00}'..='\u{0C7F}',
+        face("Telugu", "Kohinoor Telugu", &["KohinoorTelugu.ttc"]),
+    ),
+    (
+        '\u{0C80}'..='\u{0CFF}',
+        face("Kannada", "Noto Sans Kannada", &["NotoSansKannada.ttc"]),
+    ),
+    (
+        '\u{0D00}'..='\u{0D7F}',
+        face(
+            "Malayalam",
+            "Malayalam Sangam MN",
+            &["Malayalam Sangam MN.ttc"],
+        ),
+    ),
+    (
+        '\u{0E00}'..='\u{0E7F}',
+        face("Thai", "Thonburi", &["Thonburi.ttc"]),
+    ),
+    (
+        '\u{1C50}'..='\u{1C7F}',
+        face(
+            "Santali",
+            "Noto Sans Ol Chiki",
+            &["NotoSansOlChiki-Regular.ttf"],
+        ),
+    ),
+    (
+        '\u{ABC0}'..='\u{ABFF}',
+        face(
+            "Manipuri",
+            "Noto Sans MeeteiMayek",
+            &["NotoSansMeeteiMayek-Regular.ttf"],
+        ),
+    ),
+];
+
 /// The system faces a note's text needs, primary script first. Japanese only when kana is at
 /// least a fifth of its CJK characters, as in Japanese prose, so a stray '・' or 'ー' in a
 /// Chinese note doesn't swap the Chinese face out. Japanese also loads Hiragino Sans GB for the
@@ -219,14 +294,27 @@ fn system_faces_for(text: &str) -> Vec<&'static SystemFaces> {
         (kana, han) if kana * 5 >= kana + han => vec![&JAPANESE, &SIMPLIFIED_CHINESE],
         _ => vec![chinese],
     };
+    faces.extend(
+        BY_BLOCK
+            .iter()
+            .filter(|(block, _)| text.chars().any(|c| c != '฿' && block.contains(&c)))
+            .map(|(_, face)| face),
+    );
     if emoji {
         faces.push(&EMOJI);
     }
     faces
 }
 
+/// A bare file name is looked up in both font folders, since macOS releases move fonts between
+/// them.
 fn load(path: &str) -> Option<Bytes> {
-    let file = std::fs::File::open(path).ok()?;
+    let file = [
+        "/System/Library/Fonts",
+        "/System/Library/Fonts/Supplemental",
+    ]
+    .iter()
+    .find_map(|folder| std::fs::File::open(Path::new(folder).join(path)).ok())?;
     // SAFETY: the system font files sit on the read-only, signed system volume, so the mapping
     // can't change under us.
     let map = unsafe { memmap2::Mmap::map(&file) }.ok()?;
@@ -401,6 +489,12 @@ mod tests {
             ["Hiragino Sans GB"]
         );
         assert_eq!(families("Done ✅"), ["Apple Color Emoji"]);
+        assert_eq!(
+            families("வணக்கம், สวัสดี, 你好"),
+            ["Hiragino Sans GB", "Tamil Sangam MN", "Thonburi"]
+        );
+        // The baht sign alone is in the built-in fonts, so it needs no Thai font.
+        assert!(families("฿500").is_empty());
         assert!(families("Quarterly 회의록 नमस्ते").is_empty());
     }
 
@@ -509,13 +603,19 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn japanese_and_chinese_notes_draw_every_glyph_in_their_system_face() {
+    fn each_script_draws_every_glyph_in_its_system_face() {
         for (family, bold, md) in SAMPLES {
             let content = crate::typst::build_typst_content(&crate::ExportInput {
                 enhanced_md: md.to_string(),
                 memo_md: None,
                 transcript: None,
-                metadata: None,
+                metadata: Some(crate::ExportMetadata {
+                    title: md.lines().next().unwrap().replace("## ", ""),
+                    created_at: "17 Dec 2026".into(),
+                    participants: vec![],
+                    event_title: None,
+                    duration: None,
+                }),
             });
             let world = TypstWorld::new(content).unwrap();
             let seen = glyphs(&world);
@@ -554,6 +654,61 @@ mod tests {
             "Heiti TC",
             false,
             "## 下一步\n\n我們下週把報價單發給客戶，會議在台北舉行。\n\n| 負責人 | 截止日期 |\n| --- | --- |\n| 陳志明 | 週五 |\n| 林美玲 | 下個月 |\n",
+        ),
+        (
+            "Kohinoor Bangla",
+            true,
+            "## পরবর্তী পদক্ষেপ\n\nআমরা **শুক্রবার** ক্লায়েন্টকে প্রস্তাব পাঠাব।\n",
+        ),
+        (
+            "MuktaMahee",
+            true,
+            "## ਅਗਲੇ ਕਦਮ\n\nਅਸੀਂ **ਸ਼ੁੱਕਰਵਾਰ** ਨੂੰ ਗਾਹਕ ਨੂੰ ਪ੍ਰਸਤਾਵ ਭੇਜਾਂਗੇ।\n",
+        ),
+        (
+            "Kohinoor Gujarati",
+            true,
+            "## આગળનાં પગલાં\n\nઅમે **શુક્રવારે** ગ્રાહકને પ્રસ્તાવ મોકલીશું.\n",
+        ),
+        (
+            "Noto Sans Oriya",
+            true,
+            "## ପରବର୍ତ୍ତୀ ପଦକ୍ଷେପ\n\nଆମେ **ଶୁକ୍ରବାର** ଗ୍ରାହକଙ୍କୁ ପ୍ରସ୍ତାବ ପଠାଇବୁ।\n",
+        ),
+        (
+            "Tamil Sangam MN",
+            true,
+            "## அடுத்த படிகள்\n\nநாங்கள் **வெள்ளிக்கிழமை** வாடிக்கையாளருக்கு முன்மொழிவை அனுப்புவோம்.\n",
+        ),
+        (
+            "Kohinoor Telugu",
+            true,
+            "## తదుపరి చర్యలు\n\nమేము **శుక్రవారం** క్లయింట్‌కు ప్రతిపాదన పంపుతాము.\n",
+        ),
+        (
+            "Noto Sans Kannada",
+            true,
+            "## ಮುಂದಿನ ಹಂತಗಳು\n\nನಾವು **ಶುಕ್ರವಾರ** ಗ್ರಾಹಕರಿಗೆ ಪ್ರಸ್ತಾವನೆ ಕಳುಹಿಸುತ್ತೇವೆ.\n",
+        ),
+        (
+            "Malayalam Sangam MN",
+            true,
+            "## അടുത്ത ഘട്ടങ്ങൾ\n\nഞങ്ങൾ **വെള്ളിയാഴ്ച** ക്ലയന്റിന് നിർദ്ദേശം അയയ്ക്കും.\n",
+        ),
+        (
+            "Thonburi",
+            true,
+            "## ขั้นตอนถัดไป\n\nเราจะส่งใบเสนอราคาให้ลูกค้าภายใน**วันศุกร์** แล้วประชุมอีกครั้งที่กรุงเทพฯ\n",
+        ),
+        (
+            "Noto Sans Ol Chiki",
+            false,
+            "## ᱥᱟᱱᱛᱟᱲᱤ\n\nᱱᱚᱶᱟ ᱫᱚ ᱢᱤᱫ ᱱᱚᱴ ᱠᱟᱱᱟ᱾\n",
+        ),
+        (
+            "Noto Sans MeeteiMayek",
+            false,
+            "## ꯃꯤꯇꯩ ꯃꯌꯦꯛ\n\nꯑꯁꯤ ꯅꯣꯠ ꯑꯃꯅꯤ꯫\n",
         ),
     ];
 }
