@@ -63,7 +63,7 @@ async fn a_refused_own_key_stops_the_pass_and_waits_longer_each_time() {
     }
     let said = tries.gave_up().remove(&session).unwrap();
     assert!(crate::meeting::upload::needs_settings(&said), "{said}");
-    let waiting = Waiting::after([session].into(), Some(&refused()));
+    let waiting = Waiting::after([session].into(), Some(&refused()), false);
     assert_eq!(waiting.note(), "Waiting to transcribe");
 
     // A refusal, so a call's pass is not held to its usual 10 s and the wait keeps growing.
