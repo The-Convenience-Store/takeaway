@@ -113,6 +113,21 @@ fn main() {
         ai_features(&mut cx, window, &runtime, profile.path(), &out);
         return;
     }
+    if std::env::var("TAKEAWAY_SCREENS_ONLY").as_deref() == Ok("sounds") {
+        open(&mut cx, window, Route::Settings("notifications".into()));
+        capture(&mut cx, window, &out, "settings-sounds");
+        open(&mut cx, window, Route::Empty);
+        cx.update(|cx| {
+            window
+                .update(cx, |_, _, cx| {
+                    desktop_gpui::application::tunes::show_tip(cx)
+                })
+                .unwrap();
+        });
+        settle(&mut cx);
+        capture(&mut cx, window, &out, "sounds-tip");
+        return;
+    }
     if std::env::var("TAKEAWAY_SCREENS_ONLY").as_deref() == Ok("notes") {
         open(
             &mut cx,

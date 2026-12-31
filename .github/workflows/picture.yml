@@ -1,0 +1,58 @@
+# Throwaway branch: takes pictures of one screen. Never merged.
+name: Picture
+on:
+  push:
+    branches: [sounds-picture]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+jobs:
+  picture:
+    runs-on: macos-15
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: apps/desktop-gpui
+    env:
+      RUST_CACHE_TARGET: ${{ github.workspace }}/apps/desktop-gpui/target
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # shortcut: macos-26 arm64 runners were not being acquired (17 Dec); macos-15 with Xcode 26
+      # builds the same SDK. Go back to macos-26 once GitHub's capacity notice clears.
+      - id: xcode
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          xcode=$(xcodebuild -version)
+          grep -q "^Xcode 26" <<<"$xcode"
+          version=$(awk '/^Xcode /{print $2; exit}' <<<"$xcode")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - run: xcodebuild -downloadComponent MetalToolchain
+      # Every run restores; only a successful staging push saves, so PRs can't write a cache
+      # another build reads. The key drops the lockfile hash in restore-keys, so a lockfile
+      # change starts from the previous cache and recompiles only what changed.
+      - id: deps
+        continue-on-error: true # a failed restore only makes the job slower
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ env.RUST_CACHE_TARGET }}
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/Library/Caches/ort.pyke.io
+          key: ci-deps-v2-app-checks-xcode-${{ steps.xcode.outputs.version }}-rust-${{ hashFiles('apps/desktop-gpui/rust-toolchain.toml') }}-ci-rust-${{ hashFiles('.github/ci-rust.toml') }}-lock-${{ hashFiles('apps/desktop-gpui/Cargo.lock') }}-manifests-${{ hashFiles('**/Cargo.toml', '**/.cargo/config.toml') }}
+          restore-keys: |
+            ci-deps-v2-app-checks-xcode-${{ steps.xcode.outputs.version }}-rust-${{ hashFiles('apps/desktop-gpui/rust-toolchain.toml') }}-ci-rust-${{ hashFiles('.github/ci-rust.toml') }}-lock-
+      - run: |
+          export TAKEAWAY_SCREENS_ONLY=sounds
+          TAKEAWAY_SCREENS_DIR="$RUNNER_TEMP/shots/light" cargo test --config "$GITHUB_WORKSPACE/.github/ci-rust.toml" --locked --test screens
+          TAKEAWAY_SCREENS_DARK=1 TAKEAWAY_SCREENS_DIR="$RUNNER_TEMP/shots/night" cargo test --config "$GITHUB_WORKSPACE/.github/ci-rust.toml" --locked --test screens
+          rm -f "$RUNNER_TEMP"/shots/*/*.sqlite*
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: pictures
+          path: ${{ runner.temp }}/shots/**/*.png
+          retention-days: 3
