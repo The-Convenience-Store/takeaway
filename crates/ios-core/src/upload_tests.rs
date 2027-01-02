@@ -179,6 +179,9 @@ impl Phone {
         self.runtime.block_on(async {
             let http = reqwest::Client::new();
             let mut request = match &upload.file {
+                Some(file) if file.extension().is_none_or(|end| end != SAVED.0) => {
+                    panic!("not a {} piece: {}", SAVED.0, file.display())
+                }
                 Some(file) => http
                     .post(&self.address)
                     .header("x-takeaway-chunk", &upload.name)

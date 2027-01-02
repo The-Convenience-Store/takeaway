@@ -173,6 +173,11 @@ mod tests {
     }
 
     #[test]
+    fn an_error_reply_from_the_core_is_an_error() {
+        assert_eq!(unwrapped(r#"{"error":"no"}"#), Err("no".into()));
+    }
+
+    #[test]
     fn a_second_open_keeps_the_first() {
         let (_turn, container) = fresh();
         open_in(&container, "one").unwrap();
