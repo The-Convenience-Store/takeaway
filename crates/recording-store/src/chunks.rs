@@ -1299,7 +1299,10 @@ fn session_id_for_dir(name: String) -> String {
 #[cfg(all(test, feature = "mp3"))]
 mod tests {
     mod imported;
+    #[cfg(feature = "mp3-mono")]
+    mod mono;
     mod second_take;
+    mod startup;
     use super::*;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -1919,59 +1922,6 @@ mod tests {
         recovers_a_partial_chunk(imported.to_str().unwrap());
     }
 
-    /// Seconds and channels of an MP3 file.
-    #[cfg(feature = "mp3-mono")]
-    fn played(path: &Path) -> (f64, u16) {
-        use takeaway_audio_utils::Source;
-        let source = takeaway_audio_utils::source_from_path(path).unwrap();
-        let (rate, channels) = (
-            u32::from(source.sample_rate()),
-            u16::from(source.channels()),
-        );
-        let seconds = source.count() as f64 / f64::from(rate) / f64::from(channels);
-        (seconds, channels)
-    }
-
-    #[cfg(feature = "mp3-mono")]
-    #[test]
-    fn mono_mp3_killed_halfway_is_recovered_whole_and_joins() {
-        let root = tempfile::tempdir().unwrap();
-        let dir = root.path().join(uuid::Uuid::new_v4().to_string());
-        let config = PersistConfig::new(Format::Mp3Mono, Arc::new(|_| {}));
-        let mut sink = ChunkedSink::new(&dir, 123, 0, true, false, config).unwrap();
-        let samples = vec![0.1; SAMPLE_RATE as usize];
-        for _ in 0..70 {
-            sink.write(&samples, &samples).unwrap();
-        }
-        sink.barrier().unwrap();
-        sink.chunk.take();
-        sink.archive.take();
-        sink.ops.take();
-        assert!(sink.persistence.take().unwrap().join().unwrap().is_err());
-        drop(sink);
-        recover_interrupted_captures(root.path()).unwrap();
-
-        let chunks = list_recovery_chunks(&dir).unwrap();
-        assert_eq!(chunks.len(), 2);
-        let joined = root.path().join("joined.mp3");
-        let mut bytes = std::fs::read(&chunks[0].path).unwrap();
-        bytes.extend(std::fs::read(&chunks[1].path).unwrap());
-        std::fs::write(&joined, bytes).unwrap();
-        let (first, second) = (
-            played(Path::new(&chunks[0].path)).0,
-            played(Path::new(&chunks[1].path)).0,
-        );
-        let (whole, channels) = played(&joined);
-        assert_eq!(channels, 1);
-        assert!(
-            (whole - first - second).abs() < 0.2,
-            "{whole} {first} {second}"
-        );
-        let (kept, channels) = played(&dir.join("audio.mp3"));
-        assert_eq!(channels, 1);
-        assert!((69.0..=70.2).contains(&kept), "{kept}");
-    }
-
     fn recovers_a_partial_chunk(name: &str) {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join(name);
@@ -2002,45 +1952,6 @@ mod tests {
     }
 
     #[test]
-    fn partial_recovery_failure_reports_its_session() {
-        let root = tempfile::tempdir().unwrap();
-        let session_id = uuid::Uuid::new_v4().to_string();
-        let dir = root.path().join(&session_id);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join(RECOVERY_DIR), b"not a directory").unwrap();
-        let mut failures = Vec::new();
-        assert!(
-            recover_interrupted_captures_except(
-                root.path(),
-                &HashSet::new(),
-                &HashSet::new(),
-                &mut |id, deleting, result| {
-                    assert!(!deleting);
-                    if result.is_err() {
-                        failures.push(id.to_string());
-                    }
-                },
-            )
-            .is_err()
-        );
-        assert_eq!(failures, vec![session_id]);
-    }
-
-    #[test]
-    fn cleanup_continues_after_a_session_cannot_be_deleted() {
-        let root = tempfile::tempdir().unwrap();
-        let broken = root.path().join(uuid::Uuid::new_v4().to_string());
-        let zero = root.path().join(uuid::Uuid::new_v4().to_string());
-        std::fs::create_dir_all(broken.join(DELETE_ON_STOP)).unwrap();
-        std::fs::create_dir_all(&zero).unwrap();
-        std::fs::write(zero.join(DELETE_ON_STOP), b"").unwrap();
-        std::fs::write(zero.join("audio.mp3"), b"private").unwrap();
-        assert!(recover_interrupted_captures(root.path()).is_err());
-        assert!(!zero.join("audio.mp3").exists());
-        assert!(broken.join(DELETE_ON_STOP).exists());
-    }
-
-    #[test]
     fn storage_budget_reports_low_disk_and_preserves_the_recovery_budget() {
         assert_eq!(
             storage_budget(Some(DISK_RESERVE_BYTES - 1), 0).unwrap(),
@@ -2051,24 +1962,5 @@ mod tests {
             DiskSpace::Ample
         );
         assert!(storage_budget(Some(u64::MAX), RECOVERY_BUDGET_BYTES).is_err());
-    }
-
-    #[test]
-    fn startup_removes_only_interrupted_zero_retention_recordings() {
-        let dir = tempfile::tempdir().unwrap();
-        let zero = dir.path().join(uuid::Uuid::new_v4().to_string());
-        let retained = dir.path().join(uuid::Uuid::new_v4().to_string());
-        std::fs::create_dir_all(zero.join(RECOVERY_DIR)).unwrap();
-        std::fs::create_dir_all(&retained).unwrap();
-        std::fs::write(zero.join(DELETE_ON_STOP), b"").unwrap();
-        std::fs::write(
-            zero.join(RECOVERY_DIR).join("unfinished.part"),
-            b"private audio",
-        )
-        .unwrap();
-        std::fs::write(retained.join("audio.mp3"), b"keep").unwrap();
-        recover_interrupted_captures(dir.path()).unwrap();
-        assert!(!zero.join(RECOVERY_DIR).exists());
-        assert_eq!(std::fs::read(retained.join("audio.mp3")).unwrap(), b"keep");
     }
 }
