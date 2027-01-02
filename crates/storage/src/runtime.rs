@@ -5,8 +5,8 @@ pub trait StorageRuntime: Send + Sync + 'static {
     fn vault_base(&self) -> Result<PathBuf, crate::Error>;
 }
 
-/// An iOS app container. Swift passes the folders in: only `FileManager` knows them, and the
-/// container's path changes between installs, so it must never be stored.
+/// A phone app's private folders. The app passes them in: only the system knows them, and a
+/// path may change between installs, so it must never be stored.
 pub struct AppContainer {
     application_support: PathBuf,
     documents: PathBuf,

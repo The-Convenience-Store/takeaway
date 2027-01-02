@@ -1,4 +1,4 @@
-//! One microphone recording and what to do when iOS takes the microphone away. The Swift side only
+//! One microphone recording and what to do when the system takes the microphone away. The app only
 //! reports what happened and does what it is told, so all of this runs on the Mac with no phone.
 
 use std::collections::HashSet;
@@ -21,7 +21,7 @@ pub enum Event {
     Resumable = 1,
     /// A headset came or went, or the media services restarted: the old engine is dead.
     Rebuilt = 2,
-    /// iOS does not always say when a call ends, so coming back to the app also resumes.
+    /// The system does not always say when a call ends, so coming back to the app also resumes.
     AppActive = 3,
     /// Saving fell behind and buffers were thrown away.
     Missed = 4,

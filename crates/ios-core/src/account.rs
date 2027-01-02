@@ -1,5 +1,5 @@
 //! Sign-in: OAuth 2.1 authorization code with PKCE, as in the Mac app's `product/platform.rs`. The
-//! app shows the page, makes the requests and keeps what `Answer::save` holds in the Keychain, so
+//! app shows the page, makes the requests and keeps what `Answer::save` holds in the phone's secure storage, so
 //! nothing secret is ever in a file. One process holds the session, so the Mac's locks between
 //! processes aren't needed here.
 
@@ -72,7 +72,7 @@ pub struct Account {
 }
 
 impl Account {
-    /// `saved` is what the Keychain holds, if anything.
+    /// `saved` is what the secure storage holds, if anything.
     pub fn new(
         issuer: &str,
         client_id: &str,
@@ -201,7 +201,7 @@ impl Account {
         .map(Token::Refresh)
     }
 
-    /// Takes the answer to request `id`; `status` is 0 when none came. Some is what the Keychain
+    /// Takes the answer to request `id`; `status` is 0 when none came. Some is what the secure storage
     /// must hold from now on, saved before anything else happens. None changes nothing: offline, a
     /// fault on the other end, or late.
     pub fn answered(
@@ -446,7 +446,7 @@ pub mod tests {
         }
         let http = Account::new("http://accounts.example.com", "c", REDIRECT, None);
         assert!(http.is_err());
-        // A torn Keychain value is not a sign-out: the caller must not write over it.
+        // A torn saved value is not a sign-out: the caller must not write over it.
         assert!(Account::new("https://a.example.com", "c", REDIRECT, Some("{")).is_err());
     }
 

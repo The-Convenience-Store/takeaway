@@ -12,7 +12,7 @@
 
 typedef struct TakeawayCore TakeawayCore;
 
-// Opens the note database in the app container, creating or migrating it first.
+// Opens the note database in the app's private folders, creating or migrating it first.
 // Returns NULL on failure and puts the reason in *error, if error is not NULL.
 TakeawayCore *takeaway_open(const char *application_support, const char *documents, char **error);
 
@@ -60,10 +60,10 @@ char *takeaway_list_events(const TakeawayCore *core);
 // Finds the event's note, or makes it. ok is its id; a locked note is an error.
 char *takeaway_note_for_event(const TakeawayCore *core, const char *event_id);
 
-// Recording. swift/Microphone.swift is the only caller these need.
+// Recording. The app's microphone code is the only caller these need (swift/Microphone.swift on iPhone).
 typedef enum {
     TAKEAWAY_MIC_INTERRUPTED = 0, // a call or another app took it, or it would not start
-    TAKEAWAY_MIC_RESUMABLE = 1,   // iOS says recording may go on
+    TAKEAWAY_MIC_RESUMABLE = 1,   // the system says recording may go on
     TAKEAWAY_MIC_REBUILT = 2,     // a headset came or went, or the media services restarted
     TAKEAWAY_APP_ACTIVE = 3,      // the app is in front again
     TAKEAWAY_MIC_MISSED = 4,      // saving fell behind and sound was thrown away
@@ -92,17 +92,17 @@ char *takeaway_recording_status(const TakeawayCore *core);
 // Returns once the sound is on disk. ok is the note's id, or null if nothing was recording.
 char *takeaway_recording_stop(const TakeawayCore *core);
 // Recordings whose sound waits to be transcribed, newest first: note_id, started_at, saved_ms,
-// refused (some of it could not be transcribed, and can be tried again), and other_account (it waits
+// refused (some of it could not be transcribed; there is no call to try it again yet), and other_account (it waits
 // for whoever recorded it to sign in).
 // Also saves what a crash or a forced quit left half written, so call it at launch, and only from
 // the app itself: an extension would take pieces the app is still writing.
 // cut_off is true when a recording stopped early and what was half written was saved.
 char *takeaway_waiting_recordings(const TakeawayCore *core);
 
-// Sign-in. swift/Account.swift is the only caller these need. A request is id, url and form: post
+// Sign-in. The app's sign-in code is the only caller these need (swift/Account.swift on iPhone). A request is id, url and form: post
 // the form to the url, then pass the answer to takeaway_account_answer.
 //
-// Before the rest, with what the Keychain holds, or NULL for nothing. ok says if someone is signed
+// Before the rest, with what the phone's secure storage (the Keychain on iPhone) holds, or NULL for nothing. ok says if someone is signed
 // in. An error means the saved value can't be read: keep it, and try again later.
 char *takeaway_account_open(const TakeawayCore *core, const char *issuer, const char *client_id,
                             const char *redirect, const char *saved);
@@ -113,15 +113,20 @@ char *takeaway_sign_in_came_back(const TakeawayCore *core, const char *address);
 // ok holds one of: token; request, to be answered before asking again; signed_out; or nothing while
 // a request is under way. refused is NULL, or a token that was just answered 401.
 char *takeaway_token(const TakeawayCore *core, const char *refused);
-// status is 0 when no answer came. ok holds save: what the Keychain must hold from now on, or null
+// status is 0 when no answer came. ok holds save: what the secure storage must hold from now on, or null
 // when nothing changed.
 char *takeaway_account_answer(const TakeawayCore *core, uint64_t id, uint16_t status,
                               const uint8_t *body, size_t length);
-// Signs out at once, also offline. Empty the Keychain, then make ok's request, if it holds one.
+// Signs out at once, also offline. Empty the secure storage, then make ok's request, if it holds one.
 char *takeaway_sign_out(const TakeawayCore *core);
 
-// Uploads. swift/Uploader.swift is the only caller these need. in_flight is a JSON array of the names
-// still under way. ok is a list of note_id, name, file and retranscribe: send the file, or when it
+// Uploads. The app's upload code is the only caller these need (swift/Uploader.swift on iPhone).
+// takeaway_pending_uploads is for one caller at a time. Every request carries
+// "Authorization: Bearer <token>". With a file: POST it to stt/jobs?meeting_id=<note_id> with
+// Content-Type: <content_type>, x-takeaway-chunk: <name>, and x-takeaway-retranscribe: 1 when
+// retranscribe is true. Without one: GET stt/jobs/<name>.
+// in_flight is a JSON array of the names
+// still under way. ok is a list of note_id, name, file, content_type and retranscribe: send the file, or when it
 // is null only ask about the name. Saves the transcript of every recording that is complete.
 char *takeaway_pending_uploads(const TakeawayCore *core, const char *in_flight);
 // status is 0 when no answer came. ok is "go_on", "wait", "renew" (the token was refused) or "stop"
@@ -129,7 +134,12 @@ char *takeaway_pending_uploads(const TakeawayCore *core, const char *in_flight);
 char *takeaway_upload_answered(const TakeawayCore *core, const char *note_id, const char *name,
                                bool sent_file, uint16_t status, const uint8_t *body, size_t length);
 
-// Written notes, sent by swift/Uploader.swift too. ok is a list of note_id and body: the JSON to
+// Written notes, sent by the same code. The request is a POST to llm/messages with
+// "Authorization: Bearer <token>", Content-Type: application/json, anthropic-version: 2023-06-01,
+// x-takeaway-task: enhance and x-takeaway-feature: meeting_summary. A note is offered until it is
+// answered, so don't send one that is already under way, and after "wait" try it again only at the
+// next launch.
+// ok is a list of note_id and body: the JSON to
 // POST to /llm/messages for a transcribed recording that has no notes yet.
 char *takeaway_pending_notes(const TakeawayCore *core);
 // status is 0 when no answer came; body is the whole stream. ok is as takeaway_upload_answered.

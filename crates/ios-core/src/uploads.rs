@@ -1,5 +1,5 @@
 //! Which recordings still have to be sent for transcription, and what came back. The app sends the
-//! requests, since iOS carries on an upload after the app is paused only when the system makes it.
+//! requests, since a phone carries on an upload after the app is paused only when the system makes it.
 //! Everything known is on disk beside the sound, so a relaunch carries on where it stopped.
 //!
 //! The hosted API runs and bills a piece once per name, and the name holds the digest of its bytes.
