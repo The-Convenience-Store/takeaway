@@ -94,9 +94,9 @@ char *takeaway_recording_stop(const TakeawayCore *core);
 // Recordings whose sound waits to be transcribed, newest first: note_id, started_at, saved_ms,
 // refused (some of it could not be transcribed; there is no call to try it again yet), and other_account (it waits
 // for whoever recorded it to sign in).
-// Also saves what a crash or a forced quit left half written, so call it at launch, and only from
-// the app itself: an extension would take pieces the app is still writing.
-// cut_off is true when a recording stopped early and what was half written was saved.
+// Also saves what a crash or a forced quit left half written, so call it once at launch, before the
+// app records, and only from the app itself: an extension would take pieces the app is still writing.
+// cut_off is true only after a crash or a forced quit, not after a full disk.
 char *takeaway_waiting_recordings(const TakeawayCore *core);
 
 // Sign-in. The app's sign-in code is the only caller these need (swift/Account.swift on iPhone). A request is id, url and form: post

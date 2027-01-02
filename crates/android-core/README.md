@@ -8,13 +8,14 @@ package ai.theconveniencestore.takeaway.core
 
 object TakeawayCore {
     init { System.loadLibrary("android_core") }
-    external fun open(applicationSupport: String, documents: String): Long
-    external fun listNotes(handle: Long, limit: Int, offset: Int): String
-    external fun close(handle: Long)
+    external fun open(applicationSupport: String, documents: String)
+    external fun listNotes(limit: Int, offset: Int): String
+    external fun close()
 }
 ```
 
-Call these off the main thread. Close a handle once, and use it no more after that.
+Call these off the main thread. There is one core: opening again does nothing, `close` waits for
+the calls under way, and a call after it throws "the core is not open".
 
 ## Licence
 
@@ -30,4 +31,5 @@ rustup target add aarch64-linux-android
 cargo ndk -t arm64-v8a -o jniLibs build --release -p android-core
 ```
 
-It has only been compiled and tested on a Mac. We have never built it for Android.
+It has only been compiled and tested on a Mac, where it saves AAC like the iPhone; MP3 is switched
+on for every other target. We have never built it for Android.

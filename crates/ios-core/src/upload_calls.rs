@@ -38,7 +38,7 @@ pub unsafe extern "C" fn takeaway_pending_uploads(
                     "content_type": upload
                         .file
                         .as_deref()
-                        .and_then(|file| takeaway_recording_store::content_type(file).ok()),
+                        .map(content_type),
                     "retranscribe": upload.retranscribe,
                 })
             })
@@ -75,4 +75,14 @@ pub unsafe extern "C" fn takeaway_upload_answered(
         };
         Ok(core.answered(&upload, status, body)?.word().into())
     })())
+}
+
+/// A piece that can't be read is taken to be what this build saves: a missing type would fail the
+/// whole list for a caller that expects text.
+pub(crate) fn content_type(file: &str) -> &'static str {
+    takeaway_recording_store::content_type(file.as_ref()).unwrap_or(if cfg!(feature = "mp3") {
+        "audio/mpeg"
+    } else {
+        "audio/aac"
+    })
 }

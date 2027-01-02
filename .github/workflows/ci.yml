@@ -300,6 +300,7 @@ jobs:
         run: |
           ex=$([ "${{ github.job }}" = crates-checks ] && python3 -I "$GITHUB_WORKSPACE/.github/scripts/portable_crates.py" exclude || true)
           cargo test --config "$GITHUB_WORKSPACE/.github/ci-rust.toml" --locked --workspace $ex
+          [ "${{ github.job }}" = crates-checks ] && cargo test --config "$GITHUB_WORKSPACE/.github/ci-rust.toml" --locked -p ios-core --features mp3
           echo "ex=$ex" >> "$GITHUB_OUTPUT"
       - name: Repeat new and changed tests
         if: github.event_name == 'pull_request'
