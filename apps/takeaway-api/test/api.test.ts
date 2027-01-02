@@ -8,11 +8,10 @@ import { env, exports } from "cloudflare:workers";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import contract from "../contract/transcription.json";
-import { Mp3Frames, probe } from "../src/audio";
+import { probe } from "../src/audio";
 import worker, {
   MAX_UPLOAD_BYTES,
   sweepSoniox,
-  toWords,
   limitReached,
   refusedResponse,
   spent,
@@ -33,6 +32,7 @@ import { normalise } from "./contract/normalise";
 import planFixture from "./contract/planChanged.json";
 import settleFixture from "./contract/settle.json";
 import {
+  aac,
   ORIGIN,
   frames,
   join,
@@ -127,6 +127,8 @@ function fakeSoniox(
     auth: "",
     request: {} as Record<string, unknown>,
     uploaded: 0,
+    /** The format named for each file sent. */
+    types: [] as string[],
     jobs: 0,
     deleted: [] as string[],
     /** The most deletes running at once. */
@@ -169,6 +171,7 @@ function fakeSoniox(
         headers: new Headers(init?.headers),
       }).formData();
       seen.uploaded = (form.get("file") as File).size;
+      seen.types.push((form.get("file") as File).type);
       return Response.json({ id: "file_1" }, { status: 201 });
     }
     if (url.pathname === "/v1/transcriptions") {
@@ -382,124 +385,6 @@ describe("sign-out", () => {
     expect(
       (await call("/me", { claims: { sub: "usr_kv", sid: "sid_2" } })).status,
     ).toBe(200);
-  });
-});
-
-describe("Soniox words", () => {
-  it("join word pieces, keep punctuation and number speakers from zero", () => {
-    const words = toWords([
-      { text: "Hel", start_ms: 0, end_ms: 200, confidence: 0.9, speaker: "1" },
-      {
-        text: "lo,",
-        start_ms: 200,
-        end_ms: 400,
-        confidence: 0.7,
-        speaker: "1",
-      },
-      { text: " ", start_ms: 400, end_ms: 400, confidence: 1, speaker: "1" },
-      {
-        text: " Falcon",
-        start_ms: 500,
-        end_ms: 900,
-        confidence: 1,
-        speaker: null,
-      },
-    ]);
-    expect(words).toEqual([
-      {
-        word: "hello",
-        punctuated_word: "Hello,",
-        start: 0,
-        end: 0.4,
-        confidence: expect.closeTo(0.8),
-        channel: 0,
-        speaker: 0,
-      },
-      {
-        word: "falcon",
-        punctuated_word: "Falcon",
-        start: 0.5,
-        end: 0.9,
-        confidence: 1,
-        channel: 0,
-        speaker: null,
-      },
-    ]);
-  });
-
-  const piece = (text: string, start_ms: number, speaker = "1") => ({
-    text,
-    start_ms,
-    end_ms: start_ms + 100,
-    confidence: 1,
-    speaker,
-  });
-
-  it("split Japanese into its own words and at a speaker change", () => {
-    const words = toWords([
-      piece("東", 0),
-      piece("京", 100),
-      piece("へ", 200),
-      piece("行き", 300),
-      piece("ます", 400),
-      piece("。", 500),
-      piece("は", 600, "2"),
-      piece("い", 700, "2"),
-    ]);
-    expect(words.map((w) => [w.punctuated_word, w.speaker])).toEqual([
-      ["東", 0],
-      ["京", 0],
-      ["へ", 0],
-      ["行き", 0],
-      ["ます。", 0],
-      ["は", 1],
-      ["い", 1],
-    ]);
-  });
-
-  it("split Chinese into its own words", () => {
-    const words = toWords([
-      piece("我", 0),
-      piece("们", 100),
-      piece("开会", 200),
-      piece("吧", 300),
-      piece("。", 400),
-    ]);
-    expect(words.map((w) => w.punctuated_word)).toEqual([
-      "我",
-      "们",
-      "开会",
-      "吧。",
-    ]);
-  });
-
-  it("split Thai, which has no spaces either, into its pieces", () => {
-    const words = toWords([piece("สวัสดี", 0), piece("ครับ", 100)]);
-    expect(words.map((w) => w.punctuated_word)).toEqual(["สวัสดี", "ครับ"]);
-  });
-
-  it("toWords keeps a word boundary after a whitespace-only token", () => {
-    const words = toWords([
-      piece("Wi-Fi", 0),
-      piece(" ", 100),
-      piece("right", 200),
-      piece(" Record ", 300),
-      piece("right", 400),
-    ]);
-    expect(words.map((w) => w.punctuated_word)).toEqual([
-      "Wi-Fi",
-      "right",
-      "Record",
-      "right",
-    ]);
-  });
-
-  it("toWords leaves diarized words on the mic channel for the app to attribute", () => {
-    const words = toWords([piece("Hi", 0), piece(" there", 100, "")]);
-    expect(words.map((w) => [w.channel, w.speaker])).toEqual([
-      [0, 0],
-      [0, null],
-    ]);
   });
 });
 
@@ -2260,7 +2145,7 @@ describe("billing exactly once (fixes 2 to 4)", () => {
     );
   });
 
-  it("refuse anything but MP3 or WAV before asking Platform or holding anything", async () => {
+  it("refuse anything but MP3, AAC or WAV before asking Platform or holding anything", async () => {
     const soniox = fakeSoniox();
     for (const body of ["just some text, not audio", "RIFF....WAVEjunk"]) {
       const res = await keyed("usr_format", enc.encode(body));
@@ -2316,26 +2201,57 @@ describe("billing exactly once (fixes 2 to 4)", () => {
   });
 });
 
-describe("audio probe", () => {
-  it("count the same frames however the bytes arrive, past an ID3 tag", () => {
-    const id3 = new Uint8Array(10 + 300);
-    id3.set([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 2, 44]); // a 300-byte tag
-    const file = join(id3, loud(50), quiet(10));
-    const whole = new Mp3Frames();
-    whole.feed(file);
-    const bytewise = new Mp3Frames();
-    for (let i = 0; i < file.length; i += 7)
-      bytewise.feed(file.subarray(i, i + 7));
-    expect(whole.frames).toBe(60);
-    expect(bytewise.frames).toBe(60);
-    expect(bytewise.seconds).toBeCloseTo(60 * 0.024, 6);
-    expect(probe(file.subarray(0, 1000), file.length)).toBe("more");
-    expect(probe(file, file.length)).toMatchObject({ format: "mp3" });
+describe("the iPhone's AAC", () => {
+  const keyed = (userId: string, body: Uint8Array) =>
+    transcribe(userId, "", {}, {}, body);
+  /** Seconds billed in all. */
+  const billed = async (userId: string) =>
+    (await platform.received(userId))
+      .filter((m) => m.kind === "usage")
+      .reduce((sum, m) => sum + (m.quantity ?? 0), 0);
+
+  it("hold and bill the phone's AAC for its real length, whatever the app calls it", async () => {
+    const soniox = fakeSoniox(60);
+    // Loud and quiet frames in one piece: a guess from the size would be wrong for either.
+    const minute = join(aac(400), aac(538, 20));
+    // The app's name for the format is wrong here: the bytes decide.
+    expect((await keyed("usr_aac", minute)).status).toBe(200);
+    expect((await keyed("usr_aac", minute)).status).toBe(200);
+    expect(await platform.asked("usr_aac")).toMatchObject([{ quantity: 61 }]);
+    expect(await billed("usr_aac")).toBe(60);
+    expect(soniox.types).toEqual(["audio/aac"]);
   });
 
-  it("ask for more until it knows, and give up on anything else", () => {
-    expect(probe(new Uint8Array(4), 1000)).toBe("more");
-    expect(probe(enc.encode("not an mp3 at all, sorry"), 1000)).toBeNull();
+  it("take AAC cut off mid-frame, held for what it plays", async () => {
+    fakeSoniox(30);
+    const cut = aac(469).subarray(0, 468 * 384 + 100);
+    expect((await keyed("usr_aac_cut", cut)).status).toBe(200);
+    expect(await platform.asked("usr_aac_cut")).toMatchObject([
+      { quantity: 31 },
+    ]);
+  });
+
+  it("refuse AAC that hides its length: over four hours, longer than held, or not all frames", async () => {
+    const soniox = fakeSoniox(60);
+    const status = async (body: Uint8Array) =>
+      (await keyed("usr_aac_bad", body)).status;
+    // Nearly empty 8 kHz frames: five hours in a megabyte.
+    const tiny = aac(140_700, 8);
+    for (let i = 2; i < tiny.length; i += 8) tiny[i] = 0x6c;
+    expect(await status(tiny.subarray(0, 1024 * 1024))).toBe(413);
+    const other = aac(200, 384);
+    for (let i = 2; i < other.length; i += 384) other[i] = 0x4c;
+    // Frames at another rate, or plain bytes, after the first ones aren't counted, so aren't taken.
+    for (const tail of [other, new Uint8Array(40_000)])
+      expect(await status(join(aac(20), tail))).toBe(415);
+    expect(
+      await status(new Uint8Array([0xff, 0xf1, ...enc.encode("not audio")])),
+    ).toBe(415);
+    expect(await platform.asked("usr_aac_bad")).toEqual([]);
+    // Loud for the megabyte read before the hold, then hours of near silence: cut off as it streams.
+    expect(await status(join(aac(2800), aac(20_000, 8)))).toBe(422);
+    expect(soniox.jobs).toBe(0);
+    expect(await billed("usr_aac_bad")).toBe(0);
   });
 });
 

@@ -172,11 +172,10 @@ export async function startAtSoniox(
     return fail("soniox_full", { step });
   };
   // A multipart body by hand around the stream, since FormData would read it all into memory.
-  const type = req.headers.get("content-type") ?? "";
   const boundary = `takeaway-${crypto.randomUUID()}`;
   const head = new TextEncoder().encode(
     `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="recording"\r\n` +
-      `Content-Type: ${/^[\w.+-]+\/[\w.+-]+$/.test(type) ? type : "application/octet-stream"}\r\n\r\n`,
+      `Content-Type: ${piece.type}\r\n\r\n`,
   );
   const tail = new TextEncoder().encode(`\r\n--${boundary}--\r\n`);
   const { readable, writable } = new FixedLengthStream(

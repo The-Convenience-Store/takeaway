@@ -4,6 +4,7 @@
   "maxUploadBytes": 99614720,
   "formats": [
     "audio/mpeg",
+    "audio/aac",
     "audio/wav"
   ],
   "maxSeconds": 14400,

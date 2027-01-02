@@ -76,6 +76,7 @@ it("tells of a full limit once, not for every piece it refuses", async () => {
     const piece: Piece = {
       body: new Response("audio").body!,
       size: 5,
+      type: "audio/mpeg",
       seconds: 1,
       refused: () => undefined,
       digest: () => undefined,

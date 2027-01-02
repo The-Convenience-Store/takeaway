@@ -38,7 +38,7 @@ import { user } from "./user-state";
 
 /** A long meeting. The apps split anything longer than an hour. */
 const MAX_HOLD_SECONDS = 4 * 3600;
-/** An MP3 may play a little longer than its first frame's bitrate says before it's cut off. */
+/** MP3 or AAC may play a little longer than its first frame's bitrate says before it's cut off. */
 const LENGTH_SLACK = 1.02;
 const LENGTH_SLACK_SECONDS = 2;
 /**
@@ -108,10 +108,12 @@ export interface Piece {
   /** The body as it streams on to Soniox, the bytes read so far first. */
   body: ReadableStream<Uint8Array>;
   size: number;
+  /** What its bytes are, whatever the app called them. */
+  type: string;
   /** Its real length, as held. */
   seconds: number;
   /**
-   * The answer once the upload was cut off before Soniox had it all: an MP3 that played past its
+   * The answer once the upload was cut off before Soniox had it all: MP3 or AAC that played past its
    * hold or carried bytes that aren't frames, or a body whose digest isn't the one its name says.
    */
   refused: () => Response | undefined;
@@ -122,7 +124,7 @@ export interface Piece {
 }
 
 /**
- * Reads the start of an upload already checked by badUpload: an MP3 or WAV with its real length,
+ * Reads the start of an upload already checked by badUpload: MP3, AAC or WAV with its real length,
  * or the answer that refuses it. Nothing is held or sent anywhere before this says yes.
  */
 export async function readPiece(req: Request): Promise<Piece | Response> {
@@ -156,7 +158,7 @@ export async function readPiece(req: Request): Promise<Piece | Response> {
     return transcriptionError(
       "rejected_format",
       415,
-      "send the recording as MP3 or WAV audio",
+      "send the recording as MP3, AAC or WAV audio",
     );
   }
   const seconds = Math.ceil(probed.seconds);
@@ -169,7 +171,7 @@ export async function readPiece(req: Request): Promise<Piece | Response> {
     );
   }
   const frames: Mp3Frames | undefined =
-    probed.format === "mp3" ? probed.frames : undefined;
+    probed.format === "wav" ? undefined : probed.frames;
   const most = seconds * LENGTH_SLACK + LENGTH_SLACK_SECONDS;
   // What was read past the probed bytes is counted like the rest of the stream.
   frames?.feed(prefix().subarray(probedBytes));
@@ -178,7 +180,7 @@ export async function readPiece(req: Request): Promise<Piece | Response> {
     return transcriptionError(
       "rejected_format",
       415,
-      "send the recording as MP3 or WAV audio",
+      "send the recording as MP3, AAC or WAV audio",
     );
   }
   if (frames && frames.seconds > most) {
@@ -208,6 +210,9 @@ export async function readPiece(req: Request): Promise<Piece | Response> {
   };
   return {
     size,
+    type: { mp3: "audio/mpeg", aac: "audio/aac", wav: "audio/wav" }[
+      probed.format
+    ],
     seconds,
     refused: () => refused,
     key,
@@ -252,7 +257,7 @@ export async function readPiece(req: Request): Promise<Piece | Response> {
             transcriptionError(
               "rejected_format",
               415,
-              "send the recording as MP3 or WAV audio",
+              "send the recording as MP3, AAC or WAV audio",
             ),
             c,
           );
