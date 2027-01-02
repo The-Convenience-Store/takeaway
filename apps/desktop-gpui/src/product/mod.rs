@@ -417,26 +417,10 @@ impl EventEmitter<Scope> for ProductPane {}
 impl EventEmitter<OpenWorkspaceSection> for ProductPane {}
 
 impl ProductPane {
-    /// The settings sidebar: back arrow, search field, then the grouped pages.
-    fn sidebar(&self, colors: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let query = self.search.read(cx).buffer.text.clone();
-        let searching = !query.is_empty();
-        let locale = crate::i18n::current_locale(cx);
-        let focused = self.search.focus_handle(cx).is_focused(window);
-        let mut groups: Vec<(&'static str, Vec<navigation::Page>)> = Vec::new();
-        for page in navigation::pages().filter(|page| navigation::matches(*page, &query, locale)) {
-            match groups.last_mut() {
-                Some((group, pages)) if *group == page.group => pages.push(page),
-                _ => groups.push((page.group, vec![page])),
-            }
-        }
-        let muted = colors.muted_foreground;
-        let hover = colors.sidebar_accent.opacity(0.5);
+    fn sidebar_header(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
+        let colors = *colors;
         let go_home = crate::i18n::t_resolved("Go home", cx);
-        let clear_search = crate::i18n::t_resolved("Clear search", cx);
-        let no_results = crate::i18n::t_resolved("No results found.", cx);
-        let settings_nav_label = crate::i18n::t_resolved("Settings", cx);
-        let header = crate::zoom::top_bar(div(), cx)
+        crate::zoom::top_bar(div(), cx)
             .flex_shrink_0()
             .pt(crate::zoom::window_controls_top(cx))
             .pl(crate::zoom::window_controls_gutter(cx))
@@ -462,12 +446,36 @@ impl ProductPane {
                         }
                     }))
                     .child(
-                        controls::icon("workspace/ArrowLeft02Icon.svg", 16., muted)
-                            .group_hover("settings-back", |style| {
-                                style.text_color(colors.foreground)
-                            }),
+                        controls::icon(
+                            "workspace/ArrowLeft02Icon.svg",
+                            16.,
+                            colors.muted_foreground,
+                        )
+                        .group_hover("settings-back", |style| style.text_color(colors.foreground)),
                     ),
-            );
+            )
+            .child(crate::zoom::drag_space())
+    }
+
+    /// The settings sidebar: back arrow, search field, then the grouped pages.
+    fn sidebar(&self, colors: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let query = self.search.read(cx).buffer.text.clone();
+        let searching = !query.is_empty();
+        let locale = crate::i18n::current_locale(cx);
+        let focused = self.search.focus_handle(cx).is_focused(window);
+        let mut groups: Vec<(&'static str, Vec<navigation::Page>)> = Vec::new();
+        for page in navigation::pages().filter(|page| navigation::matches(*page, &query, locale)) {
+            match groups.last_mut() {
+                Some((group, pages)) if *group == page.group => pages.push(page),
+                _ => groups.push((page.group, vec![page])),
+            }
+        }
+        let muted = colors.muted_foreground;
+        let hover = colors.sidebar_accent.opacity(0.5);
+        let clear_search = crate::i18n::t_resolved("Clear search", cx);
+        let no_results = crate::i18n::t_resolved("No results found.", cx);
+        let settings_nav_label = crate::i18n::t_resolved("Settings", cx);
+        let header = self.sidebar_header(colors, cx);
         // 12 pt from both sidebar edges, with the window's 4 pt and the sidebar's 4 pt.
         let search = div().px_2().pb_2().flex_shrink_0().child(
             div()
@@ -806,6 +814,9 @@ impl Render for ProductPane {
                     .bg(if dark { colors.accent } else { colors.card })
                     .border_l_1()
                     .border_color(colors.border)
+                    .relative()
+                    .pt(crate::zoom::below_window_buttons(cx))
+                    .child(crate::zoom::drag_band(cx))
                     .child(
                         div()
                             .id("product-content")

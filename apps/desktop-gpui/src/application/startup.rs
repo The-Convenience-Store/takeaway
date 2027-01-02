@@ -115,6 +115,15 @@ pub fn install(runtime: &RuntimeHandle, cx: &mut App) {
     .detach();
 }
 
+#[cfg(test)]
+pub(super) fn refuse(cx: &mut App) {
+    cx.set_global(StartupGate {
+        notice: Some(Notice::NeedsUpdate("newer database".into())),
+        copied: false,
+        focus: RefusalFocus::new(cx),
+    });
+}
+
 fn mark_copied(cx: &mut App) {
     if let Some(gate) = cx.try_global::<StartupGate>().cloned() {
         cx.set_global(StartupGate {

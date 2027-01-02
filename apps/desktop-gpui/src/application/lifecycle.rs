@@ -1199,7 +1199,7 @@ fn download_percent(downloaded: u64, total: u64) -> Option<u8> {
     (total > 0).then(|| ((downloaded as f64 / total as f64).clamp(0., 1.) * 100.).round() as u8)
 }
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     mod recording_bar;
 
     use gpui::{AppContext as _, Focusable as _};
@@ -1461,12 +1461,12 @@ mod tests {
 
     static QUIT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-    struct DetachedNoteFixture {
+    pub struct DetachedNoteFixture {
         _quit_guard: std::sync::MutexGuard<'static, ()>,
         _profile: tempfile::TempDir,
-        runtime: desktop_runtime::RuntimeHandle,
-        main_window: gpui::AnyWindowHandle,
-        app_entity: gpui::Entity<ApplicationView>,
+        pub(crate) runtime: desktop_runtime::RuntimeHandle,
+        pub(crate) main_window: gpui::AnyWindowHandle,
+        pub(crate) app_entity: gpui::Entity<ApplicationView>,
         session_id: SessionId,
         main_memo: gpui::Entity<crate::editor::EditorPane>,
         main_summary: gpui::Entity<crate::editor::EditorPane>,
@@ -1536,7 +1536,7 @@ mod tests {
         });
     }
 
-    fn open_app_with_detached_note(cx: &mut gpui::TestAppContext) -> DetachedNoteFixture {
+    pub fn open_app_with_detached_note(cx: &mut gpui::TestAppContext) -> DetachedNoteFixture {
         let _quit_guard = QUIT_TEST_LOCK
             .lock()
             .unwrap_or_else(|error| error.into_inner());

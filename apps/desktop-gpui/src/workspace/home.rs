@@ -248,11 +248,19 @@ impl WorkspaceView {
             .child(
                 crate::zoom::top_bar(div(), cx)
                     .flex_none()
-                    .px_4()
+                    .pl_4()
+                    .pr(
+                        if crate::chat::reserved_width(&self.chat, window, cx) > 0. {
+                            px(16.)
+                        } else {
+                            crate::zoom::top_bar_end(px(16.), cx)
+                        },
+                    )
                     .flex()
                     .items_center()
                     .justify_end()
                     .gap_2()
+                    .child(crate::zoom::drag_space())
                     .child(
                         pill(
                             "home-new-note",

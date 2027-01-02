@@ -602,10 +602,13 @@ impl Render for ChangelogView {
             selection: self.selection.render(),
             code_pill: code_pill_style(&colors, dark),
         };
-        let gutter = if cfg!(target_os = "macos") {
-            f32::from(crate::zoom::window_controls_gutter(cx))
+        let gutter = f32::from(crate::zoom::window_controls_gutter(cx));
+        let end = crate::zoom::top_bar_end(px(4.), cx);
+        // The close button stands in line with the window buttons where the app draws them.
+        let height = if cfg!(target_os = "macos") {
+            px(48.)
         } else {
-            0.
+            crate::zoom::top_bar_height(cx)
         };
         let notice = |text: &'static str| {
             div()
@@ -682,10 +685,10 @@ impl Render for ChangelogView {
                 }),
             )
             .child(
-                div().flex_shrink_0().pr_1().pl_3().child(
+                div().flex_shrink_0().pr(end).pl_3().child(
                     div()
                         .relative()
-                        .h_12()
+                        .h(height)
                         .w_full()
                         .flex()
                         .items_center()

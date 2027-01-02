@@ -42,6 +42,8 @@ pub struct NoteWindow {
     /// Closing waits for an unsaved title to save first.
     close_after_title: bool,
     status: String,
+    #[cfg(test)]
+    pub(crate) force_window_chrome: bool,
     /// Width added so the note keeps its minimum beside the chat's right panel.
     widened: Option<Pixels>,
     editor_subscriptions: Vec<Subscription>,
@@ -162,6 +164,8 @@ impl NoteWindow {
             paused: false,
             close_after_title: false,
             status: String::new(),
+            #[cfg(test)]
+            force_window_chrome: false,
             widened: None,
             editor_subscriptions: Vec::new(),
             _subscriptions: subscriptions,
@@ -374,6 +378,33 @@ impl NoteWindow {
         }
     }
 
+    fn has_window_chrome(&self) -> bool {
+        #[cfg(test)]
+        if self.force_window_chrome {
+            return true;
+        }
+        !cfg!(target_os = "macos")
+    }
+
+    fn title_bar(
+        &self,
+        locked: bool,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Option<[gpui::AnyElement; 2]> {
+        let this = cx.weak_entity();
+        self.has_window_chrome().then(|| {
+            crate::application::chrome::note_title_bar(
+                locked,
+                move |window, cx| {
+                    let _ = this.update(cx, |this, cx| this.close(window, cx));
+                },
+                window,
+                cx,
+            )
+        })
+    }
+
     /// Escape closes the chat first, then the window.
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.chat.read(cx).mode() != ChatMode::FloatingClosed {
@@ -422,14 +453,22 @@ impl Render for NoteWindow {
         let body = if let Some(gate) = lock_gate {
             div()
                 .id("note-window")
+                .relative()
                 .size_full()
                 .font_family(system_font(cx))
                 .when(input_blocked, |view| view.track_focus(&self.focus))
                 .capture_key_down(cx.listener(Self::capture_input_block_key))
                 .child(gate)
+                .children(self.title_bar(true, window, cx).into_iter().flatten())
                 .into_any_element()
         } else {
             let route = Route::Session(self.id.clone());
+            // Beside a chat panel the window buttons are over the panel.
+            let end = crate::zoom::window_buttons_gutter(cx)
+                .filter(|_| self.chat.read(cx).mode() != ChatMode::RightPanelOpen)
+                .unwrap_or(px(8.));
+            self.note
+                .update(cx, |note, _| note.set_header_room(false, end));
             div()
                 .id("note-window")
                 .relative()
@@ -522,6 +561,7 @@ impl Render for NoteWindow {
                             )
                         }),
                 )
+                .children(self.title_bar(false, window, cx).into_iter().flatten())
                 .into_any_element()
         };
         crate::i18n::locale_scope("note-window-locale-root", crate::i18n::SOURCE_LOCALE, body)

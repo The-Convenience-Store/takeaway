@@ -1511,6 +1511,22 @@ fn a_note_window_unlock_does_not_open_the_hidden_main_window(cx: &mut TestAppCon
 
     cx.update(main_hidden);
     assert_eq!(name(cx).as_deref(), Some("Takeaway"));
+    // Locked, the window still has its buttons, and all of its top bar moves it.
+    let typed = cx.read(|cx| app_entity.read(cx).note_windows[&session_id]);
+    typed
+        .update(cx, |note, _, cx| {
+            note.force_window_chrome = true;
+            cx.notify();
+        })
+        .unwrap();
+    let mut visual = VisualTestContext::from_window(note_window, cx);
+    visual.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+    });
+    let close = visual.debug_bounds("window-close").unwrap();
+    let drag = visual.debug_bounds("window-drag").unwrap();
+    assert!(drag.bottom() >= close.bottom(), "{drag:?} {close:?}");
     unlock_from_note_window(cx);
     assert_eq!(name(cx).as_deref(), Some("Locked note"));
 

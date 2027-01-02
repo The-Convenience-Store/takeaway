@@ -157,6 +157,7 @@ pub struct NoteView {
     standalone: bool,
     /// Whether the main window's sidebar is open; when it is collapsed its toggle sits over the header.
     sidebar_expanded: bool,
+    header_end: gpui::Pixels,
     /// The note whose recording was asked for here and is still getting ready.
     starting: Option<SessionId>,
     /// A pause/resume acknowledgement is pending; ignore repeated presses until it lands.
@@ -662,6 +663,7 @@ impl NoteView {
             versions: Default::default(),
             standalone: false,
             sidebar_expanded: true,
+            header_end: px(8.),
             starting: None,
             pause_pending: false,
             pause_error: None,
@@ -676,8 +678,8 @@ impl NoteView {
         self.standalone = true;
     }
 
-    pub fn set_sidebar_expanded(&mut self, expanded: bool) {
-        self.sidebar_expanded = expanded;
+    pub fn set_header_room(&mut self, sidebar_expanded: bool, end: gpui::Pixels) {
+        (self.sidebar_expanded, self.header_end) = (sidebar_expanded, end);
     }
 
     /// Shows "Starting…" on `session` until its recording is live or its start fails.
@@ -3191,18 +3193,16 @@ impl NoteView {
         crate::zoom::top_bar(div(), cx)
             .flex()
             .flex_shrink_0()
-            // A standalone window's header starts after the macOS traffic lights.
-            .pl(if !cfg!(target_os = "macos") {
-                px(12.)
-            } else if self.standalone {
-                crate::zoom::window_controls_gutter(cx) + px(4.)
-            } else if !self.sidebar_expanded {
+            .pl(match (self.standalone, self.sidebar_expanded) {
+                // A standalone window's header starts after the macOS traffic lights.
+                (true, _) if cfg!(target_os = "macos") => {
+                    crate::zoom::window_controls_gutter(cx) + px(4.)
+                }
                 // The header gutter clears the collapsed sidebar's toggle.
-                crate::zoom::window_controls_gutter(cx) + px(36.)
-            } else {
-                px(12.)
+                (false, false) => crate::zoom::window_controls_gutter(cx) + px(36.),
+                _ => px(12.),
             })
-            .pr(px(8.))
+            .pr(self.header_end)
             .items_center()
             .gap(px(2.))
             .on_mouse_down(MouseButton::Left, |_, window, cx| window.blur(cx))
@@ -3232,7 +3232,7 @@ impl NoteView {
                         ),
                 )
             })
-            .child(div().flex_1().min_w_0())
+            .child(crate::zoom::drag_space())
             .child(
                 div()
                     .flex()
@@ -3262,7 +3262,7 @@ impl NoteView {
             .a11y_language(more.locale)
             .absolute()
             .top(px(39.))
-            .right(px(8.))
+            .right(self.header_end)
             .w(px(224.))
             .occlude()
             .track_focus(&self.menu_focus)
@@ -3578,7 +3578,7 @@ impl Render for NoteView {
         self.refresh_details_lock(cx);
         self.share_if_asked(window, cx);
         let colors = theme(window);
-        let compact_header = self.compact_header;
+        let (compact_header, buttons) = (self.compact_header, self.header_end - px(8.));
         let entity = cx.entity().downgrade();
         let pending = self.details_pending();
         self.keep_memo_focus(pending, window, cx);
@@ -3704,7 +3704,7 @@ impl Render for NoteView {
             .child(
                 canvas(
                     move |bounds, window, cx| {
-                        let compact = bounds.size.width < px(520.);
+                        let compact = bounds.size.width - buttons < px(520.);
                         if compact != compact_header {
                             window.defer(cx, move |_, cx| {
                                 let _ = entity.update(cx, |this, cx| {

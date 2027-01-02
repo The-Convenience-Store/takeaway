@@ -63,12 +63,15 @@ impl UpdateMenu {
     }
 
     pub fn label_for(&self, locale: &str) -> Cow<'static, str> {
-        let msgid = match self {
+        crate::i18n::t_for(locale, self.msgid())
+    }
+
+    pub fn msgid(&self) -> &'static str {
+        match self {
             Self::CheckForUpdate | Self::Available(_) | Self::Failed(..) => "Check for Updates",
             Self::Downloading(..) => "Downloading...",
             Self::RestartToApply(_) => "Restart to Apply Update",
-        };
-        crate::i18n::t_for(locale, msgid)
+        }
     }
 
     pub fn enabled(&self) -> bool {

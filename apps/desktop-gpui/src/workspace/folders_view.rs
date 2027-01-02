@@ -664,7 +664,7 @@ impl FoldersView {
                     .items_center()
                     .justify_between()
                     .gap_3()
-                    .pr_1()
+                    .pr(crate::zoom::top_bar_end(px(4.), cx))
                     .pl_3()
                     .child(
                         div()

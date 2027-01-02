@@ -108,6 +108,18 @@ fn delete_title(locale: &str, count: usize, title: Option<&str>) -> (String, &'s
 }
 
 impl WorkspaceView {
+    /// Leaves room in the note's header for the window buttons. The note's own side padding is
+    /// part of it, and beside a chat panel the buttons are over the panel.
+    fn fit_note_header(&mut self, chat_width: f32, cx: &mut Context<Self>) {
+        let expanded = self.sidebar.expanded;
+        let padding = px(if expanded { 16. } else { 24. });
+        let end = crate::zoom::window_buttons_gutter(cx)
+            .filter(|_| chat_width == 0.)
+            .map_or(px(8.), |gutter| gutter - padding);
+        self.note
+            .update(cx, |note, _| note.set_header_room(expanded, end));
+    }
+
     fn edit_review(
         &mut self,
         id: std::sync::Arc<str>,
@@ -217,9 +229,7 @@ impl Render for WorkspaceView {
                     )
                     .when(self.route_content.is_none(), |view| match &route {
                         Route::Session(_) => {
-                            let expanded = self.sidebar.expanded;
-                            self.note
-                                .update(cx, |note, _| note.set_sidebar_expanded(expanded));
+                            self.fit_note_header(chat_width, cx);
                             view.child(note_page(&self.chat, self.note.clone(), window, cx))
                         }
                         Route::Calendar => view.child(self.calendar.clone()),

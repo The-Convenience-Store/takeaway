@@ -112,8 +112,8 @@ pub fn right_panel(chat: &Entity<ChatView>, window: &Window, cx: &App) -> Option
             .h_full()
             .flex_shrink_0()
             .bg(colors.card)
-            .border_l_1()
-            .border_r_1()
+            .border_x_1()
+            .pt(crate::zoom::below_window_buttons(cx))
             .border_color(colors.border)
             .overflow_hidden()
             .on_drag_move(move |event: &gpui::DragMoveEvent<ResizeChat>, window, cx| {

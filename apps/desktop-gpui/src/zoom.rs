@@ -213,12 +213,84 @@ pub fn window_size(content: Size<Pixels>, cx: &App) -> Size<Pixels> {
 }
 
 /// The left gutter that clears the macOS traffic lights. They stay in window points while the
-/// content zooms, so the 76px gutter is divided by the factor.
+/// content zooms, so the 76px gutter is divided by the factor. Elsewhere it clears the app's menu
+/// button, which zooms with the content.
 pub fn window_controls_gutter(cx: &App) -> Pixels {
     if cfg!(target_os = "macos") {
         px(76. / factor(cx))
     } else {
-        px(8.)
+        px(44.)
+    }
+}
+
+/// The width of one window button the app draws, in window points.
+const WINDOW_BUTTON: f32 = 46.;
+
+/// The main window's least size: the widest top bar still fits beside the window buttons.
+pub const MAIN_MIN: (f32, f32) = if cfg!(target_os = "macos") {
+    (500., 500.)
+} else {
+    (500. + 3. * WINDOW_BUTTON, 500.)
+};
+
+/// A note window's least size, wider for the same reason.
+pub const NOTE_MIN: (f32, f32) = if cfg!(target_os = "macos") {
+    (420., 500.)
+} else {
+    (420. + 3. * WINDOW_BUTTON, 500.)
+};
+
+/// A window button's size. Like the traffic lights, the buttons stay in window points, and their
+/// 28px highlight is centred on the top bar's middle line.
+pub fn window_button(cx: &App) -> Size<Pixels> {
+    let factor = factor(cx);
+    size(
+        px(WINDOW_BUTTON / factor),
+        px((TOP_BAR / 2. + 14.) / factor),
+    )
+}
+
+/// The right gutter that clears the window buttons. None on macOS, which has them on the left.
+pub fn window_buttons_gutter(cx: &App) -> Option<Pixels> {
+    (!cfg!(target_os = "macos")).then(|| window_button(cx).width * 3. + px(8.))
+}
+
+/// A top bar's right padding: `otherwise` where there are no window buttons to clear.
+pub fn top_bar_end(otherwise: Pixels, cx: &App) -> Pixels {
+    window_buttons_gutter(cx).unwrap_or(otherwise)
+}
+
+/// Top padding for a scrolling page without a top bar, so nothing scrolls behind the window
+/// buttons.
+pub fn below_window_buttons(cx: &App) -> Pixels {
+    if cfg!(target_os = "macos") {
+        px(0.)
+    } else {
+        window_button(cx).height
+    }
+}
+
+/// The room `below_window_buttons` leaves, for moving the window by.
+pub fn drag_band(cx: &App) -> gpui::Div {
+    drag_space()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .h(below_window_buttons(cx))
+}
+
+/// The empty stretch of a top bar. macOS moves the window by its own title bar; Windows asks the
+/// app which part of the window is one.
+pub fn drag_space() -> gpui::Div {
+    use gpui::InteractiveElement as _;
+    let space = gpui::div().flex_1().min_w_0();
+    if cfg!(target_os = "windows") {
+        space
+            .self_stretch()
+            .window_control_area(gpui::WindowControlArea::Drag)
+    } else {
+        space
     }
 }
 

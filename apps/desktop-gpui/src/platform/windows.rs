@@ -93,19 +93,11 @@ pub fn run_requested_restart() -> std::io::Result<()> {
     command.spawn().map(drop)
 }
 
-use desktop_runtime::{Result, ServiceError, SessionId};
-use gpui::{
-    App, Bounds, Pixels, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowKind,
-    WindowOptions, point, px, size,
-};
+use desktop_runtime::{Result, ServiceError};
+use gpui::{App, Bounds, Pixels, Window, point, px, size};
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum WindowIdentity {
-    Main,
-    Note(SessionId),
-    Composer,
-    FloatingBar,
-}
+mod identity;
+pub use identity::WindowIdentity;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frame {
@@ -191,53 +183,6 @@ pub fn restore(
     Ok(frame)
 }
 
-impl WindowIdentity {
-    pub fn label(&self) -> String {
-        match self {
-            Self::Main => "main".into(),
-            Self::Note(id) => format!("note-{}", id.0),
-            Self::Composer => "composer".into(),
-            Self::FloatingBar => "floating-bar".into(),
-        }
-    }
-
-    pub fn options(&self, restored_logical: Option<Frame>, cx: &App) -> Result<WindowOptions> {
-        let (width, height, minimum, kind) = match self {
-            Self::Main => (1080.0, 720.0, (500.0, 500.0), WindowKind::Normal),
-            Self::Note(_) => (720.0, 820.0, (420.0, 500.0), WindowKind::Normal),
-            Self::Composer => (640.0, 180.0, (400.0, 120.0), WindowKind::Floating),
-            Self::FloatingBar => (320.0, 64.0, (280.0, 64.0), WindowKind::PopUp),
-        };
-        let bounds = match restored_logical {
-            Some(frame) if frame.valid() => frame.bounds(),
-            Some(_) => return Err(ServiceError::Failed("Invalid window bounds".into())),
-            None => Bounds::centered(None, size(px(width), px(height)), cx),
-        };
-        Ok(WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(px(minimum.0), px(minimum.1))),
-            window_decorations: matches!(self, Self::Main).then_some(WindowDecorations::Client),
-            kind,
-            focus: !matches!(self, Self::FloatingBar),
-            is_resizable: !matches!(self, Self::FloatingBar),
-            is_minimizable: matches!(self, Self::Main | Self::Note(_)),
-            titlebar: if matches!(self, Self::Main) && !cfg!(target_os = "macos") {
-                None
-            } else {
-                Some(TitlebarOptions {
-                    appears_transparent: cfg!(target_os = "macos"),
-                    // Centred on the top bar's middle line (`zoom::TOP_BAR`).
-                    traffic_light_position: matches!(self, Self::Main | Self::Note(_))
-                        .then(|| point(px(12.), px(27.))),
-                    ..Default::default()
-                })
-            },
-            app_id: crate::platform::package::window_app_id(),
-            ..Default::default()
-        })
-    }
-}
-
 /// Borderless `NSWindowStyleMaskNonactivatingPanel` (`1 << 7`), omitting `NSWindowStyleMaskTitled`
 /// and `FullSizeContentView` so macOS renders no titled chrome or window-level glass wrapper.
 #[cfg(target_os = "macos")]
@@ -258,9 +203,11 @@ const FLOATING_PANEL_SHARING_NONE: usize = 0;
 ///
 /// On macOS, `NSWindowSharingNone` omits the panel from CoreGraphics capture (such as
 /// `screencapture`), though ScreenCaptureKit on macOS 15.4+ does not guarantee exclusion.
-pub fn configure_floating_panel(window: &Window) {
+pub fn configure_floating_panel(window: &mut Window) {
     #[cfg(target_os = "macos")]
     macos::configure_floating_panel(window);
+    #[cfg(target_os = "windows")]
+    window.set_window_title("Takeaway");
     #[cfg(target_os = "windows")]
     win32::configure_floating_panel(window);
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]

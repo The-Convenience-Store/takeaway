@@ -1050,7 +1050,7 @@ impl TemplatesView {
                     .items_center()
                     .justify_between()
                     .gap_3()
-                    .pr_1()
+                    .pr(crate::zoom::top_bar_end(px(4.), cx))
                     .pl_3()
                     .child(
                         div()
@@ -1700,9 +1700,8 @@ impl TemplatesView {
                     .flex_shrink_0()
                     .flex()
                     .items_center()
-                    .justify_between()
                     .gap_3()
-                    .pr_1()
+                    .pr(crate::zoom::top_bar_end(px(4.), cx))
                     .pl_3()
                     .child(
                         div()
@@ -1719,6 +1718,7 @@ impl TemplatesView {
                                     .child("Auto"),
                             ),
                     )
+                    .child(crate::zoom::drag_space())
                     .child(
                         div()
                             .flex_shrink_0()

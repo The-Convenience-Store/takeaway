@@ -2177,8 +2177,7 @@ impl CalendarView {
             .flex_shrink_0()
             .flex()
             .items_center()
-            .justify_between()
-            .px_3()
+            .map(|bar| bar.pl_3().pr(crate::zoom::top_bar_end(px(12.), cx)))
             .border_b_1()
             .border_color(colors.border)
             .child(
@@ -2232,6 +2231,7 @@ impl CalendarView {
                         },
                     ),
             )
+            .child(crate::zoom::drag_space())
             .child(
                 div()
                     .h(px(28.))

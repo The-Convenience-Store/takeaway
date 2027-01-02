@@ -1326,8 +1326,11 @@ impl Render for OnboardingView {
                     .flex_1()
                     .min_w_0()
                     .h_full()
+                    .relative()
+                    .pt(crate::zoom::below_window_buttons(cx))
                     .flex()
                     .flex_col()
+                    .child(crate::zoom::drag_band(cx))
                     .child(
                         div()
                             .id("onboarding-sections")

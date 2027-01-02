@@ -1,6 +1,6 @@
 pub mod about;
 pub(crate) mod automation;
-mod chrome;
+pub(crate) mod chrome;
 mod crash_prompt;
 pub(crate) mod lifecycle;
 pub mod lock;
@@ -2302,9 +2302,9 @@ impl Render for ApplicationView {
             }
         }
         let body = if let Some(gate) = startup::gate(window, cx) {
-            gate.into_any_element()
+            self.gate_with_chrome(gate, window, cx)
         } else if let Some(gate) = lock_gate {
-            gate.into_any_element()
+            self.gate_with_chrome(gate, window, cx)
         } else {
             div()
                 .size_full()
@@ -2328,9 +2328,6 @@ impl Render for ApplicationView {
                         cx.stop_propagation();
                     }
                 }))
-                .when(self.has_window_chrome(), |view| {
-                    view.child(self.title_bar(window, cx))
-                })
                 .child(
                     div()
                         .id("application-content-scope")
@@ -2370,6 +2367,7 @@ impl Render for ApplicationView {
                                         div()
                                             .w(px(420.))
                                             .h_full()
+                                            .pt(crate::zoom::below_window_buttons(cx))
                                             .flex()
                                             .flex_col()
                                             .child({
@@ -2412,11 +2410,11 @@ impl Render for ApplicationView {
                             )
                         }),
                 )
+                .when(self.has_window_chrome(), |view| {
+                    view.children(self.title_bar(window, cx))
+                })
                 .child(self.toasts.clone())
-                .when_some(
-                    self.title_menu(window, cx).filter(|_| !input_blocked),
-                    |view, menu| view.child(menu),
-                )
+                .children(self.title_menu(window, cx).filter(|_| !input_blocked))
                 .when(!input_blocked && !onboarding, |view| {
                     view.child(self.trial_dialogs.clone())
                 })

@@ -112,7 +112,7 @@ pub fn keep_focus_elsewhere(window: &Window) {
 }
 
 #[cfg(target_os = "windows")]
-pub fn keep_focus_elsewhere(window: &Window) {
+pub fn keep_focus_elsewhere(window: &mut Window) {
     crate::platform::windows::configure_floating_panel(window);
 }
 

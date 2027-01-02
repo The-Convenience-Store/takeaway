@@ -526,6 +526,7 @@ impl WorkspaceView {
                         .on_click(cx.listener(|this, _, _, cx| this.create(false, cx))),
                     ),
             )
+            .child(crate::zoom::drag_space())
     }
 
     /// The sort and filter control of Home's meetings list, with its menu.

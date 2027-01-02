@@ -1361,7 +1361,8 @@ impl Render for CalendarSidebar {
                                         style.text_color(colors.foreground)
                                     }),
                             )
-                    }),
+                    })
+                    .child(crate::zoom::drag_space()),
             )
             .child(
                 div()

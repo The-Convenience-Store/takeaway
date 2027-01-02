@@ -1200,6 +1200,9 @@ msgstr "Memo"
 msgid "Memory keeper"
 msgstr "Memory keeper"
 
+msgid "Menu"
+msgstr "Menu"
+
 msgid "Merge"
 msgstr "Merge"
 
