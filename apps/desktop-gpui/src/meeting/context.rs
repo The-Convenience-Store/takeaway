@@ -464,8 +464,7 @@ async fn snapshot(
         let rows = services.executor.execute("SELECT CASE WHEN COUNT(*) = SUM(source = 'live_capture') THEN MIN(started_at_ms) END AS started FROM transcripts WHERE session_id = ? AND deleted_at IS NULL".into(), vec![json!(session)]).await.map_err(failure)?;
         let recorded_on = rows.first()
             .and_then(|row| row["started"].as_i64())
-            .and_then(chrono::DateTime::from_timestamp_millis)
-            .map(|time| time.with_timezone(&chrono::Local).format("%A, %-d %B %Y").to_string());
+            .and_then(takeaway_template_app::recorded_on);
         let rows = services.executor.execute("SELECT id, role, content, parts_json FROM chat_messages WHERE chat_group_id = ? AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 20".into(), vec![json!(session)]).await.map_err(failure)?;
         let mut history = Vec::new();
         for row in rows.into_iter().rev() {

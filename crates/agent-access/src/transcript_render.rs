@@ -209,7 +209,7 @@ fn parse_hint_value(value: Option<&Value>) -> Option<Value> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{Meeting, Participant, Speaker};
     use serde_json::json;
@@ -224,7 +224,7 @@ mod tests {
         })
     }
 
-    fn transcript(words: Vec<Value>, speaker_hints: Vec<Value>) -> Transcript {
+    pub(crate) fn transcript(words: Vec<Value>, speaker_hints: Vec<Value>) -> Transcript {
         Transcript {
             id: "transcript-1".to_string(),
             source: String::new(),
@@ -244,7 +244,7 @@ mod tests {
         }
     }
 
-    fn export(transcripts: Vec<Transcript>, speakers: Vec<Speaker>) -> MeetingExport {
+    pub(crate) fn export(transcripts: Vec<Transcript>, speakers: Vec<Speaker>) -> MeetingExport {
         MeetingExport {
             meeting: Meeting {
                 id: "meeting-1".to_string(),

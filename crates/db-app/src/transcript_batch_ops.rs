@@ -16,6 +16,8 @@ pub struct BatchTranscriptInsert {
     pub id: String,
     pub session_id: String,
     pub owner_user_id: String,
+    /// `live_capture` for what this device's microphone heard, else `batch_transcription`.
+    pub source: &'static str,
     pub created_at: String,
     pub started_at_ms: f64,
     pub memo: String,
@@ -145,7 +147,7 @@ pub async fn insert_batch_transcript(
          )
          SELECT ?,
                 COALESCE(NULLIF(?, ''), session.owner_user_id),
-                session.id, 'batch_transcription', ?, ?, '', ?, NULL, '',
+                session.id, ?, ?, ?, '', ?, NULL, '',
                 ?, ?, ?, '{}', ?,
                 strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL
          FROM sessions AS session
@@ -153,6 +155,7 @@ pub async fn insert_batch_transcript(
     )
     .bind(&insert.id)
     .bind(&insert.owner_user_id)
+    .bind(insert.source)
     .bind(&insert.provider)
     .bind(&insert.model)
     .bind(insert.started_at_ms)
@@ -267,6 +270,7 @@ mod tests {
             id: "transcript-new".to_string(),
             session_id: "session-1".to_string(),
             owner_user_id: String::new(),
+            source: "batch_transcription",
             created_at: "2026-08-15T12:00:00.000Z".to_string(),
             started_at_ms: 2000.0,
             memo: "meeting memo".to_string(),

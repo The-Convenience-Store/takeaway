@@ -25,7 +25,7 @@ impl TakeawayCore {
         let id = uuid::Uuid::new_v4().to_string();
         let saved = self.save_audio(path, &id).and_then(|readable| {
             if readable {
-                self.new_note(&id, title, self.account_id(false))?;
+                self.new_note(&id, title, self.account_id(false), true)?;
             }
             Ok(readable)
         });

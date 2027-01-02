@@ -5,6 +5,7 @@ mod proposals;
 mod recording_import;
 pub use recording_import::*;
 mod transcript_render;
+pub use takeaway_transcript::template_app::recorded_on;
 pub use transcript_render::TranscriptLine;
 
 use schemars::JsonSchema;

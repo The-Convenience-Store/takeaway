@@ -800,6 +800,7 @@ async fn save_whole_session(
             id: uuid::Uuid::new_v4().to_string(),
             session_id: session.clone(),
             owner_user_id: String::new(),
+            source: "batch_transcription",
             created_at: started_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
             started_at_ms: refined_started_at.unwrap_or(started_at.timestamp_millis() as f64),
             memo: String::new(),

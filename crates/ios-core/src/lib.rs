@@ -195,7 +195,7 @@ impl TakeawayCore {
             None => {
                 let id = uuid::Uuid::new_v4().to_string();
                 // Saved before the first sound, so a recovered recording always has a note.
-                self.new_note(&id, title, account)?;
+                self.new_note(&id, title, account, false)?;
                 id
             }
         };
@@ -223,7 +223,13 @@ impl TakeawayCore {
         Ok(id.into())
     }
 
-    fn new_note(&self, id: &str, title: &str, account: Option<String>) -> Result<(), String> {
+    fn new_note(
+        &self,
+        id: &str,
+        title: &str,
+        account: Option<String>,
+        imported: bool,
+    ) -> Result<(), String> {
         self.runtime.block_on(async {
             let mut tx = self
                 .db
@@ -246,6 +252,12 @@ impl TakeawayCore {
                 .map_err(text)?;
             let participant = uuid::Uuid::new_v4().to_string();
             takeaway_db_app::insert_owner_session_participant(&mut tx, &participant, id, &now)
+                .await
+                .map_err(text)?;
+            sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, ?)")
+                .bind(format!("{}{id}", uploads::IMPORTED_KEY))
+                .bind(Value::from(imported).to_string())
+                .execute(&mut *tx)
                 .await
                 .map_err(text)?;
             if let Some(account) = account {

@@ -28,6 +28,8 @@ struct Hosted {
     spent: HashSet<String>,
     /// Takes this many bodies in without the phone hearing back.
     lose_answers: usize,
+    /// Heard after "hello", so that there is enough to write notes from.
+    more: bool,
 }
 
 type Shared = Arc<Mutex<Hosted>>;
@@ -82,11 +84,15 @@ async fn view(State(hosted): State<Shared>, Param(name): Param<String>) -> (Stat
         Some(false) => (StatusCode::ACCEPTED, String::new()),
         Some(true) => {
             let word = |word: &str, start: f64| json!({ "word": word, "start": start, "end": start + 0.5, "speaker": 0 });
+            let mut words = vec![word("again", 0.0), word("hello", 3.0)];
+            if hosted.more {
+                words.extend((0..30).map(|at| word("pricing", 3.5 + f64::from(at) / 10.)));
+            }
             let answer = json!({
                 "metadata": {},
                 "results": { "channels": [{ "alternatives": [{
                     "transcript": "", "confidence": 1.0,
-                    "words": [word("again", 0.0), word("hello", 3.0)],
+                    "words": words,
                 }]}]},
             });
             (StatusCode::OK, answer.to_string())
@@ -597,4 +603,43 @@ fn a_piece_that_cannot_be_read_still_has_the_builds_type() {
         super::upload_calls::content_type(std::path::Path::new("no such piece")),
         SAVED.1
     );
+}
+
+/// Sends and asks until nothing is left, then the one request for written notes.
+fn notes_asked_for(phone: &Phone) -> String {
+    phone.hosted.lock().unwrap().more = true;
+    for _ in 0..20 {
+        if phone.turn().is_empty() {
+            break;
+        }
+    }
+    let pending = phone.core().pending_notes().unwrap();
+    pending[0]["body"]
+        .as_str()
+        .expect("notes to write")
+        .to_owned()
+}
+
+#[test]
+fn the_notes_of_a_recording_made_here_are_told_its_day() {
+    let phone = Phone::new();
+    phone.record(5);
+    phone.stop();
+    let waiting = parsed(unsafe { takeaway_waiting_recordings(phone.core) });
+    let started = waiting["ok"][0]["started_at"].as_i64().unwrap();
+    let day = takeaway_agent_access::recorded_on(started).unwrap();
+    let body = notes_asked_for(&phone);
+    assert!(body.contains(&format!("Recorded: {day}")), "{body}");
+}
+
+#[test]
+fn the_notes_of_an_imported_file_are_told_no_day() {
+    let phone = Phone::new();
+    let path = c(takeaway_data::english_1::AUDIO_PATH);
+    let title = c("Planning");
+    parsed(unsafe {
+        super::import::takeaway_import_audio(phone.core, path.as_ptr(), title.as_ptr())
+    });
+    let body = notes_asked_for(&phone);
+    assert!(!body.contains("Recorded: "), "{body}");
 }

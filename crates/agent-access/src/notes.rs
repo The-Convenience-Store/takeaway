@@ -25,6 +25,14 @@ pub fn request(export: &MeetingExport) -> Result<Option<String>, String> {
         return Ok(None);
     }
     let meeting = &export.meeting;
+    // Only when all of it was recorded here: an imported file's day is not known.
+    let recorded_on = export
+        .transcripts
+        .iter()
+        .all(|transcript| transcript.source == "live_capture")
+        .then(|| export.transcripts.iter().map(|one| one.started_at_ms).min())
+        .flatten()
+        .and_then(template_app::recorded_on);
     let some = |value: &str| (!value.trim().is_empty()).then(|| value.to_owned());
     let system = template_app::render(Template::EnhanceSystem(EnhanceSystem {
         language: some(&meeting.language),
@@ -37,6 +45,7 @@ pub fn request(export: &MeetingExport) -> Result<Option<String>, String> {
             started_at: some(&meeting.started_at),
             ended_at: some(&meeting.ended_at),
             event: None,
+            recorded_on,
         },
         participants: meeting
             .participants
@@ -246,5 +255,30 @@ mod tests {
         ]});
         drop_remote_images(&mut kept);
         assert_eq!(kept["content"].as_array().unwrap().len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transcript_render::tests::{export, transcript};
+
+    fn asked(source: &str) -> String {
+        let said = "We agreed the price list goes to every customer on Friday. ".repeat(4);
+        let mut heard = transcript(vec![json!({ "text": said })], Vec::new());
+        heard.source = source.into();
+        heard.started_at_ms = 1_798_804_800_000;
+        request(&export(vec![heard], Vec::new())).unwrap().unwrap()
+    }
+
+    #[test]
+    fn a_recording_made_here_tells_the_model_its_day() {
+        let body = asked("live_capture");
+        assert!(body.contains("Recorded: Friday, 1 January 2027"), "{body}");
+    }
+
+    #[test]
+    fn an_imported_file_gets_no_day() {
+        assert!(!asked("batch_transcription").contains("Recorded: "));
     }
 }

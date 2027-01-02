@@ -21,6 +21,8 @@ use crate::{TakeawayCore, text};
 
 /// Whose recording a note is, before the note id. Only that account may send it.
 pub const OWNER_KEY: &str = "phone_recorded_by:";
+/// Whether a note's sound came in as a file, before the note id. Written with the note.
+pub const IMPORTED_KEY: &str = "phone_imported:";
 
 /// One request to make, then to pass to [`TakeawayCore::answered`].
 #[derive(Debug)]
@@ -314,10 +316,22 @@ impl TakeawayCore {
                 .await
                 .map_err(text)?;
             } else if !heard.is_empty() {
+                let imported: Option<i64> =
+                    sqlx::query_scalar("SELECT value_json ->> '$' FROM app_settings WHERE id = ?")
+                        .bind(format!("{IMPORTED_KEY}{note}"))
+                        .fetch_optional(&mut *tx)
+                        .await
+                        .map_err(text)?;
                 let insert = BatchTranscriptInsert {
                     id,
                     session_id: note.into(),
                     owner_user_id: String::new(),
+                    // Not known is not the microphone: a wrong day is worse than none.
+                    source: if imported == Some(0) {
+                        "live_capture"
+                    } else {
+                        "batch_transcription"
+                    },
                     created_at: now,
                     started_at_ms: started_at as f64,
                     memo: String::new(),

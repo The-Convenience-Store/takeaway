@@ -11622,6 +11622,7 @@ version = "0.1.0"
 dependencies = [
  "askama",
  "askama-utils",
+ "chrono",
  "minijinja",
  "serde",
  "thiserror 2.0.18",
