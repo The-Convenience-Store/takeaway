@@ -14,13 +14,11 @@ takeaway-audio-device = { workspace = true }
 takeaway-audio-utils = { workspace = true }
 takeaway-device-monitor = { workspace = true }
 takeaway-language = { workspace = true }
+takeaway-recording-store = { workspace = true, features = ["mp3"] }
 takeaway-storage = { workspace = true }
 takeaway-supervisor = { workspace = true }
 takeaway-transcript = { workspace = true }
 takeaway-vad-masking = { workspace = true }
-
-hound = { workspace = true }
-takeaway-mp3 = { workspace = true }
 
 ractor = { workspace = true, features = ["async-trait"] }
 
@@ -28,7 +26,6 @@ bytes = { workspace = true }
 futures-util = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-sysinfo = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal"] }
 tokio-util = { workspace = true }
 tracing = { workspace = true }
@@ -36,7 +33,9 @@ uuid = { workspace = true }
 
 
 [dev-dependencies]
+hound = { workspace = true }
 takeaway-data = { workspace = true }
+takeaway-mp3 = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber = { workspace = true }

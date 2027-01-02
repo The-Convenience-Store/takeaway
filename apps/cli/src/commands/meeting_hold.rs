@@ -95,7 +95,7 @@ fn recording_locations(db: &takeaway_db_core::Db) -> Result<BTreeMap<String, Vec
                     || ((name.starts_with("audio.") || name.starts_with("audio_"))
                         && matches!(
                             extension,
-                            Some("wav" | "mp3" | "ogg" | "opus" | "m4a" | "flac")
+                            Some("wav" | "mp3" | "ogg" | "opus" | "m4a" | "flac" | "aac")
                         ));
             }
         }

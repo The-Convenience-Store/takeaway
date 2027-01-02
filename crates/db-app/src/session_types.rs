@@ -109,6 +109,19 @@ pub struct SessionParticipantRow {
     pub updated_at: String,
 }
 
+/// An action item in the list of all of them, with the note it belongs to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
+pub struct ActionItemListRow {
+    pub id: String,
+    pub text: String,
+    pub status: String,
+    pub due_at: String,
+    pub assignee_name: String,
+    pub session_id: String,
+    pub session_title: String,
+    pub session_at: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
 pub struct SessionActionItemRow {
     pub id: String,

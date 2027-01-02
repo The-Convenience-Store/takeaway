@@ -4,7 +4,7 @@ use super::*;
 fn an_imported_notes_folder_is_still_skipped_while_it_records() {
     let root = tempfile::tempdir().unwrap();
     let id = "meeting-import:abc";
-    let dir = crate::actors::recorder::find_session_dir(root.path(), id);
+    let dir = root.path().join(session_dir_name(id).as_ref());
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(DELETE_ON_STOP), b"").unwrap();
     let active = HashSet::from([id.to_string()]);
@@ -21,7 +21,7 @@ fn an_imported_notes_folder_is_still_skipped_while_it_records() {
 fn an_imported_notes_kept_audio_survives_recovery() {
     let root = tempfile::tempdir().unwrap();
     let id = "meeting-import:abc";
-    let dir = crate::actors::recorder::find_session_dir(root.path(), id);
+    let dir = root.path().join(session_dir_name(id).as_ref());
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(DELETE_ON_STOP), b"").unwrap();
     std::fs::write(dir.join("audio.mp3"), b"kept").unwrap();

@@ -13,7 +13,7 @@ default = []
 takeaway-audio = { workspace = true }
 takeaway-listener-core = { workspace = true }
 takeaway-listener2-core = { workspace = true }
-takeaway-transcript = { workspace = true }
+takeaway-transcript = { workspace = true, features = ["meeting-capture"] }
 
 dirs = { workspace = true }
 futures-util = { workspace = true }

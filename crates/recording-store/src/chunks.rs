@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{HashSet, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
@@ -8,11 +9,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
-use ractor::ActorProcessingErr;
 use takeaway_audio_utils::Source;
-use takeaway_mp3::StereoStreamEncoder;
 
-use super::super::SAMPLE_RATE;
+use crate::format::{Encoder, extension_of};
+use crate::{Error, Format, SAMPLE_RATE};
 
 const CHUNK_SAMPLES: u64 = SAMPLE_RATE as u64 * 60;
 const DISK_RESERVE_BYTES: u64 = 256 * 1024 * 1024;
@@ -29,6 +29,7 @@ const PERSISTENCE_STOPPED_ERROR: &str = "Audio persistence stopped unexpectedly"
 const RECOVERY_FULL_ERROR: &str =
     "Audio recovery storage is full; unresolved audio has been preserved";
 const RECOVERY_DIR: &str = "audio-recovery";
+const PIECE_EXTENSIONS: [&str; 3] = [".mp3", ".aac", ".gap"];
 pub const DELETE_ON_STOP: &str = ".delete-audio-on-stop";
 
 /// A published chunk, or a `.gap` standing for audio only the main recording holds (see
@@ -43,33 +44,7 @@ pub struct RecoveryAudioChunk {
     pub end_ms: u64,
 }
 
-/// Encoding stays on the writer thread; encoded segments are handed to the
-/// persistence thread, which owns every audio file.
-struct Encoder {
-    encoder: StereoStreamEncoder,
-}
-
-impl Encoder {
-    fn new() -> Result<Self, ActorProcessingErr> {
-        Ok(Self {
-            encoder: StereoStreamEncoder::new(SAMPLE_RATE)?,
-        })
-    }
-
-    fn encode(&mut self, mic: &[f32], speaker: &[f32]) -> Result<Vec<u8>, ActorProcessingErr> {
-        let mut bytes = Vec::new();
-        self.encoder.encode_f32(mic, speaker, &mut bytes)?;
-        Ok(bytes)
-    }
-
-    fn finish(mut self) -> Result<Vec<u8>, ActorProcessingErr> {
-        let mut bytes = Vec::new();
-        self.encoder.flush(&mut bytes)?;
-        Ok(bytes)
-    }
-}
-
-pub(super) enum StorageHealth {
+pub enum StorageHealth {
     Delayed(String),
     Resumed,
     DiskLow,
@@ -77,12 +52,13 @@ pub(super) enum StorageHealth {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum DiskSpace {
+pub enum DiskSpace {
     Ample,
     Low,
 }
 
-pub(super) struct PersistConfig {
+pub struct PersistConfig {
+    pub format: Format,
     pub check: fn(&Path) -> std::io::Result<DiskSpace>,
     pub sync: fn(&File) -> std::io::Result<()>,
     pub retry_interval: Duration,
@@ -92,8 +68,9 @@ pub(super) struct PersistConfig {
 }
 
 impl PersistConfig {
-    pub fn new(on_health: Arc<dyn Fn(StorageHealth) + Send + Sync>) -> Self {
+    pub fn new(format: Format, on_health: Arc<dyn Fn(StorageHealth) + Send + Sync>) -> Self {
         Self {
+            format,
             check: check_storage,
             sync: File::sync_all,
             retry_interval: RETRY_INTERVAL,
@@ -261,7 +238,12 @@ impl Persister {
         buffered: Arc<AtomicUsize>,
         aborted: Arc<OnceLock<String>>,
     ) -> Self {
-        let archive = retain_audio.then(|| TargetState::new(session_dir.join("audio.mp3"), true));
+        let archive = retain_audio.then(|| {
+            TargetState::new(
+                session_dir.join(format!("audio.{}", config.format.extension())),
+                true,
+            )
+        });
         Self {
             session_dir,
             config,
@@ -634,7 +616,8 @@ impl Persister {
     }
 }
 
-pub(super) struct ChunkedSink {
+pub struct ChunkedSink {
+    format: Format,
     dir: PathBuf,
     capture_started_at: u64,
     start_ms: u64,
@@ -660,7 +643,7 @@ impl ChunkedSink {
         retain_audio: bool,
         preserve_existing_archive: bool,
         config: PersistConfig,
-    ) -> Result<Self, ActorProcessingErr> {
+    ) -> Result<Self, Error> {
         std::fs::create_dir_all(session_dir)?;
         recover_partial_chunks(session_dir)?;
         let stop_marker = session_dir.join(DELETE_ON_STOP);
@@ -681,21 +664,30 @@ impl ChunkedSink {
         if !retain_audio && !preserve_existing_archive {
             File::create(&stop_marker)?.sync_all()?;
         }
+        #[cfg(not(feature = "mp3"))]
+        let recovered_audio = false;
+        #[cfg(feature = "mp3")]
         let mut recovered_audio = false;
-        // Recover an interrupted WAV or Ogg recording.
+        // Recover an interrupted WAV or Ogg recording, or carry on one from a phone.
+        #[cfg(feature = "mp3")]
         if retain_audio
             && !session_dir.join("audio.mp3").exists()
-            && (session_dir.join("audio.wav").exists() || session_dir.join("audio.ogg").exists())
+            && ["audio.wav", "audio.ogg", "audio.aac"]
+                .iter()
+                .any(|name| session_dir.join(name).exists())
         {
-            let mut sink = super::disk::create_disk_sink(session_dir)?;
+            let mut sink = crate::disk::create_disk_sink(session_dir)?;
             recovered_audio = sink.recovered_audio;
-            super::disk::finalize_disk_sink(&mut sink)?;
+            crate::disk::finalize_disk_sink(&mut sink)?;
         }
         let dir = session_dir.join(RECOVERY_DIR);
         std::fs::create_dir_all(&dir)?;
-        let archive = retain_audio.then(Encoder::new).transpose()?;
+        let archive = retain_audio
+            .then(|| Encoder::new(config.format))
+            .transpose()?;
         let buffered = Arc::new(AtomicUsize::new(0));
         let aborted = Arc::new(OnceLock::new());
+        let format = config.format;
         let buffer_limit_bytes = config.buffer_limit_bytes;
         let (ops, receiver) = std::sync::mpsc::channel();
         let persister = Persister::new(
@@ -707,6 +699,7 @@ impl ChunkedSink {
         );
         let persistence = std::thread::spawn(move || persister.run(receiver));
         Ok(Self {
+            format,
             dir,
             capture_started_at,
             start_ms: offset_ms,
@@ -732,7 +725,7 @@ impl ChunkedSink {
         ))
     }
 
-    fn send(&self, op: PersistOp) -> Result<(), ActorProcessingErr> {
+    fn send(&self, op: PersistOp) -> Result<(), Error> {
         if let Some(error) = self.aborted.get() {
             return Err(std::io::Error::other(error.clone()).into());
         }
@@ -746,12 +739,7 @@ impl ChunkedSink {
 
     /// Encoded audio waits in memory until the persistence thread saves it.
     /// Only a full buffer loses audio; flush tails at close are always kept.
-    fn push(
-        &self,
-        target: Target,
-        bytes: Vec<u8>,
-        bounded: bool,
-    ) -> Result<(), ActorProcessingErr> {
+    fn push(&self, target: Target, bytes: Vec<u8>, bounded: bool) -> Result<(), Error> {
         if let Some(error) = self.aborted.get() {
             return Err(std::io::Error::other(error.clone()).into());
         }
@@ -772,7 +760,7 @@ impl ChunkedSink {
     }
 
     #[cfg(test)]
-    fn barrier(&self) -> Result<(), ActorProcessingErr> {
+    fn barrier(&self) -> Result<(), Error> {
         let (reply, done) = std::sync::mpsc::channel();
         self.send(PersistOp::Barrier(reply))?;
         done.recv()
@@ -780,7 +768,7 @@ impl ChunkedSink {
         Ok(())
     }
 
-    pub fn write(&mut self, mic: &[f32], speaker: &[f32]) -> Result<(), ActorProcessingErr> {
+    pub fn write(&mut self, mic: &[f32], speaker: &[f32]) -> Result<(), Error> {
         if self.chunk.is_none() {
             self.audio_start_ms = self
                 .start_ms
@@ -788,7 +776,7 @@ impl ChunkedSink {
             self.send(PersistOp::OpenChunk {
                 partial: self.partial_path(),
             })?;
-            let mut chunk = Encoder::new()?;
+            let mut chunk = Encoder::new(self.format)?;
             let mut history = Vec::new();
             for (mic, speaker) in &self.history {
                 history.push(chunk.encode(mic, speaker)?);
@@ -825,15 +813,19 @@ impl ChunkedSink {
     // A chunk is published (renamed from .part) only after it is durable. The
     // persistence thread syncs and renames, so a slow disk never stalls
     // encoding, and an unpublished .part is recovered at the next startup.
-    fn close_chunk(&mut self) -> Result<(), ActorProcessingErr> {
+    fn close_chunk(&mut self) -> Result<(), Error> {
         let Some(chunk) = self.chunk.take() else {
             return Ok(());
         };
         self.push(Target::Chunk, chunk.finish()?, false)?;
         let end_ms = self.start_ms + self.chunk_samples * 1000 / SAMPLE_RATE as u64;
         let ready = self.dir.join(format!(
-            "{}-{}-{}-{}.mp3",
-            self.capture_started_at, self.start_ms, end_ms, self.audio_start_ms
+            "{}-{}-{}-{}.{}",
+            self.capture_started_at,
+            self.start_ms,
+            end_ms,
+            self.audio_start_ms,
+            self.format.extension()
         ));
         let closed = self.send(PersistOp::CloseChunk { ready });
         self.start_ms = end_ms;
@@ -841,7 +833,7 @@ impl ChunkedSink {
         closed
     }
 
-    pub fn finish(mut self) -> Result<(), ActorProcessingErr> {
+    pub fn finish(mut self) -> Result<(), Error> {
         let chunks = self.close_chunk();
         let archive = self
             .archive
@@ -934,7 +926,7 @@ fn write_gap(
 }
 
 /// Copies the stretch of the main recording that a `.gap` recovery entry stands for to `target`,
-/// so it can be transcribed like any chunk. The recorder writes constant-bitrate MP3 frames, so the
+/// so it can be transcribed like any chunk. The recorder appends whole frames, so the
 /// byte range is a playable file on its own.
 pub fn write_gap_audio(gap: &Path, target: &Path) -> std::io::Result<()> {
     let invalid = || std::io::Error::other("Invalid recovery gap");
@@ -944,12 +936,9 @@ pub fn write_gap_audio(gap: &Path, target: &Path) -> std::io::Result<()> {
         from.parse::<u64>().map_err(|_| invalid())?,
         to.parse::<u64>().map_err(|_| invalid())?,
     );
-    let archive = gap
-        .parent()
-        .and_then(Path::parent)
-        .ok_or_else(invalid)?
-        .join("audio.mp3");
-    let mut source = File::open(archive)?;
+    let session_dir = gap.parent().and_then(Path::parent).ok_or_else(invalid)?;
+    let mut source = File::open(session_dir.join("audio.mp3"))
+        .or_else(|_| File::open(session_dir.join("audio.aac")))?;
     source.seek(SeekFrom::Start(from))?;
     let mut output = File::create(target)?;
     let copied = std::io::copy(
@@ -962,6 +951,26 @@ pub fn write_gap_audio(gap: &Path, target: &Path) -> std::io::Result<()> {
         ));
     }
     output.sync_all()
+}
+
+/// Turns each `.gap` cut from `audio.aac` into a piece of its own, before that file is replaced.
+#[cfg(feature = "mp3")]
+pub(crate) fn fill_gaps(session_dir: &Path) -> std::io::Result<()> {
+    let dir = session_dir.join(RECOVERY_DIR);
+    if !dir.try_exists()? {
+        return Ok(());
+    }
+    for entry in std::fs::read_dir(&dir)? {
+        let gap = entry?.path();
+        if gap.extension().is_some_and(|extension| extension == "gap") {
+            let temporary = gap.with_extension("gap.tmp");
+            write_gap_audio(&gap, &temporary)?;
+            std::fs::rename(&temporary, gap.with_extension("aac"))?;
+            File::open(&dir)?.sync_all()?;
+            std::fs::remove_file(&gap)?;
+        }
+    }
+    Ok(())
 }
 
 pub fn list_recovery_chunks(session_dir: &Path) -> std::io::Result<Vec<RecoveryAudioChunk>> {
@@ -983,7 +992,7 @@ pub fn list_recovery_chunks_after(
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let id = entry.file_name().to_string_lossy().into_owned();
-        let Some(stem) = id.strip_suffix(".mp3").or_else(|| id.strip_suffix(".gap")) else {
+        let Some(stem) = PIECE_EXTENSIONS.iter().find_map(|end| id.strip_suffix(end)) else {
             continue;
         };
         let parts: Vec<_> = stem.split('-').collect();
@@ -1024,10 +1033,10 @@ pub fn list_recovery_chunks_after(
 }
 
 pub fn acknowledge_recovery_chunk(session_dir: &Path, id: &str) -> std::io::Result<()> {
-    if !(id.ends_with(".mp3") || id.ends_with(".gap"))
-        || !id
-            .bytes()
-            .all(|c| c.is_ascii_digit() || matches!(c, b'-' | b'.' | b'm' | b'p' | b'g' | b'a'))
+    if !PIECE_EXTENSIONS.iter().any(|end| id.ends_with(end))
+        || !id.bytes().all(|c| {
+            c.is_ascii_digit() || matches!(c, b'-' | b'.' | b'm' | b'p' | b'g' | b'a' | b'c')
+        })
     {
         return Err(std::io::Error::other("Invalid recovery chunk"));
     }
@@ -1051,7 +1060,7 @@ pub fn delete_capture_audio(session_dir: &Path) -> std::io::Result<()> {
             || ((name.starts_with("audio.") || name.starts_with("audio_"))
                 && matches!(
                     entry.path().extension().and_then(|ext| ext.to_str()),
-                    Some("wav" | "mp3" | "ogg" | "opus" | "m4a" | "flac")
+                    Some("wav" | "mp3" | "ogg" | "opus" | "m4a" | "flac" | "aac")
                 )))
             && entry.file_type()?.is_file()
         {
@@ -1163,9 +1172,10 @@ fn recover_partial_chunks(session_dir: &Path) -> std::io::Result<()> {
         if end <= start {
             continue;
         }
+        let extension = extension_of(&entry.path())?;
         std::fs::rename(
             entry.path(),
-            dir.join(format!("{capture}-{start}-{end}-{audio_start}.mp3")),
+            dir.join(format!("{capture}-{start}-{end}-{audio_start}.{extension}")),
         )?;
     }
     Ok(())
@@ -1191,7 +1201,7 @@ pub fn recover_interrupted_captures_protected(
     .map(|_| ())
 }
 
-pub(crate) fn recover_interrupted_captures_except(
+pub fn recover_interrupted_captures_except(
     sessions_dir: &Path,
     active_sessions: &HashSet<String>,
     protected_sessions: &HashSet<String>,
@@ -1209,7 +1219,7 @@ pub(crate) fn recover_interrupted_captures_except(
                 return Ok(());
             }
             let dir = entry.path();
-            let name = super::session_id_for_dir(entry.file_name().to_string_lossy().into_owned());
+            let name = session_id_for_dir(entry.file_name().to_string_lossy().into_owned());
             if active_sessions.contains(&name) {
                 deferred |= dir.join(DELETE_ON_STOP).try_exists()?;
                 return Ok(());
@@ -1259,7 +1269,24 @@ pub(crate) fn recover_interrupted_captures_except(
     first_error.map_or(Ok(deferred), Err)
 }
 
-#[cfg(test)]
+/// Same rule as `fs-sync-core`: Windows allows no `:` in a folder name.
+pub fn session_dir_name(id: &str) -> Cow<'_, str> {
+    if cfg!(windows) {
+        id.replace(':', "-").into()
+    } else {
+        id.into()
+    }
+}
+
+/// The id a session folder belongs to: `session_dir_name` the other way round.
+fn session_id_for_dir(name: String) -> String {
+    match name.strip_prefix("meeting-import-") {
+        Some(rest) if cfg!(windows) => format!("meeting-import:{rest}"),
+        _ => name,
+    }
+}
+
+#[cfg(all(test, feature = "mp3"))]
 mod tests {
     mod imported;
     mod second_take;
@@ -1334,6 +1361,7 @@ mod tests {
 
     fn test_config() -> PersistConfig {
         PersistConfig {
+            format: Format::Mp3,
             check: check_ok,
             sync: File::sync_all,
             retry_interval: Duration::from_millis(20),
@@ -1348,7 +1376,7 @@ mod tests {
         capture_started_at: u64,
         offset_ms: u64,
         retain_audio: bool,
-    ) -> Result<ChunkedSink, ActorProcessingErr> {
+    ) -> Result<ChunkedSink, Error> {
         ChunkedSink::new(
             session_dir,
             capture_started_at,
@@ -1845,8 +1873,7 @@ mod tests {
     #[test]
     fn a_meeting_survives_the_app_being_killed_and_reopened() {
         const CHILD: &str = "TAKEAWAY_TEST_KILLED_RECORDING";
-        const THIS: &str =
-            "actors::recorder::chunks::tests::a_meeting_survives_the_app_being_killed_and_reopened";
+        const THIS: &str = "chunks::tests::a_meeting_survives_the_app_being_killed_and_reopened";
         if let Some(dir) = std::env::var_os(CHILD) {
             let mut sink = new_sink(Path::new(&dir), 123, 0, true).unwrap();
             let samples = vec![0.1; SAMPLE_RATE as usize];
@@ -1878,8 +1905,7 @@ mod tests {
     fn startup_recovers_a_playable_partial_chunk_with_its_overlap_offset() {
         let uuid = uuid::Uuid::new_v4().to_string();
         recovers_a_partial_chunk(&uuid);
-        let imported =
-            crate::actors::recorder::find_session_dir(Path::new("Clients"), "meeting-import:abc");
+        let imported = Path::new("Clients").join(session_dir_name("meeting-import:abc").as_ref());
         recovers_a_partial_chunk(imported.to_str().unwrap());
     }
 

@@ -1,8 +1,11 @@
+pub use takeaway_template_app as template_app;
+
 mod batch_refine;
 mod channel_state;
 mod fillers;
 mod label;
 mod live_materialize;
+#[cfg_attr(not(feature = "meeting-names"), path = "meeting_speakers_off.rs")]
 mod meeting_speakers;
 mod postprocessor;
 mod processor;
@@ -12,6 +15,7 @@ mod session_render;
 mod speaker_context;
 mod spoken_names;
 mod synthetic_render;
+#[cfg(feature = "meeting-names")]
 pub use meeting_speakers::{
     MeetingCueEvidence, MeetingEvidenceGap, MeetingEvidenceParticipant, MeetingEvidencePlatform,
     MeetingEvidenceTrack, MeetingRosterEvidence, MeetingSpeakerEvidence, upsert_meeting_evidence,

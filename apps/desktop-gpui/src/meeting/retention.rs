@@ -401,7 +401,10 @@ pub fn validate_session_audio_path(
     let Some(filename) = canonical_audio.file_name().and_then(|name| name.to_str()) else {
         return Err(failure("Finalized audio path has an invalid filename."));
     };
-    if !matches!(filename, "audio.mp3" | "audio.wav" | "audio.ogg") {
+    if !matches!(
+        filename,
+        "audio.mp3" | "audio.wav" | "audio.ogg" | "audio.aac"
+    ) {
         return Err(failure("Finalized audio path has an unsupported filename."));
     }
     Ok(canonical_audio)
@@ -424,7 +427,7 @@ fn directory_has_capture_audio(directory: &Path) -> std::io::Result<bool> {
             || ((name.starts_with("audio.") || name.starts_with("audio_"))
                 && matches!(
                     entry.path().extension().and_then(|ext| ext.to_str()),
-                    Some("wav" | "mp3" | "ogg" | "opus" | "m4a" | "flac")
+                    Some("wav" | "mp3" | "ogg" | "opus" | "m4a" | "flac" | "aac")
                 )))
             && entry.file_type()?.is_file()
         {

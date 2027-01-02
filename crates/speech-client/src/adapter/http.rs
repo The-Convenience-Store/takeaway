@@ -65,6 +65,7 @@ pub fn mime_type_from_extension(path: &Path) -> &'static str {
         Some("webm") => "audio/webm",
         Some("ogg") => "audio/ogg",
         Some("flac") => "audio/flac",
+        Some("aac") => "audio/aac",
         _ => "application/octet-stream",
     }
 }

@@ -68,7 +68,7 @@ impl Channel {
     }
 
     /// Whether a build of this kind finds the same data as the app of this channel.
-    /// Data folders depend on the build kind (`takeaway_storage::global::compute_default_base`), and
+    /// Data folders depend on the build kind (`takeaway_storage::global::compute_default_base_in`), and
     /// the app builds dev in debug and stable and nightly in release. A debug build
     /// claiming stable or nightly would open real notes under a bundle-ID folder, and a release
     /// build claiming dev would open stable's.

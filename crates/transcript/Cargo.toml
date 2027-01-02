@@ -5,6 +5,13 @@ edition = "2024"
 license.workspace = true
 publish = false
 
+[features]
+default = []
+# Records who spoke while a call is captured. Brings in the GPL call-capture code, so the phone apps leave it off.
+meeting-capture = ["dep:takeaway-audio", "meeting-names"]
+# Names voices from what the meeting app showed. The Mac and CLI turn it on; the phone apps leave it off.
+meeting-names = []
+
 [dependencies]
 speech-interface = { workspace = true }
 
@@ -12,7 +19,10 @@ json-patch = "4.1"
 regex = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-takeaway-audio = { workspace = true }
+takeaway-audio = { workspace = true, optional = true }
 takeaway-template-app = { workspace = true }
 thiserror = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
+
+[dev-dependencies]
+takeaway-audio = { workspace = true }

@@ -424,26 +424,8 @@ pub(crate) async fn save_summary(
     Ok(saved)
 }
 
-/// A generated summary as the editor's document, with an empty paragraph before each heading
-/// that follows content: the blank line people otherwise type between sections, which
-/// Markdown can't carry.
 pub(super) fn summary_document(markdown: &str) -> Result<Value> {
-    let mut document = super::model::untrusted_markdown_document(markdown)?;
-    if let Some(blocks) = document.get_mut("content").and_then(Value::as_array_mut) {
-        let mut spaced = Vec::with_capacity(blocks.len());
-        for block in blocks.drain(..) {
-            if block["type"] == "heading"
-                && spaced
-                    .last()
-                    .is_some_and(|previous: &Value| previous["type"] != "heading")
-            {
-                spaced.push(json!({ "type": "paragraph" }));
-            }
-            spaced.push(block);
-        }
-        *blocks = spaced;
-    }
-    Ok(document)
+    takeaway_agent_access::notes::summary_document(markdown).map_err(failure)
 }
 
 impl AiServices {
