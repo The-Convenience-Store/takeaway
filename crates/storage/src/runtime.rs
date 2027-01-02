@@ -36,7 +36,8 @@ impl StorageRuntime for AppContainer {
     }
 }
 
-#[cfg(test)]
+// Phones have Unix paths; Windows calls these relative.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
