@@ -34,6 +34,14 @@ pub(crate) fn is_local_provider(provider: &str, base_url: &str) -> bool {
         .is_ok_and(|url| crate::product::providers::is_private_network_url(&url))
 }
 
+/// Whether a 404 from the AI request is about the model: only at the company's own address. A
+/// server someone runs, or an address they typed, answers 404 for a wrong address too.
+fn at_own_address(provider: &str, base_url: &str) -> bool {
+    default_base(provider)
+        .is_some_and(|own| own.trim_end_matches('/') == base_url.trim().trim_end_matches('/'))
+        && !is_local_provider(provider, base_url)
+}
+
 fn request_timeout(provider: &str, base_url: &str) -> Duration {
     // A Takeaway server someone runs themselves may sit in front of their own slow model.
     let own_server = provider == "takeaway"
@@ -229,6 +237,7 @@ impl ProviderAdapter for HttpProvider {
         }
         let timeout = self.timeout;
         let hosted = self.connection.provider == "takeaway";
+        let own_address = at_own_address(&self.connection.provider, &self.connection.base_url);
         Box::pin(async move {
             if body.to_string().len() > MAX_TEXT {
                 return Err(failure("Provider input exceeds context limit."));
@@ -240,45 +249,7 @@ impl ProviderAdapter for HttpProvider {
                         .map_err(|_| failure("Provider connection failed."))?,
             };
             if !response.status().is_success() {
-                let code = response.status().as_u16();
-                // Takeaway's own 401 or 403 is a sign-out, never an API key problem: the person has none.
-                if hosted && matches!(code, 401 | 403) {
-                    return Err(failure("Sign in to continue."));
-                }
-                // A 400 or 413 says why in its body; only a too-long prompt is read from it, and
-                // the body itself never reaches the screen. Other statuses keep their words
-                // (Provider returned HTTP 401, 429 and so on), which chat recognises exactly.
-                if matches!(code, 400 | 413) {
-                    let body = tokio::time::timeout(timeout, refusal(response))
-                        .await
-                        .unwrap_or_default()
-                        .to_lowercase();
-                    if [
-                        "prompt is too long",
-                        "context length",
-                        "context window",
-                        "maximum context",
-                        "too many tokens",
-                    ]
-                    .iter()
-                    .any(|said| body.contains(said))
-                    {
-                        return Err(ModelFailure::TooLong.error());
-                    }
-                    return Err(failure(format!("Provider returned HTTP {code}.")));
-                }
-                // A hosted 402 or 503 body says why: a plan limit or a pause, which views reword.
-                // Other bodies are the model provider's own and stay out of what people see.
-                let reason = if hosted && matches!(code, 402 | 503) {
-                    tokio::time::timeout(timeout, refusal(response))
-                        .await
-                        .unwrap_or_default()
-                } else {
-                    String::new()
-                };
-                return Err(failure(
-                    format!("Provider returned HTTP {code}. {reason}").trim_end(),
-                ));
+                return Err(refused(response, hosted, own_address, timeout).await);
             }
             let state = StreamState {
                 source: response
@@ -328,6 +299,56 @@ impl ProviderAdapter for HttpProvider {
             .boxed())
         })
     }
+}
+
+/// What a request that was turned down says.
+async fn refused(
+    response: reqwest::Response,
+    hosted: bool,
+    own_address: bool,
+    timeout: Duration,
+) -> ServiceError {
+    let code = response.status().as_u16();
+    // Takeaway's own 401 or 403 is a sign-out, never an API key problem: the person has none.
+    if hosted && matches!(code, 401 | 403) {
+        return failure("Sign in to continue.");
+    }
+    // Only here, on the AI request itself, does a 404 mean the model.
+    if code == 404 && own_address {
+        return ModelFailure::NoModel.error();
+    }
+    // A 400 or 413 says why in its body; only a too-long prompt is read from it, and
+    // the body itself never reaches the screen. Other statuses keep their words
+    // (Provider returned HTTP 401, 429 and so on), which chat recognises exactly.
+    if matches!(code, 400 | 413) {
+        let body = tokio::time::timeout(timeout, refusal(response))
+            .await
+            .unwrap_or_default()
+            .to_lowercase();
+        if [
+            "prompt is too long",
+            "context length",
+            "context window",
+            "maximum context",
+            "too many tokens",
+        ]
+        .iter()
+        .any(|said| body.contains(said))
+        {
+            return ModelFailure::TooLong.error();
+        }
+        return failure(format!("Provider returned HTTP {code}."));
+    }
+    // A hosted 402 or 503 body says why: a plan limit or a pause, which views reword.
+    // Other bodies are the model provider's own and stay out of what people see.
+    let reason = if hosted && matches!(code, 402 | 503) {
+        tokio::time::timeout(timeout, refusal(response))
+            .await
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    failure(format!("Provider returned HTTP {code}. {reason}").trim_end())
 }
 
 /// The start of a refusal's body: enough for its reason, never a whole page.
@@ -564,19 +585,34 @@ impl Decoder {
             if tool.id.is_empty() || tool.name.is_empty() {
                 return Err(failure("Incomplete provider tool call."));
             }
+            let input = tool_input(&tool.name, &tool.input)
+                .ok_or_else(|| failure("Invalid tool arguments."))?;
             events.push(ProviderEvent::Tool {
                 call_id: tool.id,
                 name: tool.name,
-                input: serde_json::from_str(if tool.input.is_empty() {
-                    "{}"
-                } else {
-                    &tool.input
-                })
-                .map_err(|_| failure("Invalid tool arguments."))?,
+                input,
             });
         }
         self.finished = true;
         Ok(())
+    }
+}
+
+/// The first whole JSON value of a reply. A model may write more after it, such as a stray `}`.
+pub(crate) fn first_json(text: &str) -> Option<Value> {
+    serde_json::Deserializer::from_str(text)
+        .into_iter()
+        .next()?
+        .ok()
+}
+
+/// A tool call's arguments. The brief's own `json` reply is read up to its end. Chat tools stay
+/// strict: they can change notes, so a garbled request fails instead of being guessed.
+fn tool_input(name: &str, raw: &str) -> Option<Value> {
+    match raw {
+        "" => Some(json!({})),
+        raw if name == "json" => first_json(raw),
+        raw => serde_json::from_str(raw).ok(),
     }
 }
 
@@ -727,7 +763,7 @@ fn chat_completions_body(provider: &str, model: &str, messages: Vec<Value>) -> V
 /// Gemini accepts an OpenAPI subset: no `additionalProperties` or `default`, and `enum`
 /// instead of `const`.
 /// Structured output: OpenRouter's JSON schema, plain JSON mode on other
-/// chat-completions servers, the Responses text format, Anthropic's forced `json` tool and
+/// chat-completions servers, the Responses text format, Anthropic's `json` tool and
 /// Gemini's response schema.
 fn structured_output(
     protocol: Protocol,
@@ -736,7 +772,13 @@ fn structured_output(
     body: &mut Value,
 ) {
     let schema = &structured.schema;
-    let tokens = structured.max_tokens;
+    let tokens = if provider == "takeaway" {
+        structured.max_tokens
+    } else {
+        // A person's own model may think first, out of this same limit. 4,000, not 4,096: some
+        // models stop at "4k".
+        structured.max_tokens.max(4_000)
+    };
     match protocol {
         Protocol::OpenAi => {
             body["max_tokens"] = json!(tokens);
@@ -753,16 +795,12 @@ fn structured_output(
         Protocol::Anthropic => {
             body["max_tokens"] = json!(tokens);
             body["tools"] = json!([{"name": "json", "description": "Respond with a JSON object.", "input_schema": schema}]);
-            body["tool_choice"] = if provider == "takeaway" {
-                // The hosted model refuses a forced tool call, so the instruction does the forcing.
-                body["system"] = json!(format!(
-                    "{}\n\nRespond only by calling the `json` tool, once.",
-                    body["system"].as_str().unwrap_or_default()
-                ));
-                json!({"type": "auto", "disable_parallel_tool_use": true})
-            } else {
-                json!({"type": "any", "disable_parallel_tool_use": true})
-            };
+            // Newer Claude models refuse a forced tool call, so the instruction does the forcing.
+            body["system"] = json!(format!(
+                "{}\n\nRespond only by calling the `json` tool, once.",
+                body["system"].as_str().unwrap_or_default()
+            ));
+            body["tool_choice"] = json!({"type": "auto", "disable_parallel_tool_use": true});
         }
         Protocol::Google => {
             body["generationConfig"] = json!({
@@ -1034,6 +1072,72 @@ mod tests {
         assert!(!names.contains(&"move_meeting_contents".to_owned()));
     }
 
+    fn structured_body(protocol: Protocol, provider: &str) -> Value {
+        let mut body = json!({"system": "Write a brief."});
+        let structured = Structured {
+            schema: json!({"type": "object"}),
+            max_tokens: 512,
+        };
+        structured_output(protocol, provider, &structured, &mut body);
+        body
+    }
+
+    #[test]
+    fn a_persons_own_model_gets_room_to_think_and_the_hosted_one_keeps_its_limit() {
+        for (protocol, provider, field, limit) in [
+            (Protocol::OpenAi, "openrouter", "/max_tokens", 4_000),
+            (Protocol::OpenAi, "cohere", "/max_tokens", 4_000),
+            (Protocol::OpenAi, "ollama", "/max_tokens", 4_000),
+            (Protocol::Responses, "openai", "/max_output_tokens", 4_000),
+            (
+                Protocol::Responses,
+                "azure_openai",
+                "/max_output_tokens",
+                4_000,
+            ),
+            (Protocol::Anthropic, "anthropic", "/max_tokens", 4_000),
+            (
+                Protocol::Google,
+                "google_generative_ai",
+                "/generationConfig/maxOutputTokens",
+                4_000,
+            ),
+            (Protocol::Anthropic, "takeaway", "/max_tokens", 512),
+        ] {
+            let body = structured_body(protocol, provider);
+            assert_eq!(body.pointer(field), Some(&json!(limit)), "{provider}");
+        }
+    }
+
+    #[test]
+    fn claude_is_asked_for_the_tool_and_never_forced() {
+        for provider in ["anthropic", "takeaway"] {
+            let body = structured_body(Protocol::Anthropic, provider);
+            assert_eq!(body["tool_choice"]["type"], "auto", "{provider}");
+            assert!(
+                body["system"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with("calling the `json` tool, once."),
+                "{provider}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_structured_reply_is_read_past_a_stray_brace_and_a_cut_one_is_refused() {
+        let ending = r#"{"opener":"a","bullets":["thread from Nov 30."]}}"#;
+        assert_eq!(
+            tool_input("json", ending).unwrap()["bullets"][0],
+            "thread from Nov 30."
+        );
+        assert_eq!(
+            tool_input("json", r#"{"opener":"a","bullets":["thread"#),
+            None
+        );
+        assert_eq!(tool_input("edit_summary", ending), None);
+    }
+
     #[test]
     fn a_reply_cut_at_its_limit_still_finishes_and_says_so() {
         let mut decoder = Decoder::new(Protocol::Anthropic);
@@ -1274,6 +1378,91 @@ mod tests {
         );
         let error = hosted_refusal(400, r#"{"error":{"message":"bad tool schema"}}"#).await;
         assert_eq!(error.to_string(), "Provider returned HTTP 400.");
+    }
+
+    /// What a 404 from the AI request says, for `provider` at `host`. The host leads to a
+    /// server on this Mac that has nothing at any address.
+    async fn not_found(provider: &str, host: &str) -> String {
+        let server = wiremock::MockServer::start().await;
+        let address = *server.address();
+        let mut adapter = HttpProvider::new(Connection {
+            provider: provider.into(),
+            model: "missing".into(),
+            base_url: format!("http://{host}:{}/v1", address.port()),
+            api_key: "token".into(),
+            self_human_id: None,
+        })
+        .unwrap();
+        adapter.client = reqwest::Client::builder()
+            .no_proxy()
+            .resolve(host, address)
+            .build()
+            .unwrap();
+        adapter
+            .stream(Request {
+                session: desktop_runtime::SessionId("s1".into()),
+                messages: Vec::new(),
+                tools_allowed: false,
+                feature: "chat",
+                structured: None,
+                cancellation: CancellationToken::new(),
+            })
+            .await
+            .err()
+            .unwrap()
+            .to_string()
+    }
+
+    #[test]
+    fn only_the_companys_own_address_says_to_choose_another_model() {
+        for (provider, address) in [
+            ("openai", "https://api.openai.com/v1"),
+            ("openai", "https://api.openai.com/v1/"),
+            (
+                "google_generative_ai",
+                "https://generativelanguage.googleapis.com/v1beta",
+            ),
+        ] {
+            assert!(at_own_address(provider, address), "{provider} {address}");
+        }
+        for (provider, address) in [
+            ("openai", "https://api.example.test/v1"),
+            ("azure_openai", "https://api.example.test/openai"),
+            ("custom", "https://api.openai.com/v1"),
+            ("takeaway", "https://api.example.test/v1"),
+            ("ollama", "http://127.0.0.1:11434/v1"),
+        ] {
+            assert!(!at_own_address(provider, address), "{provider} {address}");
+        }
+        const SAID: &str =
+            "This model isn't available with your key. Choose another one in Settings.";
+        // The summary screen shows the error as it is, chat shows the failure's sentence.
+        let words = ModelFailure::NoModel.error().to_string();
+        assert_eq!(words, SAID);
+        assert_eq!(
+            ModelFailure::of(&words).map(ModelFailure::sentence),
+            Some(SAID)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_404_away_from_the_companys_own_address_keeps_the_old_line() {
+        // The hosted service has no key of the person's, and at a typed or local address a
+        // 404 may be the address.
+        for (provider, host) in [
+            ("takeaway", "api.example.test"),
+            ("custom", "api.example.test"),
+            ("ollama", "api.example.test"),
+            ("openai", "api.example.test"),
+            ("azure_openai", "api.example.test"),
+            ("openai", "127.0.0.1"),
+        ] {
+            assert_eq!(
+                not_found(provider, host).await,
+                "Provider returned HTTP 404.",
+                "{provider} {host}"
+            );
+        }
     }
 
     #[tokio::test]

@@ -535,8 +535,21 @@ fn stt_base(provider: &str) -> Option<String> {
 /// The `ai-provider-api-keys` scope in the secure store named by `identifier`.
 pub const PROVIDER_KEYS: &str = "ai-provider-api-keys";
 
+static KEYCHAIN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Whether a provider has a saved key, without reading it. `false` when that isn't known.
+pub fn key_is_saved(kind: ProviderKind, provider: &str) -> bool {
+    KEYCHAIN.get().is_some_and(|identifier| {
+        takeaway_desktop_identity::SecureStore::keyring(identifier)
+            .holds(PROVIDER_KEYS, &format!("{}:{provider}", kind.key()))
+            == Ok(true)
+    })
+}
+
 /// Provider keys saved for this identifier, chunked when long.
 pub fn keyring_secrets(identifier: String) -> SecretResolver {
+    // Remembered for `key_is_saved`, which the app's one identifier is enough for.
+    let _ = KEYCHAIN.set(identifier.clone());
     store_secrets(takeaway_desktop_identity::SecureStore::keyring(&identifier))
 }
 

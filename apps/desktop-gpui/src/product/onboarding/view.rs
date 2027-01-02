@@ -45,6 +45,7 @@ pub struct State {
     pub pending: Option<Permission>,
     pub signed_in: bool,
     pub skipped_login: bool,
+    pub skipped_calendar: bool,
     pub signing_in: bool,
     pub trial: Option<TrialPhase>,
     pub enabled_calendars: usize,
@@ -80,6 +81,7 @@ pub struct OnboardingView {
     services: Arc<dyn ProductServices>,
     runtime: RuntimeHandle,
     steps: &'static [Step],
+    macos: bool,
     current: Step,
     permissions_continued: bool,
     state: State,
@@ -124,6 +126,7 @@ impl OnboardingView {
             services,
             runtime,
             steps,
+            macos: cfg!(target_os = "macos"),
             current: steps[0],
             permissions_continued: false,
             state: State::default(),
@@ -258,10 +261,24 @@ impl OnboardingView {
         );
     }
 
+    /// Whether the calendar step has a button to show on this system.
+    fn calendar_to_connect(&self, macos: bool) -> bool {
+        // Apple Calendar is the Mac's own. The others need an account that offers them.
+        macos || (self.state.signed_in && (!self.state.google_off || self.state.outlook_offered))
+    }
+
     fn step_next(&mut self, cx: &mut Context<Self>) {
-        if let Some(step) = next(self.steps, self.current) {
-            self.go_to(step, cx);
+        let Some(mut step) = next(self.steps, self.current) else {
+            return;
+        };
+        if step == Step::Calendar
+            && !self.calendar_to_connect(self.macos)
+            && let Some(after) = next(self.steps, step)
+        {
+            self.state.skipped_calendar = true;
+            step = after;
         }
+        self.go_to(step, cx);
     }
 
     fn advance(&mut self, cx: &mut Context<Self>) {
@@ -330,6 +347,9 @@ impl OnboardingView {
         }
         if self.current == Step::Login && !self.state.signed_in {
             self.state.skipped_login = true;
+        }
+        if self.current == Step::Calendar {
+            self.state.skipped_calendar = true;
         }
         self.step_next(cx);
     }
@@ -1282,6 +1302,56 @@ mod continue_tests {
             assert_eq!(current(&view, cx), Step::Calendar, "{phase:?}");
             futures::executor::block_on(runtime.shutdown()).unwrap();
         }
+    }
+
+    #[gpui::test]
+    fn a_calendar_step_with_nothing_to_connect_is_passed_over(cx: &mut gpui::TestAppContext) {
+        let (view, cx, _directory, _runtime) = open_view(cx);
+        view.update(cx, |view, cx| {
+            // Windows, signed out: no Apple Calendar, and no account to offer another.
+            view.macos = false;
+            view.steps = steps(false);
+            let at = view
+                .steps
+                .iter()
+                .position(|step| *step == Step::Calendar)
+                .unwrap();
+            let (before, after) = (view.steps[at - 1], view.steps[at + 1]);
+            view.go_to(before, cx);
+            view.step_next(cx);
+            assert_eq!(view.current, after);
+            assert!(view.state.skipped_calendar);
+            // The Mac always has Apple Calendar to offer, and an account offers Google.
+            assert!(view.calendar_to_connect(true));
+            view.state.signed_in = true;
+            assert!(view.calendar_to_connect(false));
+            view.state.google_off = true;
+            assert!(!view.calendar_to_connect(false));
+            view.state.outlook_offered = true;
+            assert!(view.calendar_to_connect(false));
+        });
+    }
+
+    #[gpui::test]
+    fn a_skipped_calendar_step_says_so(cx: &mut gpui::TestAppContext) {
+        let (view, cx, _directory, runtime) = open_view(cx);
+        // A calendar read still on its way would put the count below back to none.
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+        cx.run_until_parked();
+        view.update(cx, |view, cx| {
+            view.go_to(Step::Calendar, cx);
+            view.skip(cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("onboarding-skipped-Calendar").is_some());
+        assert!(cx.debug_bounds("onboarding-tick-Calendar").is_none());
+        view.update(cx, |view, cx| {
+            view.state.enabled_calendars = 1;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("onboarding-skipped-Calendar").is_none());
+        assert!(cx.debug_bounds("onboarding-tick-Calendar").is_some());
     }
 
     #[gpui::test]

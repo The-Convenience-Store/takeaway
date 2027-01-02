@@ -372,7 +372,7 @@ impl ProductPane {
             .is_some_and(|view| view.read(cx).has_unsaved(cx))
             && page != self.active
         {
-            self.notice = "Save or restore provider edits before changing pages.".into();
+            self.notice = "Save or clear what you typed before leaving this page.".into();
             cx.notify();
             return;
         }

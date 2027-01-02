@@ -105,6 +105,7 @@ pub fn all(samples: usize) -> Result<Vec<EvalCase>, Failed> {
                     started_at: None,
                     ended_at: None,
                     event: None,
+                    recorded_on: None,
                 },
                 participants: Vec::new(),
                 template: None,

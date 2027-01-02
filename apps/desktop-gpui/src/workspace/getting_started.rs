@@ -237,7 +237,7 @@ impl WorkspaceView {
 
     pub(super) fn getting_started_card(
         &self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let card = self.getting_started.as_ref()?;
@@ -395,10 +395,12 @@ impl WorkspaceView {
                                 .text_xs()
                                 .text_color(colors.muted_foreground)
                                 .cursor_pointer()
+                                .rounded(radius::SM)
                                 .hover(move |style| style.text_color(foreground))
                                 .on_click(
                                     cx.listener(|this, _, _, cx| this.hide_getting_started(cx)),
                                 )
+                                .keyboard_stop("getting-started-hide", false, window, cx)
                                 .child(hide.text),
                         ),
                 )

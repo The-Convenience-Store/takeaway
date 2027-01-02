@@ -58,6 +58,11 @@ Session: {{ title }}
 Meeting: {{ title }}
 {%- when None -%}
 {%- endmatch -%}
+{%- match s.recorded_on -%}
+{%- when Some with (day) %}
+Recorded: {{ day }}
+{%- when None -%}
+{%- endmatch -%}
 {%- match (s.started_at.as_ref(), s.ended_at.as_ref()) -%}
 {%- when (Some(started), Some(ended)) %}
 Time: {{ started }} - {{ ended }}
@@ -67,6 +72,11 @@ Time: {{ started }} - {{ ended }}
 {%- match s.title -%}
 {%- when Some with (title) %}
 Session: {{ title }}
+{%- when None -%}
+{%- endmatch -%}
+{%- match s.recorded_on -%}
+{%- when Some with (day) %}
+Recorded: {{ day }}
 {%- when None -%}
 {%- endmatch -%}
 {%- endif -%}
@@ -101,7 +111,7 @@ Participants:
 {% for p in participants -%}
 
 - {{ p.name }}{% if p.job_title.is_some() %} ({{ p.job_title.as_ref().unwrap() }}){% endif %}
-  {% endfor -%}
+{% endfor -%}
   {%- endif -%}
   {%- endmacro -%}
 

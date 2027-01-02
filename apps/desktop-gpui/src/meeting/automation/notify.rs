@@ -210,6 +210,19 @@ pub fn stopped_for_sleep(session: &SessionId) -> Notification {
     stopped_for_sleep_with(session, RESUME_LABEL)
 }
 
+/// The note's line for the time a sleep kept the recording paused.
+pub fn paused_for_sleep(locale: &str, range: &str) -> String {
+    crate::i18n::tf_for(
+        locale,
+        if cfg!(target_os = "windows") {
+            "Recording paused {range} (computer was asleep)"
+        } else {
+            "Recording paused {range} (Mac was asleep)"
+        },
+        &[("range", range)],
+    )
+}
+
 fn stopped_for_sleep_with(session: &SessionId, resume: Option<&'static str>) -> Notification {
     let locale = crate::i18n::active_locale();
     let key = match resume {
@@ -221,7 +234,11 @@ fn stopped_for_sleep_with(session: &SessionId, resume: Option<&'static str>) -> 
         .title(crate::i18n::t_static(locale, "Recording stopped"))
         .message(crate::i18n::t_static(
             locale,
-            "Your Mac went to sleep. What was recorded is saved.",
+            if cfg!(target_os = "windows") {
+                "Your computer went to sleep. What was recorded is saved."
+            } else {
+                "Your Mac went to sleep. What was recorded is saved."
+            },
         ))
         .timeout(BRIEF)
         .source(NotificationSource::Session {
@@ -707,6 +724,18 @@ mod tests {
     }
 
     #[test]
+    fn sleep_gaps_name_the_machine_that_slept() {
+        assert_eq!(
+            paused_for_sleep("en", "6:42\u{2013}6:47 PM"),
+            if cfg!(target_os = "windows") {
+                "Recording paused 6:42\u{2013}6:47 PM (computer was asleep)"
+            } else {
+                "Recording paused 6:42\u{2013}6:47 PM (Mac was asleep)"
+            }
+        );
+    }
+
+    #[test]
     fn resume_after_sleep_opens_the_note_listening() {
         let session = SessionId("s1".into());
         let context = |notification: &Notification| NotificationContext {
@@ -726,6 +755,14 @@ mod tests {
         );
         // The shipped banner's button says so and resumes.
         let shipped = stopped_for_sleep(&session);
+        assert_eq!(
+            shipped.message,
+            if cfg!(target_os = "windows") {
+                "Your computer went to sleep. What was recorded is saved."
+            } else {
+                "Your Mac went to sleep. What was recorded is saved."
+            }
+        );
         assert_eq!(shipped.action_label.as_deref(), Some("Resume recording"));
         assert_eq!(
             respond(Action::Accept, &context(&shipped)),

@@ -6680,7 +6680,6 @@ async fn provider_corrections_preserve_unknown_word_metadata() {
     );
     fixture.close().await;
 }
-
 fn summary_context() -> super::ai::SummaryContext {
     super::ai::SummaryContext {
         system: takeaway_template_app::EnhanceSystem {
@@ -6693,6 +6692,7 @@ fn summary_context() -> super::ai::SummaryContext {
                 started_at: None,
                 ended_at: None,
                 event: None,
+                recorded_on: None,
             },
             participants: Vec::new(),
             template: None,

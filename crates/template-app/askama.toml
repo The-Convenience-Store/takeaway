@@ -1,2 +1,6 @@
 [general]
 dirs = ["assets"]
+
+[[escaper]]
+path = "takeaway_askama_utils::PromptEscape"
+extensions = ["jinja"]

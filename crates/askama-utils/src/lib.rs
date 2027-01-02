@@ -7,6 +7,23 @@ pub use filters::{
 };
 pub use validate::{TemplateUsage, extract};
 
+/// Leaves prompt text as typed, except angle brackets that could close the `<context>` wrapper.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PromptEscape;
+
+impl askama::filters::Escaper for PromptEscape {
+    fn write_escaped_str<W: std::fmt::Write>(&self, mut dest: W, string: &str) -> std::fmt::Result {
+        for character in string.chars() {
+            match character {
+                '<' => dest.write_str("&#60;")?,
+                '>' => dest.write_str("&#62;")?,
+                character => dest.write_char(character)?,
+            }
+        }
+        Ok(())
+    }
+}
+
 #[macro_export]
 macro_rules! tpl_snapshot {
     ($name:ident, $input:expr, @$($expected:tt)*) => {

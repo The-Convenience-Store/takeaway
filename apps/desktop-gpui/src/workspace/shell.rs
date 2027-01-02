@@ -1383,6 +1383,24 @@ impl WorkspaceView {
             cx.stop_propagation();
             return;
         }
+        // Tab walks Home's buttons and rows. A note keeps it for the editor.
+        if event.keystroke.key == "tab"
+            && !modifiers.secondary(cx)
+            && !modifiers.alt
+            && !modifiers.control
+            && self.current_route() == Route::Empty
+            && !self.picker_open
+            && self.invite.is_none()
+            && !self.chat.read(cx).is_open()
+        {
+            if modifiers.shift {
+                window.focus_prev(cx);
+            } else {
+                window.focus_next(cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
         if !modifiers.secondary(cx) {
             return;
         }

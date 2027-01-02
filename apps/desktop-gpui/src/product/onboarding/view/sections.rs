@@ -330,11 +330,16 @@ impl OnboardingView {
                 let status = section(self.steps, *step, self.current);
                 let done = status == Some(Section::Completed);
                 let active = status == Some(Section::Active);
-                // A skipped account step keeps its name and says so, without a tick.
-                let skipped = *step == Step::Login
-                    && done
-                    && self.state.skipped_login
-                    && !self.state.signed_in;
+                // A skipped step keeps its name and says so, without a tick, until it is done
+                // after all.
+                let skipped = done
+                    && match step {
+                        Step::Login => self.state.skipped_login && !self.state.signed_in,
+                        Step::Calendar => {
+                            self.state.skipped_calendar && self.state.enabled_calendars == 0
+                        }
+                        _ => false,
+                    };
                 let label = step_label(*step);
                 div()
                     .flex_1()
@@ -356,7 +361,10 @@ impl OnboardingView {
                             .gap_2()
                             // A finished step's tick takes the number's place, so names fit.
                             .child(if done && !skipped {
-                                div().w(px(16.)).flex_none().child(icon(
+                                let step = *step;
+                                let tick = div()
+                                    .debug_selector(move || format!("onboarding-tick-{step:?}"));
+                                tick.w(px(16.)).flex_none().child(icon(
                                     "product/CheckIcon.svg",
                                     13.,
                                     colors.success,
@@ -390,8 +398,10 @@ impl OnboardingView {
                             ),
                     )
                     .when(skipped, |cell| {
+                        let step = *step;
                         cell.child(
                             text(12., 16.)
+                                .debug_selector(move || format!("onboarding-skipped-{step:?}"))
                                 .text_color(colors.muted_foreground)
                                 .child(i18n::t("Skipped", cx)),
                         )

@@ -28,6 +28,7 @@ How to change Takeaway's interface so it still looks like Takeaway. These are ru
 ## Keyboard and VoiceOver
 
 - Every control is reachable with Tab and works with Return or Space.
+- The Tab key shows a soft fill behind a control's words, never after a click. Use `keyboard_stop` (`ui/a11y.rs`).
 - Give a control a `FocusHandle` and a role and label from `ui/a11y.rs` (`a11y_button`, `a11y_switch`, `a11y_menu_item`, ...).
 - A new shortcut goes in the app's shortcut table, not only in one handler.
 

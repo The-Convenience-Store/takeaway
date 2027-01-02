@@ -27,6 +27,38 @@ pub struct Day<'a> {
     pub events: Vec<&'a TimelineEvent>,
 }
 
+/// A meeting row's Tab stop. `on_row` notes where the key is; "Start now" counts as its row.
+fn row_stop(
+    id: &SharedString,
+    index: usize,
+    on_row: &mut Option<usize>,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui::FocusHandle {
+    let focus = crate::ui::a11y::tab_stop(id.clone(), window, cx);
+    if focus.contains_focused(window, cx) {
+        *on_row = Some(index);
+    }
+    focus
+}
+
+/// The scroll of Home's "Coming up" card, moved to the row the Tab key is on.
+fn follow_stop(on_row: Option<usize>, window: &mut Window, cx: &mut App) -> gpui::ScrollHandle {
+    let state = window.use_keyed_state("home-coming-up-follow", cx, |_, _| {
+        (gpui::ScrollHandle::default(), None)
+    });
+    state.update(cx, |(scroll, last), _| {
+        // Only when the stop moves, so the wheel still scrolls the card.
+        if on_row != *last {
+            *last = on_row;
+            if let Some(row) = on_row {
+                scroll.scroll_to_item(row);
+            }
+        }
+        scroll.clone()
+    })
+}
+
 /// Timed events that haven't ended, grouped by local day, for the first few days that have any.
 pub fn coming_up(
     events: &[TimelineEvent],
@@ -125,9 +157,13 @@ impl WorkspaceView {
 
     /// Home: New note and Invite top right, then one column of Coming up and
     /// the meetings list, which scrolls on its own above the Ask bar.
-    pub(super) fn home(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn home(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = theme(window);
-        let pill = |id: &'static str, icon: &'static str, label: crate::i18n::LocalizedText| {
+        let pill = |id: &'static str,
+                    icon: &'static str,
+                    label: crate::i18n::LocalizedText,
+                    window: &mut Window,
+                    cx: &mut Context<Self>| {
             div()
                 .id(id)
                 .a11y_button(label.text)
@@ -144,6 +180,7 @@ impl WorkspaceView {
                 .text_sm()
                 .cursor_pointer()
                 .hover(|style| style.bg(colors.accent))
+                .keyboard_stop(id, false, window, cx)
                 .child(
                     gpui::svg()
                         .path(icon)
@@ -155,7 +192,7 @@ impl WorkspaceView {
         let meetings = crate::i18n::t_resolved("Meetings", cx);
         // The card has its own condition: setup's welcome note means the library is never empty.
         let body = if self.getting_started.is_none() && self.show_first_use(cx) {
-            self.first_use_home(&colors, cx)
+            self.first_use_home(&colors, window, cx)
         } else {
             div()
                 .w_full()
@@ -221,6 +258,8 @@ impl WorkspaceView {
                             "home-new-note",
                             "workspace/PlusIcon.svg",
                             crate::i18n::t_resolved("New note", cx),
+                            window,
+                            cx,
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.create(false, cx))),
                     )
@@ -230,6 +269,8 @@ impl WorkspaceView {
                             "home-invite",
                             "product/UserAdd01Icon.svg",
                             crate::i18n::t_resolved("Invite", cx),
+                            window,
+                            cx,
                         )
                         .on_click(cx.listener(|this, _, window, cx| this.open_invite(window, cx))),
                     ),
@@ -251,7 +292,12 @@ impl WorkspaceView {
 
     /// A compact welcome when there are no notes and no meetings to show yet. It teaches the
     /// first action and keeps the hosted path front and centre.
-    fn first_use_home(&self, colors: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn first_use_home(
+        &self,
+        colors: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let welcome = crate::i18n::t_resolved("Welcome to Takeaway", cx);
         let hosted = crate::i18n::t_resolved("Hosted transcription and notes", cx);
         let description = crate::i18n::t_resolved(
@@ -343,6 +389,7 @@ impl WorkspaceView {
                             .cursor_pointer()
                             .hover(|style| style.bg(colors.primary.opacity(0.9)))
                             .on_click(cx.listener(|this, _, _, cx| this.create(true, cx)))
+                            .keyboard_stop("home-start-recording", true, window, cx)
                             .child(
                                 gpui::svg()
                                     .path("product/AudioWaveformIcon.svg")
@@ -366,7 +413,7 @@ impl WorkspaceView {
     /// are none.
     pub(super) fn coming_up(
         &mut self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let colors = theme(window);
@@ -390,7 +437,12 @@ impl WorkspaceView {
         };
         let title = crate::i18n::t_resolved("Coming up", cx);
         let in_card = self.getting_started_meeting(cx);
+        // The first and last rows round to the card's inner corners, so a hover or the Tab
+        // key's fill never paints a square corner over the rounded border.
+        let inner = radius::LG - px(1.);
+        let total: usize = days.iter().map(|day| day.events.len()).sum();
         let mut rows = Vec::new();
+        let mut on_row = None;
         for day in &days {
             for (index, event) in day.events.iter().enumerate() {
                 let id = event.id.clone();
@@ -402,9 +454,11 @@ impl WorkspaceView {
                 let live = event.start <= now;
                 let open = id.clone();
                 let date = (index == 0).then(|| local_time(event.start, timezone));
+                let row_id = SharedString::from(format!("home-event-{id}"));
+                let focus = row_stop(&row_id, rows.len(), &mut on_row, window, cx);
                 rows.push(
                     div()
-                        .id(SharedString::from(format!("home-event-{id}")))
+                        .id(row_id.clone())
                         .a11y_button(title.clone())
                         .flex()
                         .items_center()
@@ -415,11 +469,15 @@ impl WorkspaceView {
                         .when(!rows.is_empty(), |row| {
                             row.border_t_1().border_color(colors.border)
                         })
+                        .when(rows.is_empty(), |row| row.rounded_t(inner))
+                        .when(rows.len() + 1 == total, |row| row.rounded_b(inner))
                         .cursor_pointer()
                         .hover(|style| style.bg(colors.accent))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.open_event(open.clone(), false, cx)
                         }))
+                        .track_focus(&focus)
+                        .keyboard_filled(row_id, &focus, false, window)
                         // The day shows once, on its first meeting.
                         .child(
                             div()
@@ -504,18 +562,7 @@ impl WorkspaceView {
                 );
             }
         }
-        // The first and last rows round to the card's inner corners, so a hover never paints a
-        // square corner over the rounded border.
-        let inner = radius::LG - px(1.);
-        let last = rows.len().saturating_sub(1);
-        let rows: Vec<_> = rows
-            .into_iter()
-            .enumerate()
-            .map(|(index, row)| {
-                row.when(index == 0, |row| row.rounded_t(inner))
-                    .when(index == last, |row| row.rounded_b(inner))
-            })
-            .collect();
+        let scroll = follow_stop(on_row, window, cx);
         Some(
             div()
                 .w_full()
@@ -553,6 +600,8 @@ impl WorkspaceView {
                                 // stay in view: three rows, hairlines included.
                                 .max_h(px(3. * ROW_HEIGHT))
                                 .overflow_y_scroll()
+                                .track_scroll(&scroll)
+                                .debug_selector(|| "home-coming-up".into())
                                 .flex()
                                 .flex_col()
                                 .children(rows),
@@ -562,7 +611,7 @@ impl WorkspaceView {
         )
     }
 
-    fn start_now_button(id: Arc<str>, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn start_now_button(id: Arc<str>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         Self::home_button(
             SharedString::from(format!("home-start-{id}")),
             crate::i18n::t_resolved("Start now", cx).text,
@@ -579,13 +628,14 @@ impl WorkspaceView {
         label: impl Into<SharedString>,
         primary: bool,
         action: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
-        window: &Window,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let colors = theme(window);
         let label = label.into();
+        let id = id.into();
         div()
-            .id(id)
+            .id(id.clone())
             .a11y_button(label.clone())
             .flex_none()
             .px_3()
@@ -610,6 +660,7 @@ impl WorkspaceView {
                 cx.stop_propagation();
                 action(this, window, cx)
             }))
+            .keyboard_stop(id, primary, window, cx)
             .child(label)
     }
 }

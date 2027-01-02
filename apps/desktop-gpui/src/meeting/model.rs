@@ -26,14 +26,16 @@ pub enum ModelFailure {
     TooLong,
     KeyRefused,
     Busy,
+    NoModel,
     Unreachable,
 }
 
 impl ModelFailure {
-    const ALL: [Self; 4] = [
+    const ALL: [Self; 5] = [
         Self::TooLong,
         Self::KeyRefused,
         Self::Busy,
+        Self::NoModel,
         Self::Unreachable,
     ];
 
@@ -43,6 +45,9 @@ impl ModelFailure {
             Self::TooLong => "This conversation is too long for the model. Start a new chat.",
             Self::KeyRefused => crate::chat::KEY_ERROR,
             Self::Busy => "The model is busy right now. Try again in a moment.",
+            Self::NoModel => {
+                "This model isn't available with your key. Choose another one in Settings."
+            }
             Self::Unreachable => "Couldn't reach the model. Check your connection and try again.",
         }
     }
@@ -53,6 +58,8 @@ impl ModelFailure {
             Self::TooLong => "Provider input exceeds context limit.",
             Self::KeyRefused => "Provider returned HTTP 401.",
             Self::Busy => "Provider returned HTTP 429.",
+            // The summary screen shows the error as it is, so it is the sentence itself.
+            Self::NoModel => self.sentence(),
             Self::Unreachable => "Provider connection failed.",
         })
     }
@@ -421,7 +428,9 @@ mod model_failure_tests {
         // The summary screen shows the error as it is: never chat's "Start a new chat".
         for kind in ModelFailure::ALL {
             let words = kind.error().to_string();
-            assert_ne!(words, kind.sentence());
+            if kind != ModelFailure::NoModel {
+                assert_ne!(words, kind.sentence());
+            }
             assert_eq!(ModelFailure::of(&words), Some(kind));
         }
         assert_eq!(

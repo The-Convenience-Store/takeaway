@@ -782,6 +782,9 @@ msgstr "Enter a valid folder name."
 msgid "Enter template title"
 msgstr "Enter template title"
 
+msgid "Key saved. Enter a new one to replace it."
+msgstr "Key saved. Enter a new one to replace it."
+
 msgid "Enter your API key"
 msgstr "Enter your API key"
 
@@ -1929,6 +1932,9 @@ msgstr "You're out of hours"
 msgid "Recording paused {range} (Mac was asleep)"
 msgstr "Recording paused {range} (Mac was asleep)"
 
+msgid "Recording paused {range} (computer was asleep)"
+msgstr "Recording paused {range} (computer was asleep)"
+
 msgid "Recording is paused. Resume when you're ready."
 msgstr "Recording is paused. Resume when you're ready."
 
@@ -1946,6 +1952,9 @@ msgstr "Hide events without a call link or other people, like travel and holiday
 
 msgid "Your Mac went to sleep. What was recorded is saved."
 msgstr "Your Mac went to sleep. What was recorded is saved."
+
+msgid "Your computer went to sleep. What was recorded is saved."
+msgstr "Your computer went to sleep. What was recorded is saved."
 
 msgid "Your account is ready."
 msgstr "Your account is ready."

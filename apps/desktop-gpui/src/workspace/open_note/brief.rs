@@ -25,6 +25,7 @@ use crate::{
         ai_view::AiViewServices,
         live::SessionMode,
         model::failure,
+        provider::first_json,
     },
     ui::theme::{Theme, radius},
     workspace::calendar::parse_instant,
@@ -750,13 +751,15 @@ Rules:
 - Do not write a recap and then a preview. Each topic appears once.
 - Do not restate the calendar title, time, location, or attendee list.
 - Every name and fact must come from the notes. If it is not there, omit it.
+- The user message gives today's date. Never write of an older meeting's date as today or as coming. When a date matters, give the date of the meeting the fact comes from.
+- Say something is still open only if the newest meeting note that mentions it says so. Do not guess what happened since.
 {rule}",
         rule = takeaway_template_app::MEETING_TEXT_RULE.trim()
     )
 }
 
 /// The brief's user prompt: the upcoming meeting and the facts of recent ones.
-fn user_prompt(event: &BriefEvent, notes: &[&PastNote]) -> String {
+fn user_prompt(event: &BriefEvent, notes: &[&PastNote], today: &str) -> String {
     let title = match event.title.trim() {
         "" => "Untitled",
         title => title,
@@ -768,6 +771,8 @@ fn user_prompt(event: &BriefEvent, notes: &[&PastNote]) -> String {
         .join(" – ");
     let mut prompt = format!(
         "Write a new brief from these notes only. Cover at most three threads. Do not write a recap list and a separate upcoming list. Use the upcoming meeting only to know who and what this is — do not dump those fields into the brief.
+
+Today's date: {today}
 
 # Upcoming meeting
 
@@ -965,7 +970,7 @@ fn partial_json(text: &str) -> Option<Value> {
         for open in stack.iter().rev() {
             repaired.push(if *open == '{' { '}' } else { ']' });
         }
-        if let Ok(value) = serde_json::from_str(&repaired) {
+        if let Some(value) = first_json(&repaired) {
             return Some(value);
         }
         text = &text[..cut.filter(|cut| *cut < text.len())?];
@@ -984,7 +989,7 @@ fn streamed_brief(text: &str) -> String {
 /// The finished brief: the object when it matches the schema, else the fallback that
 /// keeps a Markdown reply with exactly three bullets.
 fn final_brief(text: &str) -> Option<String> {
-    let valid = serde_json::from_str::<Value>(text).ok().filter(|brief| {
+    let valid = first_json(text).filter(|brief| {
         brief["opener"].is_string()
             && brief["bullets"].as_array().is_some_and(|bullets| {
                 (1..=MAX_BRIEF_BULLETS).contains(&bullets.len())
@@ -1027,7 +1032,7 @@ pub(super) async fn generate(
             "meeting_brief",
             session,
             system_prompt(&language),
-            user_prompt(event, notes),
+            user_prompt(event, notes, &Local::now().format("%b %-d, %Y").to_string()),
             Some(Structured {
                 schema: schema(),
                 max_tokens: BRIEF_MAX_OUTPUT_TOKENS,
@@ -1453,36 +1458,12 @@ fn brief_editor(editor: &Entity<EditorPane>, generating: bool, cx: &mut gpui::Ap
 }
 
 #[cfg(test)]
+#[path = "brief/replies.rs"]
+mod replies;
+
+#[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_brief_prompt_carries_the_meeting_text_rule() {
-        let rule = takeaway_template_app::MEETING_TEXT_RULE.trim();
-        assert!(super::system_prompt("English").ends_with(rule));
-    }
-
-    #[test]
-    fn streamed_json_reads_as_a_growing_brief_and_markdown_replies_need_three_bullets() {
-        let reply = r#"{"opener": "Confirm the **pricing** decision", "bullets": ["- Ana owns the SKU list", "Legal review is open", "Listen for budget"]}"#;
-        let shown: Vec<String> = (1..=reply.len())
-            .filter(|end| reply.is_char_boundary(*end))
-            .map(|end| streamed_brief(&reply[..end]))
-            .collect();
-        assert!(shown.contains(&"**Confirm the pri**".to_owned()));
-        assert!(
-            shown.contains(
-                &"**Confirm the pricing decision**\n\n- Ana owns the SKU list".to_owned()
-            )
-        );
-        let brief = "**Confirm the pricing decision**\n\n- Ana owns the SKU list\n- Legal review is open\n- Listen for budget";
-        assert_eq!(shown.last().unwrap(), brief);
-        assert_eq!(final_brief(reply).unwrap(), brief);
-        // The fallback keeps a Markdown reply only with exactly three bullets.
-        let markdown = "## Recap:\nConfirm the pricing decision\n- Ana owns the SKU list\n- Legal review is open\n- Listen for budget";
-        assert_eq!(final_brief(markdown).unwrap(), brief);
-        assert_eq!(final_brief("Confirm pricing\n- One\n- Two"), None);
-    }
 
     /// What the brief asked: its prompt, whether structured, and the feature it named.
     type Asked = Arc<std::sync::Mutex<Option<(String, bool, &'static str)>>>;

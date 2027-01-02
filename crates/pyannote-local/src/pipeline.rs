@@ -719,8 +719,8 @@ mod tests {
             .unwrap();
 
         assert!(!diarization.segments.is_empty());
-        assert!(diarization.speaker_count() >= 1);
-        assert!(diarization.speaker_count() <= 3);
+        // Two voices with no count given: local transcription relies on this.
+        assert_eq!(diarization.speaker_count(), 2);
         for pair in diarization.segments.windows(2) {
             assert!(pair[0].start <= pair[1].start);
         }

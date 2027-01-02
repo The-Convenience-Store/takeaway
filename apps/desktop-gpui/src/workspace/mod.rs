@@ -16,6 +16,8 @@ mod getting_started;
 pub(crate) mod home;
 mod icon_picker;
 mod invite;
+#[cfg(test)]
+mod keyboard_tests;
 mod layout;
 pub(crate) mod leftovers;
 mod library;

@@ -324,6 +324,19 @@ impl MeetingAutomation {
             platform.start(Arc::new(move |signal| {
                 let _ = send.unbounded_send(signal);
             }));
+            // Handled inside the callback: Windows pauses the app right after it.
+            #[cfg(target_os = "windows")]
+            for asleep in [true, false] {
+                let this = cx.weak_entity();
+                let report = move |cx: &mut App| {
+                    let _ = this.update(cx, |this, cx| this.signal(Signal::Sleep(asleep), cx));
+                };
+                subscriptions.push(if asleep {
+                    cx.on_system_sleep(report)
+                } else {
+                    cx.on_system_wake(report)
+                });
+            }
             tasks.push(cx.spawn(async move |this, cx| {
                 while let Some(signal) = signals.next().await {
                     if this.update(cx, |this, cx| this.signal(signal, cx)).is_err() {

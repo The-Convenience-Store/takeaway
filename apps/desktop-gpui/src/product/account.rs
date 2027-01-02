@@ -110,6 +110,8 @@ pub fn open_checkout(cx: &mut App) {
 /// Opens checkout like [`open_checkout`], handing a failure to `on_error` for a page that shows it.
 /// A canceled plan still running opens the billing portal instead, from every entry point.
 pub fn open_checkout_then(cx: &mut App, on_error: impl FnOnce(String, &mut App) + 'static) {
+    #[cfg(test)]
+    CHECKOUT_ASKS.with(|asks| asks.set(asks.get() + 1));
     if let Some(account) = cx
         .try_global::<crate::application_services::PlatformAccount>()
         .cloned()
@@ -135,6 +137,12 @@ pub fn open_checkout_then(cx: &mut App, on_error: impl FnOnce(String, &mut App) 
             on_error,
         );
     }
+}
+
+// How often a page asked for checkout, before the guard against a second open.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static CHECKOUT_ASKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// What the plan cards say after coming back from a billing page with the plan unchanged.

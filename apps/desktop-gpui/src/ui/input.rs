@@ -406,7 +406,7 @@ pub struct TextInput {
     pub buffer: TextBuffer,
     focus: FocusHandle,
     layout: Option<(Bounds<Pixels>, ShapedLine)>,
-    placeholder: String,
+    pub(crate) placeholder: String,
     /// The accessible name (`aria-label`); without it a screen reader reads the
     /// placeholder.
     label: Option<SharedString>,

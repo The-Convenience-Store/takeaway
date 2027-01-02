@@ -637,7 +637,8 @@ impl ActionItemsView {
                     open.text,
                     false,
                     !session_id.is_empty(),
-                    self.detail_focus.open.is_focused(window),
+                    &self.detail_focus.open,
+                    window,
                     colors,
                 )
                 .when(!session_id.is_empty(), |button| {
@@ -657,7 +658,8 @@ impl ActionItemsView {
                         send,
                         false,
                         can_send,
-                        self.detail_focus.reminders.is_focused(window),
+                        &self.detail_focus.reminders,
+                        window,
                         colors,
                     )
                     .when(can_send, |button| {
@@ -671,17 +673,70 @@ impl ActionItemsView {
             })
     }
 
+    /// Return and Space on an assignee pill, with the Tab key's fill.
+    fn assignee_press(
+        pill: gpui::Stateful<gpui::Div>,
+        focus: &FocusHandle,
+        id: String,
+        value: String,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let fill_id = SharedString::from(format!("action-item-assignee-{id}-{value}"));
+        pill.a11y_keyboard_activate(focus, cx, move |this, _, cx| {
+            if !this.saving {
+                this.assign(id.clone(), value.clone(), cx);
+            }
+        })
+        .keyboard_filled(fill_id, focus, false, window)
+    }
+
+    fn retry_button(
+        &self,
+        retry: crate::i18n::LocalizedText,
+        colors: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id("action-items-retry")
+            .a11y_button(retry.text)
+            .a11y_language(retry.locale)
+            .h(px(34.))
+            .px_4()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(radius::CONTROL)
+            .border_1()
+            .border_color(colors.primary.opacity(0.))
+            .bg(colors.primary)
+            .text_xs()
+            .line_height(px(16.))
+            .font_weight(crate::ui::theme::MEDIUM)
+            .text_color(colors.primary_foreground)
+            .cursor_pointer()
+            .hover(|style| style.bg(colors.primary_hover))
+            .a11y_keyboard_activate(&self.retry_focus, cx, |this, window, cx| {
+                this.load(cx);
+                this.focus.focus(window, cx);
+            })
+            .keyboard_filled("action-items-retry", &self.retry_focus, true, window)
+            .child(retry.text)
+    }
+
     fn action_button(
         id: SharedString,
         label: impl Into<SharedString>,
         primary: bool,
         enabled: bool,
-        focused: bool,
+        focus: &FocusHandle,
+        window: &Window,
         colors: &Theme,
     ) -> gpui::Stateful<gpui::Div> {
         let label = label.into();
         div()
-            .id(id)
+            .id(id.clone())
             .a11y_button(label.clone())
             .a11y_disabled(!enabled)
             .h(px(28.))
@@ -691,9 +746,7 @@ impl ActionItemsView {
             .justify_center()
             .rounded(radius::CONTROL)
             .border_1()
-            .border_color(if focused {
-                colors.ring
-            } else if primary {
+            .border_color(if primary {
                 colors.primary.opacity(0.)
             } else {
                 colors.border
@@ -719,6 +772,7 @@ impl ActionItemsView {
                         button.hover(|style| style.bg(colors.accent))
                     })
             })
+            .keyboard_filled(id, focus, primary, window)
             .child(label)
     }
 
@@ -846,24 +900,26 @@ impl ActionItemsView {
         let filter_button = |filter: Filter, index: usize, cx: &mut Context<Self>| {
             let label = crate::i18n::t_resolved(filter.label(), cx);
             let selected = self.filter == filter;
-            let focused = self.filter_focus[index].is_focused(window);
             let count = count_for(filter);
+            let filled = crate::ui::a11y::keyboard_fill_shows(&self.filter_focus[index], window);
+            let words = if selected {
+                colors.foreground
+            } else {
+                crate::ui::a11y::words_on_fill(colors.muted_foreground, filled, colors)
+            };
+            let element_id = SharedString::from(format!(
+                "action-items-filter-{}",
+                filter.label().to_lowercase()
+            ));
             div()
-                .id(SharedString::from(format!(
-                    "action-items-filter-{}",
-                    filter.label().to_lowercase()
-                )))
+                .id(element_id.clone())
                 .a11y_pressed(label.text, selected)
                 .a11y_language(label.locale)
                 .h(px(28.))
                 .px_3()
                 .rounded(radius::CONTROL)
                 .border_1()
-                .border_color(if focused {
-                    colors.ring
-                } else {
-                    colors.background.opacity(0.)
-                })
+                .border_color(colors.background.opacity(0.))
                 .flex()
                 .items_center()
                 .gap_1()
@@ -876,7 +932,7 @@ impl ActionItemsView {
                 })
                 .when(!selected, |button| {
                     button
-                        .text_color(colors.muted_foreground)
+                        .text_color(words)
                         .hover(|style| style.bg(colors.accent))
                 })
                 .a11y_keyboard_activate(&self.filter_focus[index], cx, move |this, _, cx| {
@@ -884,6 +940,7 @@ impl ActionItemsView {
                     this.completion_id = None;
                     cx.notify();
                 })
+                .keyboard_filled(element_id, &self.filter_focus[index], false, window)
                 .child(label.text)
                 .child(
                     div()
@@ -891,11 +948,7 @@ impl ActionItemsView {
                         .line_height(px(16.))
                         .font_weight(crate::ui::theme::MEDIUM)
                         .font_features(crate::ui::theme::tabular_figures())
-                        .text_color(if selected {
-                            colors.foreground
-                        } else {
-                            colors.muted_foreground
-                        })
+                        .text_color(words)
                         .child(SharedString::from(count.to_string())),
                 )
         };
@@ -953,12 +1006,11 @@ impl ActionItemsView {
         let selected = self.selected.as_deref() == Some(item.id.as_str());
         let done = item.done();
         let focus = self.row_focus.get(&item.id).cloned();
-        let toggle_focused = focus
+        let filled = focus
             .as_ref()
-            .is_some_and(|focus| focus.toggle.is_focused(window));
-        let open_focused = focus
-            .as_ref()
-            .is_some_and(|focus| focus.open.is_focused(window));
+            .is_some_and(|focus| crate::ui::a11y::keyboard_fill_shows(&focus.open, window));
+        let grey = crate::ui::a11y::words_on_fill(colors.muted_foreground, filled, colors);
+        let green = crate::ui::a11y::words_on_fill(colors.success, filled, colors);
         let label = crate::i18n::t_resolved(
             if done {
                 "Mark as not done"
@@ -994,9 +1046,7 @@ impl ActionItemsView {
             .py_2()
             .rounded(radius::LG)
             .border_1()
-            .border_color(if toggle_focused || open_focused {
-                colors.ring
-            } else if selected {
+            .border_color(if selected {
                 colors.primary.opacity(0.45)
             } else {
                 colors.border.opacity(0.65)
@@ -1019,20 +1069,25 @@ impl ActionItemsView {
                     .rounded(radius::CONTROL)
                     .cursor_pointer()
                     .when_some(toggle_focus, |box_, focus| {
+                        let fill_id = SharedString::from(format!("action-item-toggle-{toggle_id}"));
                         box_.a11y_keyboard_activate(&focus.toggle, cx, move |this, _, cx| {
                             if !this.saving {
                                 this.toggle_done(toggle_id.clone(), !done, cx);
                             }
                         })
+                        .keyboard_filled(
+                            fill_id,
+                            &focus.toggle,
+                            false,
+                            window,
+                        )
                     })
                     .child(
                         div()
                             .size(px(18.))
                             .rounded(px(4.))
                             .border_1()
-                            .border_color(if toggle_focused {
-                                colors.ring
-                            } else if done {
+                            .border_color(if done {
                                 colors.primary.opacity(0.)
                             } else {
                                 colors.input
@@ -1065,10 +1120,18 @@ impl ActionItemsView {
                     .flex_col()
                     .gap(px(1.))
                     .cursor_pointer()
+                    .rounded(radius::CONTROL)
                     .when_some(open_focus, |view, focus| {
+                        let fill_id = SharedString::from(format!("action-item-open-{id}"));
                         view.a11y_keyboard_activate(&focus.open, cx, move |this, _, cx| {
                             this.select(id.clone(), cx)
                         })
+                        .keyboard_filled(
+                            fill_id,
+                            &focus.open,
+                            false,
+                            window,
+                        )
                     })
                     .child(
                         div()
@@ -1083,11 +1146,7 @@ impl ActionItemsView {
                                     .text_sm()
                                     .line_height(px(20.))
                                     .font_weight(crate::ui::theme::MEDIUM)
-                                    .text_color(if done {
-                                        colors.muted_foreground
-                                    } else {
-                                        colors.foreground
-                                    })
+                                    .text_color(if done { grey } else { colors.foreground })
                                     .when(done, |text| text.line_through())
                                     .child(if item.text.trim().is_empty() {
                                         SharedString::from(crate::i18n::t(
@@ -1109,7 +1168,7 @@ impl ActionItemsView {
                                         .text_size(px(11.))
                                         .line_height(px(16.))
                                         .font_weight(crate::ui::theme::MEDIUM)
-                                        .text_color(colors.success)
+                                        .text_color(green)
                                         .a11y_language(done_label.locale)
                                         .child(done_label.text),
                                     just_completed,
@@ -1121,7 +1180,7 @@ impl ActionItemsView {
                         div()
                             .text_xs()
                             .line_height(px(16.))
-                            .text_color(colors.muted_foreground)
+                            .text_color(grey)
                             .child(SharedString::from(meta)),
                     ),
             )
@@ -1157,7 +1216,6 @@ impl ActionItemsView {
                 .assignee_focus
                 .get(&(item.id.clone(), option.id.clone()))
                 .cloned();
-            let focused = focus.as_ref().is_some_and(|focus| focus.is_focused(window));
             div()
                 .id(SharedString::from(format!(
                     "action-item-assignee-{}-{}",
@@ -1169,9 +1227,7 @@ impl ActionItemsView {
                 .py_1()
                 .rounded(radius::CONTROL)
                 .border_1()
-                .border_color(if focused {
-                    colors.ring
-                } else if selected {
+                .border_color(if selected {
                     colors.primary
                 } else {
                     colors.border
@@ -1182,11 +1238,7 @@ impl ActionItemsView {
                 .cursor_pointer()
                 .hover(|style| style.bg(colors.accent))
                 .when_some(focus, |pill, focus| {
-                    pill.a11y_keyboard_activate(&focus, cx, move |this, _, cx| {
-                        if !this.saving {
-                            this.assign(id.clone(), value.clone(), cx);
-                        }
-                    })
+                    Self::assignee_press(pill, &focus, id, value, window, cx)
                 })
                 .child(SharedString::from(option.name))
         };
@@ -1258,7 +1310,8 @@ impl ActionItemsView {
                             save.text,
                             true,
                             !self.saving,
-                            self.detail_focus.save.is_focused(window),
+                            &self.detail_focus.save,
+                            window,
                             colors,
                         )
                         .when(!self.saving, |button| {
@@ -1279,7 +1332,8 @@ impl ActionItemsView {
                             toggle.text,
                             false,
                             !self.saving,
-                            self.detail_focus.toggle.is_focused(window),
+                            &self.detail_focus.toggle,
+                            window,
                             colors,
                         )
                         .when(!self.saving, |button| {
@@ -1456,40 +1510,7 @@ impl Render for ActionItemsView {
                                         .child(body.text),
                                 ),
                         )
-                        .child(
-                            div()
-                                .id("action-items-retry")
-                                .a11y_button(retry.text)
-                                .a11y_language(retry.locale)
-                                .h(px(34.))
-                                .px_4()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(radius::CONTROL)
-                                .border_1()
-                                .border_color(if self.retry_focus.is_focused(window) {
-                                    colors.ring
-                                } else {
-                                    colors.primary.opacity(0.)
-                                })
-                                .bg(colors.primary)
-                                .text_xs()
-                                .line_height(px(16.))
-                                .font_weight(crate::ui::theme::MEDIUM)
-                                .text_color(colors.primary_foreground)
-                                .cursor_pointer()
-                                .hover(|style| style.bg(colors.primary_hover))
-                                .a11y_keyboard_activate(
-                                    &self.retry_focus,
-                                    cx,
-                                    |this, window, cx| {
-                                        this.load(cx);
-                                        this.focus.focus(window, cx);
-                                    },
-                                )
-                                .child(retry.text),
-                        ),
+                        .child(self.retry_button(retry, &colors, window, cx)),
                 )
                 .into_any_element()
         } else if visible.is_empty() {

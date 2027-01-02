@@ -104,6 +104,8 @@ fn chrome_button(
     icon_size: f32,
     active: bool,
     colors: Theme,
+    window: &mut Window,
+    cx: &mut gpui::App,
 ) -> gpui::Stateful<gpui::Div> {
     let color = if active {
         colors.foreground
@@ -121,6 +123,7 @@ fn chrome_button(
         .justify_center()
         .cursor_pointer()
         .hover(|style| style.bg(colors.accent))
+        .keyboard_stop(id, false, window, cx)
         .child(
             svg()
                 .path(icon)
@@ -269,7 +272,11 @@ pub(crate) fn upgrade_card_shown(cx: &gpui::App) -> bool {
 
 use crate::product::account::PlanNotice;
 
-fn upgrade_card(colors: Theme, cx: &mut Context<WorkspaceView>) -> Option<gpui::Div> {
+fn upgrade_card(
+    colors: Theme,
+    window: &mut Window,
+    cx: &mut Context<WorkspaceView>,
+) -> Option<gpui::Div> {
     let account = crate::product::account::current(cx);
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -342,6 +349,7 @@ fn upgrade_card(colors: Theme, cx: &mut Context<WorkspaceView>) -> Option<gpui::
                         .text_sm()
                         .font_weight(crate::ui::theme::MEDIUM)
                         .gap_2()
+                        .keyboard_stop("sidebar-upgrade", true, window, cx)
                         .when(opening, |button| {
                             button.opacity(0.85).child(crate::chat::spinner(
                                 "sidebar-upgrade-spinner",
@@ -375,9 +383,16 @@ fn nav_route(section: &str) -> Route {
     }
 }
 
-fn nav_row(id: String, icon: &'static str, colors: Theme) -> gpui::Stateful<gpui::Div> {
+fn nav_row(
+    id: String,
+    icon: &'static str,
+    colors: Theme,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) -> gpui::Stateful<gpui::Div> {
+    let id = gpui::ElementId::Name(id.into());
     div()
-        .id(gpui::ElementId::Name(id.into()))
+        .id(id.clone())
         .h(px(30.))
         .mx_1()
         .px_2()
@@ -390,6 +405,7 @@ fn nav_row(id: String, icon: &'static str, colors: Theme) -> gpui::Stateful<gpui
         .text_color(colors.foreground)
         .cursor_pointer()
         .hover(|style| style.bg(colors.accent))
+        .keyboard_stop(id, false, window, cx)
         .child(
             svg()
                 .path(icon)
@@ -404,6 +420,7 @@ impl WorkspaceView {
         &self,
         rows: &[(&'static str, &'static str, &'static str)],
         colors: Theme,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         div()
@@ -413,7 +430,7 @@ impl WorkspaceView {
             .py_1()
             .children(rows.iter().map(|&(section, label, icon)| {
                 let label = crate::i18n::t_resolved(label, cx);
-                nav_row(format!("sidebar-nav-{section}"), icon, colors)
+                nav_row(format!("sidebar-nav-{section}"), icon, colors, window, cx)
                     .a11y_button(label.text)
                     .a11y_language(label.locale)
                     .child(label.text)
@@ -423,25 +440,26 @@ impl WorkspaceView {
             }))
     }
 
-    pub(super) fn sidebar_nav(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
-        self.nav_rows(&NAV, theme(window), cx)
+    pub(super) fn sidebar_nav(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        let colors = theme(window);
+        self.nav_rows(&NAV, colors, window, cx)
     }
 
-    pub(super) fn sidebar_footer(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+    pub(super) fn sidebar_footer(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let colors = theme(window);
         div()
             .flex()
             .flex_col()
             .flex_shrink_0()
-            .children(upgrade_card(colors, cx))
+            .children(upgrade_card(colors, window, cx))
             .child(
-                self.nav_rows(&FOOTER, colors, cx)
+                self.nav_rows(&FOOTER, colors, window, cx)
                     .border_t_1()
                     .border_color(colors.border),
             )
     }
 
-    pub(super) fn sidebar_header(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+    pub(super) fn sidebar_header(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let colors = theme(window);
         let hide_sidebar = crate::i18n::t_resolved("Hide sidebar", cx);
         let search = crate::i18n::t_resolved("Search", cx);
@@ -472,24 +490,40 @@ impl WorkspaceView {
                             16.,
                             false,
                             colors,
+                            window,
+                            cx,
                         )
                         .a11y_button(hide_sidebar.text)
                         .a11y_language(hide_sidebar.locale)
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
                     )
                     .child(
-                        chrome_button("open-picker", "Search01Icon.svg", 15., false, colors)
-                            .a11y_button(search.text)
-                            .a11y_language(search.locale)
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.show_picker(window, cx)),
-                            ),
+                        chrome_button(
+                            "open-picker",
+                            "Search01Icon.svg",
+                            15.,
+                            false,
+                            colors,
+                            window,
+                            cx,
+                        )
+                        .a11y_button(search.text)
+                        .a11y_language(search.locale)
+                        .on_click(cx.listener(|this, _, window, cx| this.show_picker(window, cx))),
                     )
                     .child(
-                        chrome_button("new-note", "NoteEditIcon.svg", 15., false, colors)
-                            .a11y_button(new_note_label)
-                            .a11y_language(new_note.locale)
-                            .on_click(cx.listener(|this, _, _, cx| this.create(false, cx))),
+                        chrome_button(
+                            "new-note",
+                            "NoteEditIcon.svg",
+                            15.,
+                            false,
+                            colors,
+                            window,
+                            cx,
+                        )
+                        .a11y_button(new_note_label)
+                        .a11y_language(new_note.locale)
+                        .on_click(cx.listener(|this, _, _, cx| this.create(false, cx))),
                     ),
             )
     }
@@ -497,7 +531,7 @@ impl WorkspaceView {
     /// The sort and filter control of Home's meetings list, with its menu.
     pub(super) fn sort_button(
         &self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let colors = theme(window);
@@ -514,6 +548,8 @@ impl WorkspaceView {
             15.,
             filtered,
             colors,
+            window,
+            cx,
         )
         .a11y_button(sort_notes.text)
         .a11y_language(sort_notes.locale)
@@ -705,7 +741,7 @@ impl WorkspaceView {
     /// The sidebar toggle shown over the main surface while the sidebar is collapsed.
     pub(super) fn collapsed_sidebar_chrome(
         &self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let colors = theme(window);
@@ -723,6 +759,8 @@ impl WorkspaceView {
                     16.,
                     false,
                     colors,
+                    window,
+                    cx,
                 )
                 .a11y_button(show_sidebar.text)
                 .a11y_language(show_sidebar.locale)

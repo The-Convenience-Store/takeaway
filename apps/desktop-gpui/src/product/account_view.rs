@@ -1650,6 +1650,59 @@ mod tests {
 
     use super::amount;
 
+    /// Nothing holds the second-open guard here, as when the first checkout is back before the
+    /// key goes up, so a second ask would be a second checkout.
+    #[gpui::test]
+    fn one_return_or_space_on_billing_asks_for_one_checkout(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        cx.update(crate::ui::theme::UiFonts::init);
+        cx.update(|cx| {
+            account::set(
+                account::Account {
+                    user: Some(account::User {
+                        id: "user".into(),
+                        email: None,
+                        created_at: None,
+                    }),
+                    claims: Some(account::Claims::default()),
+                    stored_sign_in: true,
+                },
+                cx,
+            )
+        });
+        let context = crate::contracts::LaneContext {
+            runtime: runtime.clone(),
+        };
+        let (pane, cx) = cx.add_window_view(|window, cx| {
+            crate::product::ProductPane::new(
+                context,
+                crate::contracts::ProductRoute::Billing,
+                window,
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        let button = pane.read_with(cx, |pane, _| pane.account_focus.checkout.clone());
+        cx.update(|window, cx| button.focus(window, cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let asks = || account::CHECKOUT_ASKS.with(|asks| asks.get());
+        for key in ["enter", "space"] {
+            let before = asks();
+            cx.simulate_keystrokes(key);
+            assert_eq!(asks(), before, "{key} held down asks for nothing");
+            let keystroke = gpui::Keystroke::parse(key).unwrap();
+            cx.simulate_event(gpui::KeyUpEvent { keystroke });
+            assert_eq!(asks(), before + 1, "{key} asks once");
+        }
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
     #[gpui::test]
     fn delete_account_starts_a_new_usage_id(cx: &mut gpui::TestAppContext) {
         let calls = || crate::telemetry::CLEAR_PLAN_CALLS.with(|calls| calls.get());

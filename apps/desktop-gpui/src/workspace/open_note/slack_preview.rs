@@ -465,7 +465,12 @@ mod tests {
         view.read_with(cx, |view, cx| assert_eq!(view.message(cx), "Ship it"));
         cx.run_until_parked();
         // Notes, Cancel, Send and round again; Space unticks the notes.
-        cx.simulate_keystrokes("tab tab tab tab space");
-        view.read_with(cx, |view, _| assert!(!view.include_notes));
+        cx.simulate_keystrokes("tab tab tab tab");
+        crate::ui::a11y::press_and_release(cx, "space");
+        view.read_with(cx, |view, _| {
+            assert!(!view.include_notes, "it stays unticked")
+        });
+        crate::ui::a11y::press_and_release(cx, "enter");
+        view.read_with(cx, |view, _| assert!(view.include_notes));
     }
 }

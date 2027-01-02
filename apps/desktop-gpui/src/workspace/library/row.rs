@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use chrono::{Datelike, Utc};
 use desktop_runtime::SessionId;
-use gpui::{Context, div, prelude::*, px, svg};
+use gpui::{Context, Window, div, prelude::*, px, svg};
 
 use super::{LibraryView, NOTE_ROW_HEIGHT, NoteMenu, OpenNote, folder_label};
 use crate::meeting::live::{LiveState, SessionMode};
@@ -219,10 +219,18 @@ impl LibraryView {
         entry: &RowEntry,
         look: &RowLook,
         colors: Theme,
+        window: &Window,
         cx: &Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let (live, selected, cursor, secondary) =
             (look.live, look.selected, look.cursor, look.secondary);
+        // The Tab key's fill is on the keyboard's row, over whatever look the row already has.
+        let filled = cursor && crate::ui::a11y::keyboard_fill_shows(&self.focus, window);
+        let secondary = if live {
+            secondary
+        } else {
+            crate::ui::a11y::words_on_fill(secondary, filled, &colors)
+        };
         div()
             .id(entry.id.clone())
             .a11y_row(look.label.clone(), selected)
@@ -247,7 +255,7 @@ impl LibraryView {
             })
             .when(selected, |view| view.bg(colors.accent))
             // The keyboard's row, highlighted without opening it.
-            .when(cursor && !selected && !live, |view| {
+            .when(cursor && !filled && !selected && !live, |view| {
                 view.bg(colors.accent.opacity(0.5))
             })
             .when(live, |view| {
@@ -255,9 +263,10 @@ impl LibraryView {
                     .text_color(colors.foreground)
                     .hover(|style| style.bg(colors.destructive.opacity(0.12)))
             })
-            .when(entry.muted && !live && entry.upcoming.is_none(), |view| {
-                view.opacity(0.65)
-            })
+            .when(
+                entry.muted && !filled && !live && entry.upcoming.is_none(),
+                |view| view.opacity(0.65),
+            )
             .when_some(entry.session.clone(), |view, session| {
                 view.on_mouse_down(
                     gpui::MouseButton::Right,
@@ -350,6 +359,9 @@ impl LibraryView {
                     cx.notify();
                 }
             }))
+            .when(filled, |view| {
+                view.keyboard_filled(entry.id.clone(), &self.focus, false, window)
+            })
             .child(match &look.lead {
                 Some(name) => contacts::facehash(name, 32., &colors).into_any_element(),
                 None => div()
@@ -368,7 +380,7 @@ impl LibraryView {
                     )
                     .into_any_element(),
             })
-            .child(row_text(entry, look, cx))
+            .child(row_text(entry, look, secondary, cx))
             .when(!entry.time.is_empty(), |view| {
                 view.child(
                     home::time_text(&entry.time, secondary)
@@ -381,8 +393,7 @@ impl LibraryView {
 }
 
 /// The row's middle column: folder, title, attendees and tags.
-fn row_text(entry: &RowEntry, look: &RowLook, cx: &gpui::App) -> gpui::Div {
-    let secondary = look.secondary;
+fn row_text(entry: &RowEntry, look: &RowLook, secondary: gpui::Hsla, cx: &gpui::App) -> gpui::Div {
     div()
         .flex_1()
         .min_w_0()

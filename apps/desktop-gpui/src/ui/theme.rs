@@ -280,7 +280,23 @@ pub(crate) mod tests {
         ] {
             // The today badge: Ink text on a 14% Ink tint over the page.
             let today = over(t.primary.opacity(0.14), t.background);
+            // The Tab key's soft fill, on the page and on a card, and on an Ink button.
+            let fill = crate::ui::a11y::keyboard_fill(&t, false);
+            let on_ink = over(crate::ui::a11y::keyboard_fill(&t, true), t.primary);
             let text = [
+                ("foreground/fill", t.foreground, over(fill, t.background)),
+                // No grey on the page here: it is 4.22 to 1 in light, so grey words on the page
+                // take the text colour while the fill is on.
+                (
+                    "muted-foreground/fill on a card",
+                    t.muted_foreground,
+                    over(fill, t.card),
+                ),
+                (
+                    "primary-foreground/fill on Ink",
+                    t.primary_foreground,
+                    on_ink,
+                ),
                 ("foreground/background", t.foreground, t.background),
                 ("card-foreground/card", t.card_foreground, t.card),
                 (

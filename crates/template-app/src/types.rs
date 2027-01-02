@@ -29,6 +29,7 @@ common_derives! {
         pub started_at: Option<String>,
         pub ended_at: Option<String>,
         pub event: Option<Event>,
+        pub recorded_on: Option<String>,
     }
 }
 
@@ -137,6 +138,7 @@ mod tests {
                 started_at: Some("2025-01-01 10:00".to_string()),
                 ended_at: Some("2025-01-01 11:00".to_string()),
                 event: Some(Event { name: "Calendar Event".to_string() }),
+                recorded_on: None,
             }),
         },
         @"
@@ -154,6 +156,7 @@ mod tests {
                 started_at: None,
                 ended_at: None,
                 event: None,
+                recorded_on: None,
             }),
         },
         @"
@@ -191,9 +194,28 @@ mod tests {
 
     Participants:
     - Alice (CEO)
-      - Bob
+    - Bob
     "
     );
+
+    #[test]
+    fn test_macro_participants_list_keeps_each_name_on_its_own_line() {
+        let rendered = TestParticipantsList {
+            participants: vec![
+                Participant {
+                    name: "Arjun".to_string(),
+                    job_title: None,
+                },
+                Participant {
+                    name: "Farida".to_string(),
+                    job_title: Some("Buyer".to_string()),
+                },
+            ],
+        }
+        .render()
+        .unwrap();
+        assert_eq!(rendered.trim(), "Participants:\n- Arjun\n- Farida (Buyer)");
+    }
 
     #[derive(Template)]
     #[template(

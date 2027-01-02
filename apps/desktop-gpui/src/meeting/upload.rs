@@ -217,7 +217,7 @@ pub(super) async fn upload_params(
     let (_, participants, mut keywords) = services.session_hints(session.clone()).await?;
     keywords.splice(0..0, request.keywords());
     normalize_keywords(&mut keywords);
-    let speakers = participants.iter().collect::<HashSet<_>>().len() as u32;
+    let guests = participants.iter().collect::<HashSet<_>>().len();
     let provider = target.provider.to_string();
     let model = target.model.clone();
     let params = BatchParams {
@@ -232,8 +232,8 @@ pub(super) async fn upload_params(
         api_key: target.api_key,
         languages: request.languages(),
         keywords,
-        num_speakers: (speakers > 1).then_some(speakers),
-        min_speakers: None,
+        num_speakers: None,
+        min_speakers: (guests >= 2).then_some(2),
         max_speakers: None,
         known_speakers: Vec::new(),
         trim_pauses: services.has_recording_gaps(session.clone()).await,

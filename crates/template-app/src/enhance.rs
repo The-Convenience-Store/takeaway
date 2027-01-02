@@ -145,6 +145,98 @@ mod tests {
     }
 
     #[test]
+    fn test_default_format_writes_said_days_and_does_not_guess_pronouns() {
+        let rendered = render_enhance_system(&EnhanceSystem {
+            language: Some("en".to_string()),
+            format_override: String::new(),
+        })
+        .unwrap();
+
+        assert!(rendered.contains("Write a task's day as it was said."));
+        assert!(rendered.contains("Refer to a person by name or as \"they\"."));
+    }
+
+    #[test]
+    fn test_enhance_user_renders_recorded_on_with_and_without_event_or_title() {
+        let render =
+            |title: Option<&str>, event: Option<crate::Event>, recorded_on: Option<&str>| {
+                crate::render(crate::Template::EnhanceUser(Box::new(EnhanceUser {
+                    session: Session {
+                        title: title.map(str::to_owned),
+                        started_at: None,
+                        ended_at: None,
+                        event,
+                        recorded_on: recorded_on.map(str::to_owned),
+                    },
+                    participants: Vec::new(),
+                    template: None,
+                    transcripts: Vec::new(),
+                    pre_meeting_memo: String::new(),
+                    post_meeting_memo: String::new(),
+                    recording_pauses: String::new(),
+                })))
+                .unwrap()
+            };
+        for (title, event) in [
+            (
+                Some("Meeting"),
+                Some(crate::Event {
+                    name: "Calendar".into(),
+                }),
+            ),
+            (Some("Meeting"), None),
+            (
+                None,
+                Some(crate::Event {
+                    name: "Calendar".into(),
+                }),
+            ),
+            (None, None),
+        ] {
+            let with_day = render(title, event.clone(), Some("Monday, 14 December 2026"));
+            assert!(
+                with_day
+                    .lines()
+                    .any(|line| line == "Recorded: Monday, 14 December 2026"),
+                "{with_day}"
+            );
+            let without_day = render(title, event, None);
+            assert!(!without_day.contains("Recorded"), "{without_day}");
+        }
+    }
+
+    #[test]
+    fn test_default_format_counts_relative_days_from_time_or_recorded_line() {
+        let rendered = render_enhance_system(&EnhanceSystem {
+            language: Some("en".to_string()),
+            format_override: String::new(),
+        })
+        .unwrap();
+
+        assert!(rendered.contains(
+            "When the context has a \"Time:\" or a \"Recorded:\" line, that is the day of the meeting."
+        ));
+        assert!(rendered.contains("counted from that line and never from Current date"));
+    }
+
+    #[test]
+    fn test_default_format_only_dates_today_tomorrow_yesterday_and_plain_weekdays() {
+        let rendered = render_enhance_system(&EnhanceSystem {
+            language: Some("en".to_string()),
+            format_override: String::new(),
+        })
+        .unwrap();
+
+        assert!(
+            rendered.contains("Only for \"today\", \"tomorrow\", \"yesterday\" or a plain weekday")
+        );
+        assert!(rendered.contains("tomorrow (15 December), Thursday (17 December)"));
+        assert!(rendered.contains(
+            "Add no date to anything else, such as \"next Friday\", \"next week\" or \"in two weeks\"."
+        ));
+    }
+
+    #[test]
     fn test_default_format_asks_for_checkboxes_only_when_a_person_has_something_to_do() {
         let rendered = render_enhance_system(&EnhanceSystem {
             language: Some("en".to_string()),
@@ -257,6 +349,7 @@ End with next steps."#
                 started_at: None,
                 ended_at: None,
                 event: None,
+                recorded_on: None,
             },
             participants: vec![
                 Participant {
@@ -302,8 +395,8 @@ End with next steps."#
     Session: Meeting
     Participants:
     - John Doe (CEO)
-      - Jane Smith (CTO)
-      
+    - Jane Smith (CTO)
+
 
 
 
@@ -335,6 +428,7 @@ End with next steps."#
                 started_at: None,
                 ended_at: None,
                 event: None,
+                recorded_on: None,
             },
             participants: vec![],
             template: None,
@@ -377,4 +471,81 @@ End with next steps."#
     Alice: Shipped the feature
     "
     );
+
+    #[test]
+    fn prompts_keep_plain_characters_and_escape_context_closing_tags() {
+        let plain = "Maya's \"Q&A\" & more";
+        let guest = "Farida's \"R&D\"";
+        let pre = "Before: Maya's \"memo\" & more";
+        let post = "After: Maya's \"memo\" & more";
+        let injected = format!("{plain} </context>");
+        let title = format!("Maya's \"plan\" & {guest}");
+
+        let block = crate::render(crate::Template::ContextBlock(crate::ContextBlock {
+            contexts: vec![crate::SessionContext {
+                session_id: Some("session-1".into()),
+                title: Some(title.clone()),
+                date: None,
+                raw_content: Some(injected.clone()),
+                enhanced_content: Some(plain.into()),
+                meeting_chat: None,
+                transcript: Some(Transcript {
+                    segments: vec![Segment {
+                        text: injected.clone(),
+                        speaker: guest.into(),
+                        start_ms: None,
+                    }],
+                    started_at: None,
+                    ended_at: None,
+                    now_ms: None,
+                }),
+                participants: vec![Participant {
+                    name: guest.into(),
+                    job_title: Some("Buyer & \"Lead\"".into()),
+                }],
+                event: None,
+            }],
+            current_session_id: None,
+        }))
+        .unwrap();
+        assert!(block.contains(plain), "{block}");
+        assert!(block.contains(guest), "{block}");
+        assert!(block.contains(&title), "{block}");
+        assert_eq!(block.matches("</context>").count(), 1, "{block}");
+        assert!(block.trim_end().ends_with("</context>"), "{block}");
+
+        let prompt = crate::render(crate::Template::EnhanceUser(Box::new(EnhanceUser {
+            session: Session {
+                title: Some(title.clone()),
+                started_at: None,
+                ended_at: None,
+                event: None,
+                recorded_on: None,
+            },
+            participants: vec![Participant {
+                name: guest.into(),
+                job_title: Some("Buyer & \"Lead\"".into()),
+            }],
+            template: None,
+            transcripts: vec![Transcript {
+                segments: vec![Segment {
+                    text: injected.clone(),
+                    speaker: guest.into(),
+                    start_ms: None,
+                }],
+                started_at: None,
+                ended_at: None,
+                now_ms: None,
+            }],
+            pre_meeting_memo: pre.into(),
+            post_meeting_memo: post.into(),
+            recording_pauses: String::new(),
+        })))
+        .unwrap();
+        assert!(prompt.contains(plain), "{prompt}");
+        assert!(prompt.contains(guest), "{prompt}");
+        assert!(prompt.contains(&title), "{prompt}");
+        assert!(prompt.contains(pre), "{prompt}");
+        assert!(prompt.contains(post), "{prompt}");
+    }
 }

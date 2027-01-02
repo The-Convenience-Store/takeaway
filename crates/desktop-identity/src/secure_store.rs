@@ -134,6 +134,45 @@ where
     }
 }
 
+impl SecureStore<KeyringEntry> {
+    /// Whether `scope`'s `key` has a saved value, without reading it, so nobody is asked for
+    /// anything. `Err` means it isn't known.
+    pub fn holds(&self, scope: &str, key: &str) -> Result<bool, String> {
+        let location = self.location(scope, key)?;
+        // The item's attributes only: macOS asks the person only before handing out data.
+        #[cfg(target_os = "macos")]
+        {
+            use security_framework::item::{ItemClass, ItemSearchOptions};
+            const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
+            let found = ItemSearchOptions::new()
+                .class(ItemClass::generic_password())
+                .service(&location.service)
+                .account(&location.account)
+                .load_attributes(true)
+                .skip_authenticated_items(true)
+                .search();
+            match found {
+                Ok(items) => Ok(!items.is_empty()),
+                Err(error) if error.code() == ERR_SEC_ITEM_NOT_FOUND => Ok(false),
+                Err(error) => Err(error.to_string()),
+            }
+        }
+        // Windows Credential Manager never prompts, so the usual read will do.
+        #[cfg(target_os = "windows")]
+        match location.read() {
+            Ok(_) => Ok(true),
+            Err(ChunkedError::Keyring(keyring::Error::NoEntry)) => Ok(false),
+            Err(error) => Err(chunked_error(error)),
+        }
+        // A locked Secret Service collection asks for its password on any read.
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            let _ = location;
+            Err("not asked, since it may prompt".to_string())
+        }
+    }
+}
+
 struct Location<'a, F> {
     service: String,
     account: String,

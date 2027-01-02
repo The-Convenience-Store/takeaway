@@ -643,7 +643,7 @@ mod tests {
         let button = note.read_with(cx, |note, _| note.share.focus.clone());
         cx.update(|window, cx| button.focus(window, cx));
         let open = |cx: &mut gpui::VisualTestContext| {
-            cx.simulate_keystrokes("enter");
+            crate::ui::a11y::press_and_release(cx, "enter");
             cx.update(|window, cx| window.draw(cx).clear(cx));
             assert!(note.read_with(cx, |note, _| note.tab_menu.is_some()));
         };
