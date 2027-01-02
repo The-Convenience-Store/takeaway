@@ -100,6 +100,16 @@ pub fn template_source(template: EditableTemplate) -> &'static str {
     }
 }
 
+/// The day a recording was made, where this device is, as written notes are told it.
+pub fn recorded_on(start_ms: i64) -> Option<String> {
+    let time = chrono::DateTime::from_timestamp_millis(start_ms)?;
+    Some(
+        time.with_timezone(&chrono::Local)
+            .format("%A, %-d %B %Y")
+            .to_string(),
+    )
+}
+
 #[cfg(test)]
 mod rule_tests {
     #[test]
@@ -125,16 +135,6 @@ mod rule_tests {
         });
         assert!(summary.unwrap().contains(super::MEETING_TEXT_RULE.trim()));
     }
-}
-
-/// The day a recording was made, where this device is, as written notes are told it.
-pub fn recorded_on(start_ms: i64) -> Option<String> {
-    let time = chrono::DateTime::from_timestamp_millis(start_ms)?;
-    Some(
-        time.with_timezone(&chrono::Local)
-            .format("%A, %-d %B %Y")
-            .to_string(),
-    )
 }
 
 #[cfg(test)]
