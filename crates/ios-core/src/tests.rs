@@ -237,6 +237,16 @@ fn a_meeting_opens_one_note_and_records_into_it_and_a_locked_one_stays_hidden() 
     };
     assert_eq!(start(&note)["ok"], note.as_str());
     parsed(unsafe { takeaway_recording_stop(core) });
+    let opened = unsafe { &*core };
+    let imported: i64 = opened
+        .runtime
+        .block_on(
+            sqlx::query_scalar("SELECT value_json ->> '$' FROM app_settings WHERE id = ?")
+                .bind(format!("{}{note}", uploads::IMPORTED_KEY))
+                .fetch_one(opened.db.pool()),
+        )
+        .unwrap();
+    assert_eq!(imported, 0, "its notes are told the day");
     let notes = parsed(unsafe { takeaway_list_notes(core, 50, 0) });
     assert_eq!(notes["ok"].as_array().unwrap().len(), 1);
 

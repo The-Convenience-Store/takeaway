@@ -234,6 +234,9 @@ pub fn first_heading(document: &Value) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::transcript_render::tests::{export, transcript};
+
     #[test]
     fn a_reply_cut_at_its_limit_keeps_its_whole_lines() {
         let body = concat!(
@@ -246,8 +249,6 @@ mod tests {
 
     #[test]
     fn images_that_never_leave_the_device_are_kept() {
-        use super::drop_remote_images;
-        use serde_json::json;
         // An image stored on this Mac, and a data: image, are kept.
         let mut kept = json!({"type": "doc", "content": [
             {"type": "image", "attrs": {"attachmentId": "att_1", "src": "https://t.example/a.png"}},
@@ -256,12 +257,6 @@ mod tests {
         drop_remote_images(&mut kept);
         assert_eq!(kept["content"].as_array().unwrap().len(), 2);
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::transcript_render::tests::{export, transcript};
 
     fn asked(source: &str) -> String {
         let said = "We agreed the price list goes to every customer on Friday. ".repeat(4);

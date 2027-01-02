@@ -13,7 +13,7 @@ use takeaway_db_app::{
 use takeaway_db_execute::DbExecutor;
 
 use super::notes::DONE_KEY;
-use super::uploads::OWNER_KEY;
+use super::uploads::{IMPORTED_KEY, OWNER_KEY};
 use super::{TakeawayCore, borrowed, reply, text};
 
 /// My notes as a document, and the row it is stored in, if it was ever saved.
@@ -169,8 +169,9 @@ impl TakeawayCore {
             takeaway_db_app::purge_local_session(&mut tx, id)
                 .await
                 .map_err(text)?;
-            sqlx::query("DELETE FROM app_settings WHERE id IN (?, ?)")
+            sqlx::query("DELETE FROM app_settings WHERE id IN (?, ?, ?)")
                 .bind(format!("{OWNER_KEY}{id}"))
+                .bind(format!("{IMPORTED_KEY}{id}"))
                 .bind(format!("{DONE_KEY}{id}"))
                 .execute(&mut *tx)
                 .await

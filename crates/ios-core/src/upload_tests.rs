@@ -594,6 +594,16 @@ fn a_deleted_meeting_takes_its_sound_and_is_never_sent() {
     assert_eq!(delete(&note)["ok"], true);
     assert!(!folder.exists());
     assert!(phone.pending().is_empty());
+    let core = phone.core();
+    let left: i64 = core
+        .runtime
+        .block_on(
+            sqlx::query_scalar("SELECT COUNT(*) FROM app_settings WHERE id LIKE '%' || ?")
+                .bind(&note)
+                .fetch_one(core.db.pool()),
+        )
+        .unwrap();
+    assert_eq!(left, 0, "nothing about it stays behind");
     assert_eq!(delete(&note)["ok"], false);
 }
 

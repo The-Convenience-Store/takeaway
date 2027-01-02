@@ -191,7 +191,22 @@ impl TakeawayCore {
             return Err("already recording".into());
         }
         let id = match note_id {
-            Some(id) => self.recordable(id, account.as_deref())?,
+            Some(id) => {
+                let id = self.recordable(id, account.as_deref())?;
+                // An imported file's note stays one. Best effort: it only costs the notes their day.
+                let marked = self.runtime.block_on(
+                    sqlx::query(
+                        "INSERT OR IGNORE INTO app_settings (id, value_json) VALUES (?, ?)",
+                    )
+                    .bind(format!("{}{id}", uploads::IMPORTED_KEY))
+                    .bind("false")
+                    .execute(self.db.pool()),
+                );
+                if let Err(error) = marked {
+                    tracing::warn!(?error, "recorded_here_not_marked");
+                }
+                id
+            }
             None => {
                 let id = uuid::Uuid::new_v4().to_string();
                 // Saved before the first sound, so a recovered recording always has a note.
