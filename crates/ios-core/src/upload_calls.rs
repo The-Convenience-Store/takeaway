@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 use std::ffi::c_char;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
@@ -79,8 +79,8 @@ pub unsafe extern "C" fn takeaway_upload_answered(
 
 /// A piece that can't be read is taken to be what this build saves: a missing type would fail the
 /// whole list for a caller that expects text.
-pub(crate) fn content_type(file: &str) -> &'static str {
-    takeaway_recording_store::content_type(file.as_ref()).unwrap_or(if cfg!(feature = "mp3") {
+pub(crate) fn content_type(file: &Path) -> &'static str {
+    takeaway_recording_store::content_type(file).unwrap_or(if cfg!(feature = "mp3") {
         "audio/mpeg"
     } else {
         "audio/aac"

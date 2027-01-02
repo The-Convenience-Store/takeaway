@@ -24,7 +24,8 @@ char *takeaway_list_notes(const TakeawayCore *core, uint32_t limit, uint32_t off
 // memo_text is the memo as plain text, one line per block, for takeaway_save_memo. clean_copy is the
 // transcript without filler words, as speaker and text. A summary has template_id and
 // template_title, null when it has none.
-// ok.cut_off is true when one of the note's recordings stopped early.
+// ok.cut_off is true when one of the note's recordings was cut off, which only a crash or a forced
+// quit does, not a full disk.
 char *takeaway_read_note(const TakeawayCore *core, const char *note_id);
 // ok is false when nothing changed because the note no longer holds the item: read it again.
 char *takeaway_set_action_item_done(const TakeawayCore *core, const char *item_id, bool done);
@@ -94,8 +95,9 @@ char *takeaway_recording_stop(const TakeawayCore *core);
 // Recordings whose sound waits to be transcribed, newest first: note_id, started_at, saved_ms,
 // refused (some of it could not be transcribed; there is no call to try it again yet), and other_account (it waits
 // for whoever recorded it to sign in).
-// Also saves what a crash or a forced quit left half written, so call it once at launch, before the
-// app records, and only from the app itself: an extension would take pieces the app is still writing.
+// Also saves what a crash or a forced quit left half written. The first call belongs at launch, before
+// the app records, and only the app itself may call it: an extension would take pieces the app is
+// still writing.
 // cut_off is true only after a crash or a forced quit, not after a full disk.
 char *takeaway_waiting_recordings(const TakeawayCore *core);
 

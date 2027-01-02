@@ -590,5 +590,8 @@ fn a_deleted_meeting_takes_its_sound_and_is_never_sent() {
 
 #[test]
 fn a_piece_that_cannot_be_read_still_has_the_builds_type() {
-    assert_eq!(super::upload_calls::content_type("no such piece"), SAVED.1);
+    assert_eq!(
+        super::upload_calls::content_type(std::path::Path::new("no such piece")),
+        SAVED.1
+    );
 }

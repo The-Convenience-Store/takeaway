@@ -9,7 +9,7 @@ use ios_core::{
 };
 use jni::JNIEnv;
 use jni::objects::{JObject, JString};
-use jni::sys::{jint, jlong, jstring};
+use jni::sys::{jint, jstring};
 
 /// Takes a string the core returned, and frees it.
 fn owned(string: *mut c_char) -> String {
