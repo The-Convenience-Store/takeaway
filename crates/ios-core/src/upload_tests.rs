@@ -48,7 +48,13 @@ async fn submit(
         .map(|byte| format!("{byte:02x}"))
         .collect();
     assert!(name.starts_with("chunk_") && name.ends_with(&format!("_{digest}")));
-    assert_eq!(body[..2], [0xff, 0xf1], "not AAC");
+    // The first bytes of an ADTS frame, or of the MP3 frames this build writes.
+    let start = if cfg!(feature = "mp3") {
+        [0xff, 0xf3]
+    } else {
+        [0xff, 0xf1]
+    };
+    assert_eq!(body[..2], start, "not a {} piece", SAVED.0);
     hosted.uploads.push(name.clone());
     let again = headers.contains_key("x-takeaway-retranscribe");
     if hosted.spent.contains(&name) && !again {
