@@ -13,7 +13,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use takeaway_db_app::{BatchTranscriptInsert, BatchTranscriptReplace};
 use takeaway_recording_store::{
-    RecoveryAudioChunk, acknowledge_recovery_chunk, list_recovery_chunks_after, write_gap_audio,
+    RecoveryAudioChunk, acknowledge_recovery_chunk, gap_extension, list_recovery_chunks_after,
+    write_gap_audio,
 };
 
 use crate::{TakeawayCore, text};
@@ -387,7 +388,7 @@ fn captures(session: &Path, note: &str) -> Result<BTreeMap<u64, Vec<Piece>>, Str
             if chunk.id.ends_with(".gap") {
                 // Its sound is only in the whole recording. Whole or not at all, as an upload may be
                 // reading it.
-                file = file.with_file_name(format!("{}.aac", chunk.id));
+                file = file.with_file_name(format!("{}.{}", chunk.id, gap_extension(&file)));
                 if !file.exists() {
                     let temporary = file.with_extension("tmp");
                     write_gap_audio(Path::new(&chunk.path), &temporary)

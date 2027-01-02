@@ -139,6 +139,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "android-core"
+version = "0.1.0"
+dependencies = [
+ "ios-core",
+ "jni",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "android_system_properties"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4538,6 +4548,7 @@ dependencies = [
  "db-app",
  "db-core",
  "db-execute",
+ "libc",
  "listener2-core",
  "recording-store",
  "reqwest 0.13.2",

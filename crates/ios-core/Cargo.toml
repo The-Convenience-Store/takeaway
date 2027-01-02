@@ -6,7 +6,11 @@ license.workspace = true
 publish = false
 
 [lib]
-crate-type = ["staticlib"]
+crate-type = ["staticlib", "rlib"]
+
+[features]
+# One channel of MP3 instead of AAC, for a phone without Apple's encoder.
+mp3 = ["takeaway-recording-store/mp3-mono"]
 
 [dependencies]
 takeaway-agent-access = { workspace = true }
@@ -27,6 +31,9 @@ tokio = { workspace = true, features = ["rt-multi-thread"] }
 tracing = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
+
+[target.'cfg(any(target_os = "android", target_os = "linux"))'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 axum = { workspace = true }

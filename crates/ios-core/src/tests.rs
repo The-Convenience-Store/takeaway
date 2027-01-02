@@ -3,6 +3,13 @@ use std::ptr::{null, null_mut};
 use super::library::*;
 use super::*;
 
+/// What a recording is saved as in this build, and its media type.
+pub const SAVED: (&str, &str) = if cfg!(feature = "mp3") {
+    ("mp3", "audio/mpeg")
+} else {
+    ("aac", "audio/aac")
+};
+
 const NOW: &str = "2026-12-23T10:00:00Z";
 
 pub fn c(text: &str) -> CString {
@@ -339,9 +346,15 @@ pub fn only_piece(container: &Path, note: &str) -> PathBuf {
 fn force_quit(container: &Path, note: &str) {
     let piece = only_piece(container, note);
     let name = piece.file_name().unwrap().to_str().unwrap();
-    let parts: Vec<_> = name.strip_suffix(".aac").unwrap().split('-').collect();
+    let parts: Vec<_> = name.rsplit_once('.').unwrap().0.split('-').collect();
     let unfinished = piece.with_file_name(format!("{}-{}-{}.part", parts[0], parts[1], parts[3]));
     let bytes = std::fs::read(&piece).unwrap();
+    // Every MP3 frame here is the same length, so a byte count is a cut mid-sound.
+    if cfg!(feature = "mp3") {
+        std::fs::remove_file(&piece).unwrap();
+        std::fs::write(unfinished, &bytes[..bytes.len() * 3 / 4 + 7]).unwrap();
+        return;
+    }
     // By frame, not by byte: quiet frames are much shorter than loud ones.
     let mut frames = vec![0];
     while let Some(frame) = bytes[frames[frames.len() - 1]..].get(..7) {
@@ -445,10 +458,21 @@ fn a_cut_off_piece_from_the_phone_plays_and_transcribes_through_the_mac_code() {
     }
     parsed(unsafe { takeaway_recording_stop(core) });
     force_quit(container.path(), id);
-    parsed(unsafe { takeaway_waiting_recordings(core) });
+    let waiting = parsed(unsafe { takeaway_waiting_recordings(core) });
+    assert_eq!(waiting["ok"][0]["cut_off"], true, "{waiting}");
     unsafe { takeaway_close(core) };
-    let piece = only_piece(container.path(), id);
-    assert_eq!(piece.extension().unwrap(), "aac");
+    // Beside the piece is the mark that it was cut off.
+    let piece = std::fs::read_dir(
+        container
+            .path()
+            .join("Documents/sessions")
+            .join(id)
+            .join("audio-recovery"),
+    )
+    .unwrap()
+    .map(|entry| entry.unwrap().path())
+    .find(|path| path.extension().unwrap() == SAVED.0)
+    .unwrap();
 
     let mut playing = takeaway_audio_utils::source_from_path(&piece).unwrap();
     let played: Vec<f32> = playing.by_ref().collect();

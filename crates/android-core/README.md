@@ -1,0 +1,29 @@
+# android-core
+
+The shared core as an Android library: open, list the notes as JSON, close. Errors arrive in Kotlin
+as exceptions.
+
+```kotlin
+package com.takeaway.core
+
+object TakeawayCore {
+    init { System.loadLibrary("android_core") }
+    external fun open(applicationSupport: String, documents: String): Long
+    external fun listNotes(handle: Long, limit: Int, offset: Int): String
+    external fun close(handle: Long)
+}
+```
+
+Call these off the main thread. Close a handle once, and use it no more after that.
+
+## Building
+
+Use the NDK, r28 or newer, so the library is aligned for 16 KB pages. With
+[cargo-ndk](https://github.com/bbqsrc/cargo-ndk):
+
+```sh
+rustup target add aarch64-linux-android
+cargo ndk -t arm64-v8a -o jniLibs build --release -p android-core
+```
+
+It has only been compiled and tested on a Mac. We have never built it for Android.

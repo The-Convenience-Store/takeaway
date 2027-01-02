@@ -95,6 +95,7 @@ char *takeaway_recording_stop(const TakeawayCore *core);
 // for whoever recorded it to sign in).
 // Also saves what a crash or a forced quit left half written, so call it at launch, and only from
 // the app itself: an extension would take pieces the app is still writing.
+// cut_off is true when a recording stopped early and what was half written was saved.
 char *takeaway_waiting_recordings(const TakeawayCore *core);
 
 // Sign-in. swift/Account.swift is the only caller these need. A request is id, url and form: post

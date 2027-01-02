@@ -35,6 +35,10 @@ pub unsafe extern "C" fn takeaway_pending_uploads(
                     "note_id": upload.note_id,
                     "name": upload.name,
                     "file": upload.file,
+                    "content_type": upload
+                        .file
+                        .as_deref()
+                        .and_then(|file| takeaway_recording_store::content_type(file).ok()),
                     "retranscribe": upload.retranscribe,
                 })
             })

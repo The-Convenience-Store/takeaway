@@ -312,6 +312,7 @@ impl TakeawayCore {
                         "note_id": one.note_id,
                         "started_at": one.started_at,
                         "saved_ms": one.saved_ms,
+                        "cut_off": one.cut_off,
                         "refused": self.refused(&one.note_id),
                         "other_account": other_account,
                     })),

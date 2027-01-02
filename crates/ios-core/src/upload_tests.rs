@@ -10,7 +10,7 @@ use axum::routing::{get, post};
 
 use super::account::tests as sign_in;
 use super::library::takeaway_delete_note;
-use super::tests::{c, only_piece, open, parsed};
+use super::tests::{SAVED, c, only_piece, open, parsed};
 use super::uploads::{Next, Upload};
 use super::*;
 
@@ -237,7 +237,10 @@ impl Phone {
 
     fn has_sound(&self, note: &str) -> bool {
         let sessions = self.container.path().join("Documents/sessions");
-        sessions.join(note).join("audio.aac").exists()
+        sessions
+            .join(note)
+            .join(format!("audio.{}", SAVED.0))
+            .exists()
     }
 }
 
@@ -357,7 +360,9 @@ fn a_piece_only_the_whole_recording_holds_is_sent_from_there() {
         .join("Documents/sessions")
         .join(&note);
     let piece = only_piece(phone.container.path(), &note);
-    let whole = std::fs::metadata(folder.join("audio.aac")).unwrap().len();
+    let whole = std::fs::metadata(folder.join(format!("audio.{}", SAVED.0)))
+        .unwrap()
+        .len();
     std::fs::write(piece.with_extension("gap"), format!("0 {whole}")).unwrap();
     std::fs::remove_file(piece).unwrap();
 
@@ -469,7 +474,8 @@ fn the_app_sends_and_answers_through_the_c_calls() {
     };
     let first = pending("[]");
     let name = c(first[0]["name"].as_str().unwrap());
-    assert!(first[0]["file"].as_str().unwrap().ends_with(".aac"));
+    assert!(first[0]["file"].as_str().unwrap().ends_with(SAVED.0));
+    assert_eq!(first[0]["content_type"], SAVED.1);
     let under_way = json!([first[0]["name"]]).to_string();
     assert_eq!(pending(&under_way), json!([]));
     let next = parsed(unsafe {

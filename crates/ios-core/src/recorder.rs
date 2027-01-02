@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use takeaway_recording_store::{
     ChunkedSink, Error, Format, PersistConfig, SAMPLE_RATE, StorageHealth,
-    list_recovery_chunks_after, recover_interrupted_captures_except,
+    list_recovery_chunks_after, recover_interrupted_captures_except, was_cut_off,
 };
 use takeaway_resampler::{Async, FixedAsync, PolynomialDegree, RubatoChunkResampler};
 
@@ -56,6 +56,7 @@ pub enum Action {
 }
 
 /// Counts through sleep, and setting the phone's time does not move it.
+#[cfg(target_vendor = "apple")]
 pub fn clock_ms() -> u64 {
     // From Apple's <time.h>; Rust's own `Instant` stops while the phone sleeps.
     const CLOCK_MONOTONIC_RAW: u32 = 4;
@@ -64,6 +65,24 @@ pub fn clock_ms() -> u64 {
     }
     clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) / 1_000_000
 }
+
+/// Counts through sleep, and setting the phone's time does not move it.
+#[cfg(any(target_os = "android", target_os = "linux"))]
+pub fn clock_ms() -> u64 {
+    let mut now = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // `CLOCK_MONOTONIC`, and with it `Instant`, stops while the phone sleeps. This one can't fail
+    // with a valid pointer.
+    unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut now) };
+    now.tv_sec as u64 * 1_000 + now.tv_nsec as u64 / 1_000_000
+}
+
+#[cfg(feature = "mp3")]
+const FORMAT: Format = Format::Mp3Mono;
+#[cfg(not(feature = "mp3"))]
+const FORMAT: Format = Format::Aac;
 
 /// An unbroken stretch of sound at one sample rate.
 struct Stretch {
@@ -206,7 +225,7 @@ impl Recording {
                 start_ms,
                 true,
                 false,
-                PersistConfig::new(Format::Aac, Arc::new(on_health)),
+                PersistConfig::new(FORMAT, Arc::new(on_health)),
             )?,
             resampler,
             rate,
@@ -299,6 +318,8 @@ pub struct Waiting {
     pub note_id: String,
     pub started_at: u64,
     pub saved_ms: u64,
+    /// It stopped early: recovery had to save a half-written piece.
+    pub cut_off: bool,
 }
 
 pub fn waiting(sessions: &Path) -> std::io::Result<Vec<Waiting>> {
@@ -309,6 +330,7 @@ pub fn waiting(sessions: &Path) -> std::io::Result<Vec<Waiting>> {
     for entry in std::fs::read_dir(sessions)? {
         let entry = entry?;
         let (mut after, mut started_at, mut saved_ms) = (None, None, 0);
+        let mut cut_off = false;
         loop {
             let page = list_recovery_chunks_after(&entry.path(), after)?;
             let Some(last) = page.last() else { break };
@@ -318,12 +340,14 @@ pub fn waiting(sessions: &Path) -> std::io::Result<Vec<Waiting>> {
                 .iter()
                 .map(|piece| piece.end_ms - piece.start_ms)
                 .sum::<u64>();
+            cut_off |= page.iter().any(|piece| was_cut_off(Path::new(&piece.path)));
         }
         if let Some(started_at) = started_at {
             waiting.push(Waiting {
                 note_id: entry.file_name().to_string_lossy().into_owned(),
                 started_at,
                 saved_ms,
+                cut_off,
             });
         }
     }

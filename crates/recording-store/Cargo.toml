@@ -9,6 +9,8 @@ publish = false
 default = ["mp3"]
 # The Mac's format. LAME makes it, whose licence doesn't fit the app stores, so the phone apps leave it off.
 mp3 = ["dep:hound", "dep:takeaway-mp3"]
+# One channel of MP3, for a phone without Apple's encoder.
+mp3-mono = ["mp3"]
 
 [dependencies]
 takeaway-audio-utils = { workspace = true }

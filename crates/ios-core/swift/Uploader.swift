@@ -55,6 +55,7 @@ final class Uploader: NSObject, URLSessionDataDelegate, URLSessionDownloadDelega
         let noteId: String
         let name: String
         let file: String?
+        let contentType: String?
         let retranscribe: Bool
     }
 
@@ -168,7 +169,7 @@ final class Uploader: NSObject, URLSessionDataDelegate, URLSessionDownloadDelega
             let task: URLSessionTask
             if let file = upload.file {
                 request.httpMethod = "POST"
-                request.setValue("audio/aac", forHTTPHeaderField: "Content-Type")
+                request.setValue(upload.contentType, forHTTPHeaderField: "Content-Type")
                 request.setValue(upload.name, forHTTPHeaderField: "x-takeaway-chunk")
                 if upload.retranscribe {
                     request.setValue("1", forHTTPHeaderField: "x-takeaway-retranscribe")

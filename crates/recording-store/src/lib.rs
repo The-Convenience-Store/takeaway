@@ -13,11 +13,11 @@ mod speech;
 pub use chunks::{
     ChunkedSink, DELETE_ON_STOP, PersistConfig, RecoveryAudioChunk, StorageHealth,
     acknowledge_recovery_chunk, delete_capture_audio, delete_transcribed_capture_audio,
-    delete_transcribed_capture_audio_with, list_recovery_chunks, list_recovery_chunks_after,
-    recover_interrupted_captures, recover_interrupted_captures_except,
-    recover_interrupted_captures_protected, session_dir_name, write_gap_audio,
+    delete_transcribed_capture_audio_with, gap_extension, list_recovery_chunks,
+    list_recovery_chunks_after, recover_interrupted_captures, recover_interrupted_captures_except,
+    recover_interrupted_captures_protected, session_dir_name, was_cut_off, write_gap_audio,
 };
-pub use format::Format;
+pub use format::{Format, content_type};
 #[cfg(feature = "mp3")]
 pub use speech::{Speech, SpeechMap, trim_silence};
 
