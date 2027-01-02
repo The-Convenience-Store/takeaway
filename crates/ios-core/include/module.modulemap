@@ -1,0 +1,4 @@
+module TakeawayCore {
+    header "takeaway_core.h"
+    export *
+}
