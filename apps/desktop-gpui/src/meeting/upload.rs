@@ -315,17 +315,13 @@ fn audio_file_metadata(
             "audio_filename_missing",
         ));
     };
-    let content_type = match filename {
-        "audio.mp3" => "audio/mpeg",
-        "audio.wav" => "audio/wav",
-        "audio.ogg" => "audio/ogg",
-        _ => {
-            return Err(std::io::Error::new(
+    let content_type =
+        takeaway_fs_sync_core::audio::audio_content_type(filename).ok_or_else(|| {
+            std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 "unsupported_audio_filename",
-            ));
-        }
-    };
+            )
+        })?;
     let mut file = std::fs::File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buffer = [0_u8; 64 * 1024];
@@ -804,6 +800,7 @@ async fn save_whole_session(
             id: uuid::Uuid::new_v4().to_string(),
             session_id: session.clone(),
             owner_user_id: String::new(),
+            source: "batch_transcription",
             created_at: started_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
             started_at_ms: refined_started_at.unwrap_or(started_at.timestamp_millis() as f64),
             memo: String::new(),

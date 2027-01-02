@@ -22,6 +22,8 @@ uuid = { workspace = true, features = ["v4"] }
 
 [features]
 default = []
+# The one-time "this call is being recorded" message claims. Mac only.
+meeting-notice = []
 
 [dev-dependencies]
 tempfile = { workspace = true }

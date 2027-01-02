@@ -66,6 +66,7 @@ takeaway-onnx = { path = "crates/onnx", package = "onnx" }
 takeaway-openrouter = { path = "crates/openrouter", package = "openrouter" }
 takeaway-overlay-kit = { path = "crates/overlay-kit", package = "overlay-kit" }
 takeaway-pyannote-local = { path = "crates/pyannote-local", package = "pyannote-local" }
+takeaway-recording-store = { path = "crates/recording-store", package = "recording-store", default-features = false }
 takeaway-resampler = { path = "crates/resampler", package = "resampler" }
 takeaway-storage = { path = "crates/storage", package = "storage" }
 takeaway-template-app = { path = "crates/template-app", package = "template-app" }

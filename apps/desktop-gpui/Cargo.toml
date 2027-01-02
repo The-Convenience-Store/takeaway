@@ -47,7 +47,7 @@ takeaway-audio-utils = { path = "../../crates/audio-utils", package = "audio-uti
 takeaway-bundle = { path = "../../crates/bundle", package = "bundle" }
 takeaway-calendar = { path = "../../crates/calendar", package = "calendar" }
 takeaway-calendar-interface = { path = "../../crates/calendar-interface", package = "calendar-interface" }
-takeaway-db-app = { path = "../../crates/db-app", package = "db-app" }
+takeaway-db-app = { path = "../../crates/db-app", package = "db-app", features = ["meeting-notice"] }
 takeaway-db-core = { path = "../../crates/db-core", package = "db-core" }
 takeaway-db-execute = { path = "../../crates/db-execute", package = "db-execute" }
 takeaway-db-reactive = { path = "../../crates/db-reactive", package = "db-reactive" }

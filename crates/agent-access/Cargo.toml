@@ -20,6 +20,10 @@ tokio = { workspace = true, features = ["macros", "fs", "io-util", "rt"] }
 utoipa = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 
+[features]
+# Names voices from call evidence in rendered transcripts.
+meeting-names = ["takeaway-transcript/meeting-names"]
+
 [dev-dependencies]
 takeaway-db-core = { workspace = true }
 tempfile = { workspace = true }

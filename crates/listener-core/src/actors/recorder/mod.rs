@@ -1,14 +1,11 @@
-mod chunks;
-mod disk;
-mod speech;
-pub(crate) use chunks::recover_interrupted_captures_except;
-pub use chunks::{
-    DELETE_ON_STOP, RecoveryAudioChunk, acknowledge_recovery_chunk, delete_capture_audio,
-    delete_transcribed_capture_audio, delete_transcribed_capture_audio_with, list_recovery_chunks,
-    list_recovery_chunks_after, recover_interrupted_captures,
-    recover_interrupted_captures_protected, write_gap_audio,
+pub(crate) use takeaway_recording_store::recover_interrupted_captures_except;
+use takeaway_recording_store::session_dir_name;
+pub use takeaway_recording_store::{
+    DELETE_ON_STOP, RecoveryAudioChunk, Speech, SpeechMap, acknowledge_recovery_chunk,
+    delete_capture_audio, delete_transcribed_capture_audio, delete_transcribed_capture_audio_with,
+    list_recovery_chunks, list_recovery_chunks_after, recover_interrupted_captures,
+    recover_interrupted_captures_protected, trim_silence, write_gap_audio,
 };
-pub use speech::{Speech, SpeechMap, trim_silence};
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -129,24 +126,27 @@ impl Actor for RecorderActor {
         let health_notifier = {
             let error_notifier = Arc::clone(&error_notifier);
             Arc::new(move |health| match health {
-                chunks::StorageHealth::Delayed(reason) => {
+                takeaway_recording_store::StorageHealth::Delayed(reason) => {
                     error_notifier(format!("audio_saving_delayed: {reason}"));
                 }
-                chunks::StorageHealth::Resumed => {
+                takeaway_recording_store::StorageHealth::Resumed => {
                     error_notifier("audio_saving_resumed".to_owned());
                 }
-                chunks::StorageHealth::DiskLow => {
+                takeaway_recording_store::StorageHealth::DiskLow => {
                     error_notifier("audio_disk_low".to_owned());
                 }
-                chunks::StorageHealth::DiskOk => {
+                takeaway_recording_store::StorageHealth::DiskOk => {
                     error_notifier("audio_disk_ok".to_owned());
                 }
             })
         };
-        let persist_config = chunks::PersistConfig::new(health_notifier);
+        let persist_config = takeaway_recording_store::PersistConfig::new(
+            takeaway_recording_store::Format::Mp3,
+            health_notifier,
+        );
         let (sink, writer_permit, writer_path) = tokio::task::spawn_blocking(move || {
             std::fs::create_dir_all(&session_dir)?;
-            let sink = chunks::ChunkedSink::new(
+            let sink = takeaway_recording_store::ChunkedSink::new(
                 &session_dir,
                 args.capture_started_at,
                 args.offset_ms,
@@ -271,7 +271,7 @@ async fn await_writer_shutdown(
 }
 
 fn run_writer(
-    mut sink: chunks::ChunkedSink,
+    mut sink: takeaway_recording_store::ChunkedSink,
     mut writer_rx: tokio::sync::mpsc::Receiver<WriteRequest>,
     actor: ActorRef<RecMsg>,
     error_notifier: Arc<dyn Fn(String) + Send + Sync>,
@@ -302,23 +302,6 @@ fn run_writer(
     }
 }
 
-/// Same rule as `fs-sync-core`: Windows allows no `:` in a folder name.
-fn session_dir_name(id: &str) -> std::borrow::Cow<'_, str> {
-    if cfg!(windows) {
-        id.replace(':', "-").into()
-    } else {
-        id.into()
-    }
-}
-
-/// The id a session folder belongs to: `session_dir_name` the other way round.
-fn session_id_for_dir(name: String) -> String {
-    match name.strip_prefix("meeting-import-") {
-        Some(rest) if cfg!(windows) => format!("meeting-import:{rest}"),
-        _ => name,
-    }
-}
-
 fn actor_error(error: impl Into<String>) -> ActorProcessingErr {
     into_actor_err(std::io::Error::other(error.into()))
 }
@@ -346,6 +329,11 @@ pub fn resolve_final_audio_path(sessions_base: &Path, session_id: &str) -> Optio
     let ogg_path = session_dir.join("audio.ogg");
     if ogg_path.exists() {
         return Some(ogg_path);
+    }
+
+    let aac_path = session_dir.join("audio.aac");
+    if aac_path.exists() {
+        return Some(aac_path);
     }
 
     None

@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod action_item_ops;
 mod attachment_ops;
 mod calendar_ignore_ops;
 mod calendar_ops;
@@ -16,6 +17,7 @@ mod event_ops;
 mod event_types;
 mod folder_catalog_ops;
 mod managed_settings;
+#[cfg(feature = "meeting-notice")]
 mod meeting_notice_ops;
 mod session_audio_ops;
 mod session_content_ops;
@@ -36,6 +38,7 @@ mod voiceprint_types;
 mod webhook_ops;
 mod webhook_types;
 
+pub use action_item_ops::*;
 pub use attachment_ops::*;
 pub use calendar_ignore_ops::*;
 pub use calendar_ops::*;
@@ -51,6 +54,7 @@ pub use event_ops::*;
 pub use event_types::*;
 pub use folder_catalog_ops::*;
 pub use managed_settings::*;
+#[cfg(feature = "meeting-notice")]
 pub use meeting_notice_ops::*;
 pub use session_audio_ops::*;
 pub use session_content_ops::*;

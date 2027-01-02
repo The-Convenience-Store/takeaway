@@ -100,6 +100,16 @@ pub fn template_source(template: EditableTemplate) -> &'static str {
     }
 }
 
+/// The day a recording was made, where this device is, as written notes are told it.
+pub fn recorded_on(start_ms: i64) -> Option<String> {
+    let time = chrono::DateTime::from_timestamp_millis(start_ms)?;
+    Some(
+        time.with_timezone(&chrono::Local)
+            .format("%A, %-d %B %Y")
+            .to_string(),
+    )
+}
+
 #[cfg(test)]
 mod rule_tests {
     #[test]
@@ -124,5 +134,17 @@ mod rule_tests {
             format_override: String::new(),
         });
         assert!(summary.unwrap().contains(super::MEETING_TEXT_RULE.trim()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_day_is_written_in_words() {
+        // Noon UTC, the same day in any time zone less than twelve hours away.
+        assert_eq!(
+            super::recorded_on(1_798_804_800_000).as_deref(),
+            Some("Friday, 1 January 2027")
+        );
     }
 }

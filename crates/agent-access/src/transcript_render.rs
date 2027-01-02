@@ -8,12 +8,32 @@ use takeaway_transcript::{
 
 use crate::{MeetingExport, Transcript};
 
+/// One paragraph of a transcript, as a reader sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TranscriptLine {
+    /// The name and the time since the recording started. None when only flat text was kept.
+    pub speaker: Option<(String, i64)>,
+    pub text: String,
+}
+
 /// Renders transcripts as `Speaker: text` paragraphs, mirroring the desktop
-/// transcript view. Transcript rows without complete word-level data (for
-/// example in trimmed cloud snapshots) keep their flat text, interleaved with
-/// the rendered segments by start time.
+/// transcript view.
 pub fn render_transcripts_markdown(export: &MeetingExport) -> String {
-    let mut flat = Vec::new();
+    transcript_lines(export)
+        .into_iter()
+        .map(|line| match line.speaker {
+            Some((speaker, _)) => format!("{speaker}: {}", line.text),
+            None => line.text,
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+/// Transcript rows without complete word-level data (for example in trimmed
+/// cloud snapshots) keep their flat text, interleaved with the rendered
+/// segments by start time.
+pub(crate) fn transcript_lines(export: &MeetingExport) -> Vec<TranscriptLine> {
+    let mut lines = Vec::new();
     let mut renderable = Vec::new();
     for transcript in &export.transcripts {
         match normalize_transcript(transcript) {
@@ -21,13 +41,16 @@ pub fn render_transcripts_markdown(export: &MeetingExport) -> String {
             None => {
                 let text = transcript.text.trim();
                 if !text.is_empty() {
-                    flat.push((transcript.started_at_ms, text.to_string()));
+                    let line = TranscriptLine {
+                        speaker: None,
+                        text: text.to_string(),
+                    };
+                    lines.push((transcript.started_at_ms, line));
                 }
             }
         }
     }
 
-    let mut paragraphs = flat;
     if !renderable.is_empty() {
         let base_started_at = renderable
             .iter()
@@ -35,24 +58,28 @@ pub fn render_transcripts_markdown(export: &MeetingExport) -> String {
             .min()
             .unwrap_or(0);
         let request = build_render_request(export, renderable);
-        paragraphs.extend(
+        lines.extend(
             render_transcript_segments(request)
                 .into_iter()
                 .map(|segment| {
-                    (
-                        base_started_at + segment.start_ms,
-                        format!("{}: {}", segment.speaker_label, segment.text),
-                    )
+                    let line = TranscriptLine {
+                        speaker: Some((segment.speaker_label, segment.start_ms)),
+                        text: segment.text,
+                    };
+                    (base_started_at + segment.start_ms, line)
                 }),
         );
     }
 
-    paragraphs.sort_by_key(|(started_at, _)| *started_at);
-    paragraphs
-        .into_iter()
-        .map(|(_, text)| text)
-        .collect::<Vec<_>>()
-        .join("\n\n")
+    lines.sort_by_key(|(started_at, _)| *started_at);
+    lines.into_iter().map(|(_, line)| line).collect()
+}
+
+/// The clean copy, as the Mac shows it. Text kept without its words has no speaker, and is left out.
+pub(crate) fn clean_copy(export: &MeetingExport) -> Vec<(String, String)> {
+    let renderable = export.transcripts.iter().filter_map(normalize_transcript);
+    let request = build_render_request(export, renderable.collect());
+    takeaway_transcript::clean_paragraphs(&render_transcript_segments(request))
 }
 
 pub(crate) fn render_flat_transcripts(transcripts: &[Transcript]) -> String {
@@ -182,7 +209,7 @@ fn parse_hint_value(value: Option<&Value>) -> Option<Value> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{Meeting, Participant, Speaker};
     use serde_json::json;
@@ -197,7 +224,7 @@ mod tests {
         })
     }
 
-    fn transcript(words: Vec<Value>, speaker_hints: Vec<Value>) -> Transcript {
+    pub(crate) fn transcript(words: Vec<Value>, speaker_hints: Vec<Value>) -> Transcript {
         Transcript {
             id: "transcript-1".to_string(),
             source: String::new(),
@@ -217,7 +244,7 @@ mod tests {
         }
     }
 
-    fn export(transcripts: Vec<Transcript>, speakers: Vec<Speaker>) -> MeetingExport {
+    pub(crate) fn export(transcripts: Vec<Transcript>, speakers: Vec<Speaker>) -> MeetingExport {
         MeetingExport {
             meeting: Meeting {
                 id: "meeting-1".to_string(),

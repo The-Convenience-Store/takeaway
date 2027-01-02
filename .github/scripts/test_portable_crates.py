@@ -40,6 +40,42 @@ class PortableCrates(unittest.TestCase):
     def test_a_new_crate_defaults_to_the_mac(self):
         self.assertNotIn("brand-new-crate", p.listed())
 
+    def test_no_gpl_code_reaches_the_phone(self):
+        self.assertEqual(p.ios_problems(), [])
+        # The Mac's recorder turns the call capture on; the guard must follow the feature to it.
+        self.assertIn("transcript -> audio brings GPL", " ".join(p.ios_problems(start="transcription-core")))
+
+    def test_the_mac_encoder_stays_off_the_phone(self):
+        # The same crate with the Mac's format on: the guard must see LAME behind it.
+        self.assertIn("mp3 links LAME", " ".join(p.ios_problems(start="listener-core")))
+
+    def test_the_gpl_guard_reads_the_phone_app_itself(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            (root / "Cargo.toml").write_text('[workspace]\nmembers = ["ios-core"]\n')
+            (root / "ios-core").mkdir()
+            (root / "ios-core/Cargo.toml").write_text('[package]\nname = "ios-core"\n')
+            (root / "apps/ios").mkdir(parents=True)
+            (root / "apps/ios/Copied.swift").write_text("// SPDX-License-Identifier: GPL-3.0-or-later\n")
+            self.assertIn("apps/ios holds GPL", " ".join(p.ios_problems(root)))
+
+    def test_the_gpl_guard_follows_features(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = pathlib.Path(t)
+            (root / "Cargo.toml").write_text('[workspace]\nmembers = ["crates/*"]\n')
+            manifests = {
+                "ios-core": '[dependencies]\nmiddle = { path = "../middle" }\n',
+                "middle": '[features]\ndefault = []\ncapture = ["dep:gpl"]\n[dependencies]\ngpl = { path = "../gpl", optional = true }\n',
+                "gpl": 'license = "GPL-3.0-or-later"\n',
+            }
+            for name, body in manifests.items():
+                (root / "crates" / name).mkdir(parents=True)
+                (root / "crates" / name / "Cargo.toml").write_text(f'[package]\nname = "{name}"\n{body}')
+            self.assertEqual(p.ios_problems(root), [])
+            middle = root / "crates" / "middle" / "Cargo.toml"
+            middle.write_text(middle.read_text().replace("default = []", 'default = ["capture"]'))
+            self.assertIn("middle -> gpl", " ".join(p.ios_problems(root)))
+
 
 if __name__ == "__main__":
     unittest.main()

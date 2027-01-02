@@ -277,6 +277,34 @@ async fn event_session_follow_up_statements(
     Ok(statements)
 }
 
+async fn load_event(executor: &DbExecutor, event_id: &str) -> Result<Value, EventNoteError> {
+    let rows = executor
+            .execute(
+                "SELECT e.*, COALESCE(c.tracking_id_calendar, '') AS calendar_tracking_id FROM events e LEFT JOIN calendars c ON c.id = e.calendar_id WHERE e.id=? AND e.deleted_at IS NULL".into(),
+                vec![json!(event_id)],
+            )
+            .await?;
+    rows.into_iter().next().ok_or(EventNoteError::Conflict)
+}
+
+/// The note an event already has. It can be locked.
+pub async fn find_event_note(
+    executor: &DbExecutor,
+    event_id: &str,
+) -> Result<Option<String>, EventNoteError> {
+    let event = load_event(executor, event_id).await?;
+    let field = |key: &str| event[key].as_str().unwrap_or("");
+    resolve_event_session(
+        executor,
+        event_id,
+        field("tracking_id_event"),
+        field("provider"),
+        field("calendar_id"),
+        field("calendar_tracking_id"),
+    )
+    .await
+}
+
 /// Finds the event's note, or makes it with the people invited; `on_create` runs only for a new
 /// one. The note can be locked: a caller that has not unlocked it must not show it.
 pub async fn open_event_note(
@@ -285,13 +313,8 @@ pub async fn open_event_note(
     viewer: Option<&str>,
     on_create: impl FnOnce(),
 ) -> Result<String, EventNoteError> {
-    let rows = executor
-            .execute(
-                "SELECT e.*, COALESCE(c.tracking_id_calendar, '') AS calendar_tracking_id FROM events e LEFT JOIN calendars c ON c.id = e.calendar_id WHERE e.id=? AND e.deleted_at IS NULL".into(),
-                vec![json!(event_id)],
-            )
-            .await?;
-    let event = rows.first().ok_or(EventNoteError::Conflict)?;
+    let event = load_event(executor, event_id).await?;
+    let event = &event;
     let participants: Value =
         serde_json::from_str(event["participants_json"].as_str().unwrap_or("[]"))?;
     let participants = participants

@@ -110,67 +110,11 @@ impl ModelFailure {
     }
 }
 
-/// Markdown someone else wrote (a model's reply, an assistant's proposal) as an editor document,
-/// with no image the editor would fetch from the internet: a remote image is a tracking pixel
-/// that tells its owner when, where and from what IP the note was opened. Images kept on this Mac
-/// (attachments) and inline data: images stay.
+pub use takeaway_agent_access::notes::give_task_ids;
+
+/// Markdown someone else wrote, kept safe to open. Shared with the phone apps.
 pub fn untrusted_markdown_document(markdown: &str) -> Result<Value> {
-    let mut document = takeaway_tiptap::md_to_tiptap_json(markdown).map_err(failure)?;
-    drop_remote_images(&mut document);
-    give_task_ids(&mut document);
-    Ok(document)
-}
-
-/// Markdown can't carry a task's identity, so a checkbox that came from Markdown has none. The
-/// Action items page mirrors only tasks that have one, so each gets the ids and the status the
-/// editor gives a task it creates itself. A task that already has an id keeps it.
-pub fn give_task_ids(node: &mut Value) {
-    if node["type"] == "taskItem" {
-        let checked = node["attrs"]["checked"].as_bool().unwrap_or(false);
-        if !node["attrs"].is_object() {
-            node["attrs"] = json!({});
-        }
-        let attrs = node["attrs"].as_object_mut().expect("attrs is an object");
-        let missing = |attrs: &serde_json::Map<String, Value>, key: &str| {
-            attrs
-                .get(key)
-                .and_then(Value::as_str)
-                .is_none_or(|id| id.trim().is_empty())
-        };
-        if missing(attrs, "taskId") {
-            attrs.insert("taskId".into(), json!(uuid::Uuid::new_v4().to_string()));
-        }
-        if missing(attrs, "taskItemId") {
-            attrs.insert("taskItemId".into(), json!(uuid::Uuid::new_v4().to_string()));
-        }
-        if !attrs.contains_key("status") {
-            attrs.insert(
-                "status".into(),
-                json!(if checked { "done" } else { "todo" }),
-            );
-        }
-        attrs.insert("checked".into(), json!(checked));
-    }
-    if let Some(children) = node.get_mut("content").and_then(Value::as_array_mut) {
-        children.iter_mut().for_each(give_task_ids);
-    }
-}
-
-fn drop_remote_images(node: &mut Value) {
-    let Some(content) = node.get_mut("content").and_then(Value::as_array_mut) else {
-        return;
-    };
-    content.retain(|child| {
-        let attrs = &child["attrs"];
-        child["type"] != "image"
-            || attrs["attachmentId"]
-                .as_str()
-                .is_some_and(|id| !id.is_empty())
-            || attrs["src"]
-                .as_str()
-                .is_none_or(|src| src.to_ascii_lowercase().starts_with("data:image/"))
-    });
-    content.iter_mut().for_each(drop_remote_images);
+    takeaway_agent_access::notes::untrusted_markdown_document(markdown).map_err(failure)
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -578,12 +522,5 @@ mod untrusted_markdown_tests {
         // The summary path is the same.
         let summary = crate::meeting::ai::summary_document(markdown).unwrap();
         assert!(!summary.to_string().contains("t.example"), "{summary}");
-        // An image stored on this Mac, and a data: image, are kept.
-        let mut kept = json!({"type": "doc", "content": [
-            {"type": "image", "attrs": {"attachmentId": "att_1", "src": "https://t.example/a.png"}},
-            {"type": "image", "attrs": {"src": "data:image/png;base64,AAAA"}}
-        ]});
-        drop_remote_images(&mut kept);
-        assert_eq!(kept["content"].as_array().unwrap().len(), 2);
     }
 }

@@ -2,18 +2,9 @@ use std::path::{Path, PathBuf};
 
 const STAGING_BUNDLE_ID: &str = "ai.theconveniencestore.takeaway.staging";
 const NIGHTLY_BUNDLE_ID: &str = "ai.theconveniencestore.takeaway.nightly";
-const RELEASE_APP_FOLDER: &str = "takeaway";
+pub(crate) const RELEASE_APP_FOLDER: &str = "takeaway";
 
-pub fn compute_default_base(bundle_id: &str) -> Option<PathBuf> {
-    let data_dir = dirs::data_dir()?;
-    Some(compute_default_base_in(
-        &data_dir,
-        bundle_id,
-        cfg!(debug_assertions),
-    ))
-}
-
-/// `compute_default_base` for an explicit data directory and build kind.
+/// The app's folder in the desktop data directory the caller resolved.
 pub fn compute_default_base_in(data_dir: &Path, bundle_id: &str, is_debug: bool) -> PathBuf {
     data_dir.join(resolve_app_folder(bundle_id, is_debug))
 }

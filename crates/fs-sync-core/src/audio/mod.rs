@@ -15,11 +15,12 @@ mod peaks;
 pub use activity::has_speech;
 pub use peaks::{AudioPeaks, PEAKS_PER_CHANNEL, cached_peaks, compute_peaks};
 
-const AUDIO_FORMATS: [&str; 3] = ["audio.mp3", "audio.wav", "audio.ogg"];
-const AUDIO_ARTIFACTS: [&str; 7] = [
+const AUDIO_FORMATS: [&str; 4] = ["audio.mp3", "audio.wav", "audio.ogg", "audio.aac"];
+const AUDIO_ARTIFACTS: [&str; 8] = [
     "audio.mp3",
     "audio.wav",
     "audio.ogg",
+    "audio.aac",
     "audio.mp3.tmp",
     "audio.wav.tmp",
     "audio_mic.wav",
@@ -72,7 +73,7 @@ enum DeleteMode<'a> {
     Version(Option<&'a str>),
 }
 
-/// Removes every primary session audio format (`audio.mp3`, `audio.wav`, `audio.ogg`), other
+/// Removes every primary session audio format (`audio.mp3`, `audio.wav`, `audio.ogg`, `audio.aac`), other
 /// playable formats (such as `audio.m4a`), and capture auxiliary/recovery artifacts in
 /// `session_dir`, refusing symlink traversal. Callers performing session-wide deletion (explicit
 /// manual deletion or synced tombstone cleanup) must hold the per-session audio lock so a
@@ -191,7 +192,7 @@ fn is_auxiliary_audio_filename(name: &str, path: &Path) -> bool {
         || ((name.starts_with("audio.") || name.starts_with("audio_"))
             && matches!(
                 path.extension().and_then(|ext| ext.to_str()),
-                Some("wav" | "mp3" | "ogg" | "opus" | "m4a" | "flac")
+                Some("wav" | "mp3" | "ogg" | "opus" | "m4a" | "flac" | "aac")
             ))
 }
 
@@ -229,11 +230,12 @@ pub fn path(session_dir: &Path) -> Option<PathBuf> {
         .find(|path| path.exists())
 }
 
-fn audio_content_type(filename: &str) -> Option<&'static str> {
+pub fn audio_content_type(filename: &str) -> Option<&'static str> {
     match filename {
         "audio.mp3" => Some("audio/mpeg"),
         "audio.wav" => Some("audio/wav"),
         "audio.ogg" => Some("audio/ogg"),
+        "audio.aac" => Some("audio/aac"),
         _ => None,
     }
 }
@@ -700,7 +702,11 @@ mod tests {
 
     #[test]
     fn metadata_falls_back_to_supported_final_audio_formats() {
-        let cases = [("audio.wav", "audio/wav"), ("audio.ogg", "audio/ogg")];
+        let cases = [
+            ("audio.wav", "audio/wav"),
+            ("audio.ogg", "audio/ogg"),
+            ("audio.aac", "audio/aac"),
+        ];
 
         for (filename, content_type) in cases {
             let temp = TempDir::new().unwrap();

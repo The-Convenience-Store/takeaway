@@ -1,0 +1,21 @@
+[package]
+name = "android-core"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+ios-core = { path = "../ios-core" }
+jni = "0.21.1"
+serde_json = { workspace = true }
+
+# Only off Apple's platforms: on a Mac this would also switch the iPhone's tests to MP3.
+[target.'cfg(not(target_vendor = "apple"))'.dependencies]
+ios-core = { path = "../ios-core", features = ["mp3"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }

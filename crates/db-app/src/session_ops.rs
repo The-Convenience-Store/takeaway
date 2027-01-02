@@ -114,6 +114,61 @@ pub async fn list_sessions(
         .await
 }
 
+/// Unlocked notes holding every word of `words` in their title, memo, summaries or transcript,
+/// newest first. A word matches inside a longer one.
+// shortcut: reads every note, and SQLite ignores case for A to Z only; use the Mac's search index
+// when phones hold thousands of notes.
+pub async fn search_sessions(
+    pool: &SqlitePool,
+    words: &str,
+    limit: u32,
+) -> Result<Vec<SessionListItem>, sqlx::Error> {
+    let words: Vec<_> = words
+        .split_whitespace()
+        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|word| !word.is_empty())
+        .collect();
+    if words.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut query = QueryBuilder::<Sqlite>::new(SESSION_LIST_COLUMNS);
+    query.push(" WHERE deleted_at IS NULL AND locked = 0");
+    for word in words {
+        // The JSON's own keys and ids are not words of the note, so only its text counts.
+        query.push(" AND EXISTS (SELECT 1 FROM (SELECT lower(");
+        query.push_bind(word);
+        query.push(
+            ") AS word)
+             WHERE instr(lower(sessions.title), word) > 0
+                OR EXISTS (
+                  SELECT 1 FROM session_documents AS document
+                  WHERE document.session_id = sessions.id AND document.deleted_at IS NULL
+                    AND document.kind IN ('note', 'summary', 'template_output')
+                    AND instr(lower(document.body), word) > 0
+                    AND (document.body_format <> 'prosemirror_json' OR EXISTS (
+                      SELECT 1 FROM json_tree(
+                        CASE WHEN json_valid(document.body) THEN document.body ELSE '{}' END)
+                      WHERE key IN ('text', 'label') AND type = 'text'
+                        AND instr(lower(value), word) > 0)))
+                OR EXISTS (
+                  SELECT 1 FROM transcripts AS transcript
+                  WHERE transcript.session_id = sessions.id AND transcript.deleted_at IS NULL
+                    AND instr(lower(transcript.words_json), word) > 0
+                    AND EXISTS (
+                      SELECT 1 FROM json_tree(
+                        CASE WHEN json_valid(transcript.words_json) THEN transcript.words_json
+                             ELSE '[]' END)
+                      WHERE key = 'text' AND type = 'text' AND instr(lower(value), word) > 0)))",
+        );
+    }
+    query.push(
+        " ORDER BY COALESCE(NULLIF(started_at, ''), created_at) DESC, created_at DESC, id DESC
+          LIMIT ",
+    );
+    query.push_bind(i64::from(limit.min(MAX_SESSION_LIST_LIMIT)));
+    query.build_query_as().fetch_all(pool).await
+}
+
 /// Folder paths for agents. A lock hides a note from agents, so locked meetings add no path,
 /// and a catalog or attachment folder on the same branch as a locked meeting is left out too: its
 /// name, or a subfolder's, would otherwise reveal the folder that holds the locked note.

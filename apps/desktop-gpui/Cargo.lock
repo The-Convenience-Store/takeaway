@@ -6411,15 +6411,13 @@ dependencies = [
  "bytes",
  "device-monitor",
  "futures-util",
- "hound",
  "language",
- "mp3",
  "ractor",
+ "recording-store",
  "serde",
  "serde_json",
  "storage",
  "supervisor",
- "sysinfo 0.38.4",
  "tokio",
  "tokio-util",
  "tracing",
@@ -9366,6 +9364,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "recording-store"
+version = "0.1.0"
+dependencies = [
+ "audio-utils",
+ "hound",
+ "mp3",
+ "serde",
+ "sysinfo 0.38.4",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "redox_syscall"
 version = "0.5.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10794,7 +10805,6 @@ name = "storage"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "dirs",
  "serde_json",
  "tempfile",
  "thiserror 2.0.18",
@@ -11612,6 +11622,7 @@ version = "0.1.0"
 dependencies = [
  "askama",
  "askama-utils",
+ "chrono",
  "minijinja",
  "serde",
  "thiserror 2.0.18",

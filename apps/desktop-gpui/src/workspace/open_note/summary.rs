@@ -33,9 +33,7 @@ use crate::{
 mod auto;
 use auto::{AutoSummary, auto_summary};
 
-/// Minimum transcript words and characters for a summary.
-const MIN_WORDS: usize = 5;
-const MIN_CHARACTERS: usize = 160;
+use takeaway_agent_access::notes::{MIN_CHARACTERS, MIN_WORDS};
 
 /// A summary generating (or failed) for one session.
 pub(super) struct SummaryJob {
@@ -1471,26 +1469,8 @@ fn centered() -> gpui::Div {
     div().size_full().pt_2().pb(px(96.))
 }
 
-/// The text of the first heading in a stored ProseMirror body, trimmed and capped.
 fn first_heading(body: &str) -> Option<String> {
-    fn text(node: &serde_json::Value, out: &mut String) {
-        if let Some(t) = node["text"].as_str() {
-            out.push_str(t);
-        }
-        for child in node["content"].as_array().into_iter().flatten() {
-            text(child, out);
-        }
-    }
-    fn find(node: &serde_json::Value) -> Option<String> {
-        if node["type"] == "heading" {
-            let mut out = String::new();
-            text(node, &mut out);
-            let out = out.trim();
-            return (!out.is_empty()).then(|| out.chars().take(80).collect());
-        }
-        node["content"].as_array()?.iter().find_map(find)
-    }
-    find(&serde_json::from_str(body).ok()?)
+    takeaway_agent_access::notes::first_heading(&serde_json::from_str(body).ok()?)
 }
 
 #[cfg(test)]

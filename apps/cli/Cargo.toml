@@ -10,7 +10,7 @@ name = "takeaway"
 path = "src/main.rs"
 
 [dependencies]
-takeaway-agent-access = { workspace = true }
+takeaway-agent-access = { workspace = true, features = ["meeting-names"] }
 takeaway-db-app = { workspace = true }
 takeaway-db-core = { workspace = true }
 takeaway-user-error = { workspace = true }

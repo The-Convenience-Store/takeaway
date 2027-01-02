@@ -250,7 +250,7 @@ fn canonical(value: &Value) -> Value {
     }
 }
 
-fn longest_common_subsequence(left: &[String], right: &[String]) -> Vec<(usize, usize)> {
+pub(crate) fn longest_common_subsequence(left: &[String], right: &[String]) -> Vec<(usize, usize)> {
     let mut lengths = vec![vec![0_usize; right.len() + 1]; left.len() + 1];
     for (i, left_key) in left.iter().enumerate().rev() {
         for (j, right_key) in right.iter().enumerate().rev() {

@@ -1593,27 +1593,6 @@ async fn replace_marker(
         .await
 }
 
-/// Parses a recovery chunk (`.mp3` or `.gap`, 4 numeric fields) or partial (`.part`, 3 numeric fields)
-/// filename into `(capture_started_at, is_partial)`.
-pub(super) fn parse_chunk_name(name: &str) -> Option<(u64, bool)> {
-    let (stem, expected_parts, is_part) = if let Some(stem) = name
-        .strip_suffix(".mp3")
-        .or_else(|| name.strip_suffix(".gap"))
-    {
-        (stem, 4, false)
-    } else {
-        (name.strip_suffix(".part")?, 3, true)
-    };
-    let mut parts = stem.split('-');
-    let capture_started_at = parts.next()?.parse::<u64>().ok()?;
-    let mut count = 1;
-    for part in parts {
-        part.parse::<u64>().ok()?;
-        count += 1;
-    }
-    (count == expected_parts).then_some((capture_started_at, is_part))
-}
-
 async fn discard_target_chunks(
     directory: &Path,
     primary: &CaptureTarget,
@@ -2471,6 +2450,8 @@ impl Recovery {
     }
 }
 
+mod names;
+pub(super) use names::parse_chunk_name;
 mod owner;
 pub(super) use owner::{keeps_account_ids, recorded_by, stamp_account};
 mod rows;

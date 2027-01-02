@@ -139,6 +139,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "android-core"
+version = "0.1.0"
+dependencies = [
+ "ios-core",
+ "jni",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "android_system_properties"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4527,6 +4537,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "ios-core"
+version = "0.1.0"
+dependencies = [
+ "agent-access",
+ "audio-utils",
+ "axum",
+ "base64 0.22.1",
+ "data",
+ "db-app",
+ "db-core",
+ "db-execute",
+ "libc",
+ "listener2-core",
+ "recording-store",
+ "reqwest 0.13.2",
+ "resampler",
+ "serde_json",
+ "sha2 0.11.0",
+ "sqlx",
+ "storage",
+ "tempfile",
+ "tiptap",
+ "tokio",
+ "tracing",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "ipnet"
 version = "2.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5065,11 +5104,11 @@ dependencies = [
  "language",
  "mp3",
  "ractor",
+ "recording-store",
  "serde",
  "serde_json",
  "storage",
  "supervisor",
- "sysinfo",
  "tempfile",
  "tokio",
  "tokio-util",
@@ -7334,6 +7373,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "recording-store"
+version = "0.1.0"
+dependencies = [
+ "audio-utils",
+ "data",
+ "hound",
+ "mp3",
+ "serde",
+ "sysinfo",
+ "tempfile",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "redox_syscall"
 version = "0.5.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8721,7 +8775,6 @@ name = "storage"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "dirs",
  "serde_json",
  "tempfile",
  "thiserror 2.0.18",
@@ -9449,6 +9502,7 @@ version = "0.1.0"
 dependencies = [
  "askama",
  "askama-utils",
+ "chrono",
  "insta",
  "minijinja",
  "serde",

@@ -30,6 +30,7 @@ async fn test_db_without_default_templates() -> Db {
 mod capture_lifecycle;
 mod consent;
 mod entities;
+#[cfg(feature = "meeting-notice")]
 mod meeting_notice;
 mod migrations;
 mod search_index;

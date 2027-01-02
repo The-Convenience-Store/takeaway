@@ -1,9 +1,12 @@
 #![forbid(unsafe_code)]
 
+pub mod notes;
 mod proposals;
 mod recording_import;
 pub use recording_import::*;
 mod transcript_render;
+pub use takeaway_transcript::template_app::recorded_on;
+pub use transcript_render::TranscriptLine;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -779,9 +782,23 @@ impl Meeting {
 }
 
 impl MeetingExport {
+    /// The transcript alone, a line for each speaker's turn. Empty when there is none.
+    pub fn transcript_markdown(&self) -> String {
+        transcript_render::render_transcripts_markdown(self)
+    }
+
+    pub fn transcript_lines(&self) -> Vec<TranscriptLine> {
+        transcript_render::transcript_lines(self)
+    }
+
+    /// Speaker and paragraph, without filler words.
+    pub fn clean_copy(&self) -> Vec<(String, String)> {
+        transcript_render::clean_copy(self)
+    }
+
     pub fn to_markdown(&self) -> String {
         let mut markdown = self.meeting.to_markdown();
-        let transcript = transcript_render::render_transcripts_markdown(self);
+        let transcript = self.transcript_markdown();
         if !transcript.is_empty() {
             markdown.push_str("\n\n## Transcript\n\n");
             markdown.push_str(&transcript);

@@ -4601,7 +4601,7 @@ impl CaptureService {
                                 let directory = adapter.storage.vault_base().map_err(failure).and_then(|vault| session_directory(&vault, &session));
                                 let result = match directory {
                                     Ok(directory) => tokio::task::spawn_blocking(move || {
-                                        ["audio.mp3", "audio.wav", "audio.ogg", "audio.m4a"].into_iter()
+                                        ["audio.mp3", "audio.wav", "audio.ogg", "audio.aac", "audio.m4a"].into_iter()
                                             .map(|name| directory.join(name)).find(|path| path.is_file())
                                             .ok_or_else(|| failure("No saved audio for this meeting."))
                                     }).await.map_err(failure).and_then(|result| result),
@@ -5176,7 +5176,7 @@ async fn start(
                     .join(DELETE_ON_STOP)
                     .try_exists()
                     .map_err(failure)?;
-                for extension in ["mp3", "wav", "ogg"] {
+                for extension in ["mp3", "wav", "ogg", "aac"] {
                     let path = audio_directory.join(format!("audio.{extension}"));
                     if path.try_exists().map_err(failure)? {
                         let offset = super::playback::decode_waveform(&path)

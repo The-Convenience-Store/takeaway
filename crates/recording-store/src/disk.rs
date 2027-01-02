@@ -4,12 +4,11 @@ use std::path::{Path, PathBuf};
 #[cfg(test)]
 use std::time::Instant;
 
-use ractor::ActorProcessingErr;
 use takeaway_audio_utils::{
     decode_vorbis_to_mono_wav_file, decode_vorbis_to_wav_file, ogg_has_identical_channels,
 };
 
-use super::into_actor_err;
+use crate::Error;
 #[cfg(test)]
 use takeaway_audio_utils::mix_audio_f32;
 
@@ -31,10 +30,16 @@ pub(super) struct DiskSink {
     pub(super) recovered_audio: bool,
 }
 
-pub(super) fn create_disk_sink(session_dir: &Path) -> Result<DiskSink, ActorProcessingErr> {
+pub(super) fn create_disk_sink(session_dir: &Path) -> Result<DiskSink, Error> {
     let wav_path = session_dir.join(WAV_FILE);
     let ogg_path = session_dir.join(OGG_FILE);
-    let encoded_path = session_dir.join(FINAL_AUDIO_FILE);
+    let mut encoded_path = session_dir.join(FINAL_AUDIO_FILE);
+    // A recording from a phone is carried on as an MP3.
+    let aac_path = session_dir.join("audio.aac");
+    if !encoded_path.exists() && aac_path.exists() {
+        crate::chunks::fill_gaps(session_dir)?;
+        encoded_path = aac_path;
+    }
     let recovered_audio = if !encoded_path.exists() && !ogg_path.exists() {
         preserve_invalid_wav(&wav_path)?
     } else {
@@ -46,7 +51,7 @@ pub(super) fn create_disk_sink(session_dir: &Path) -> Result<DiskSink, ActorProc
 
     let spec = hound::WavSpec {
         channels: if is_stereo { 2 } else { 1 },
-        sample_rate: super::super::SAMPLE_RATE,
+        sample_rate: crate::SAMPLE_RATE,
         bits_per_sample: 32,
         sample_format: hound::SampleFormat::Float,
     };
@@ -108,7 +113,7 @@ pub(super) fn create_disk_sink(session_dir: &Path) -> Result<DiskSink, ActorProc
 }
 
 #[cfg(test)]
-pub(super) fn write_single(sink: &mut DiskSink, samples: &[f32]) -> Result<(), ActorProcessingErr> {
+pub(super) fn write_single(sink: &mut DiskSink, samples: &[f32]) -> Result<(), Error> {
     if let Some(writer) = sink.writer.as_mut() {
         if sink.is_stereo {
             write_mono_as_stereo(writer, samples)?;
@@ -122,11 +127,7 @@ pub(super) fn write_single(sink: &mut DiskSink, samples: &[f32]) -> Result<(), A
 }
 
 #[cfg(test)]
-pub(super) fn write_dual(
-    sink: &mut DiskSink,
-    mic: &[f32],
-    spk: &[f32],
-) -> Result<(), ActorProcessingErr> {
+pub(super) fn write_dual(sink: &mut DiskSink, mic: &[f32], spk: &[f32]) -> Result<(), Error> {
     if let Some(writer) = sink.writer.as_mut() {
         if sink.is_stereo {
             write_interleaved_stereo(writer, mic, spk)?;
@@ -148,7 +149,7 @@ pub(super) fn write_dual(
     Ok(())
 }
 
-pub(super) fn finalize_disk_sink(sink: &mut DiskSink) -> Result<(), ActorProcessingErr> {
+pub(super) fn finalize_disk_sink(sink: &mut DiskSink) -> Result<(), Error> {
     finalize_writer(&mut sink.writer, Some(&sink.wav_path))?;
     finalize_writer(&mut sink.writer_mic, None)?;
     finalize_writer(&mut sink.writer_spk, None)?;
@@ -177,19 +178,19 @@ fn prepare_existing_audio_state(
     encoded_path: &Path,
     ogg_path: &Path,
     wav_path: &Path,
-) -> Result<bool, ActorProcessingErr> {
+) -> Result<bool, Error> {
     if encoded_path.exists() {
-        decode_mp3_to_wav(encoded_path, wav_path)?;
+        decode_encoded_to_wav(encoded_path, wav_path)?;
         std::fs::remove_file(encoded_path)?;
         return Ok(wav_is_stereo(wav_path)?);
     }
 
     if ogg_path.exists() {
-        let has_identical = ogg_has_identical_channels(ogg_path).map_err(into_actor_err)?;
+        let has_identical = ogg_has_identical_channels(ogg_path)?;
         if has_identical {
-            decode_vorbis_to_mono_wav_file(ogg_path, wav_path).map_err(into_actor_err)?;
+            decode_vorbis_to_mono_wav_file(ogg_path, wav_path)?;
         } else {
-            decode_vorbis_to_wav_file(ogg_path, wav_path).map_err(into_actor_err)?;
+            decode_vorbis_to_wav_file(ogg_path, wav_path)?;
         }
         std::fs::remove_file(ogg_path)?;
         return Ok(!has_identical);
@@ -202,13 +203,13 @@ fn prepare_existing_audio_state(
     Ok(false)
 }
 
-fn decode_mp3_to_wav(encoded_path: &Path, wav_path: &Path) -> Result<(), ActorProcessingErr> {
+fn decode_encoded_to_wav(encoded_path: &Path, wav_path: &Path) -> Result<(), Error> {
     let tmp_path = wav_path.with_extension("wav.tmp");
     if tmp_path.exists() {
         std::fs::remove_file(&tmp_path)?;
     }
 
-    takeaway_mp3::decode_to_wav(encoded_path, &tmp_path).map_err(into_actor_err)?;
+    takeaway_mp3::decode_to_wav(encoded_path, &tmp_path)?;
 
     if wav_path.exists() {
         std::fs::remove_file(wav_path)?;
@@ -222,7 +223,7 @@ fn wav_is_stereo(wav_path: &Path) -> Result<bool, hound::Error> {
     Ok(reader.spec().channels == 2)
 }
 
-fn preserve_invalid_wav(path: &Path) -> Result<bool, ActorProcessingErr> {
+fn preserve_invalid_wav(path: &Path) -> Result<bool, Error> {
     let file = match File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
@@ -374,7 +375,7 @@ fn sync_dir(path: &Path) {
 mod tests {
     use tempfile::tempdir;
 
-    use crate::actors::SAMPLE_RATE;
+    use crate::SAMPLE_RATE;
 
     use super::*;
 
@@ -554,6 +555,38 @@ mod tests {
 
         assert!(session_dir.join(WAV_FILE).exists());
         assert!(!session_dir.join(FINAL_AUDIO_FILE).exists());
+    }
+
+    #[test]
+    #[cfg(target_vendor = "apple")]
+    fn a_recording_from_a_phone_is_carried_on_as_an_mp3() {
+        let dir = tempdir().unwrap();
+        let mut encoder = crate::aac::AacEncoder::new().unwrap();
+        let mut audio = encoder.encode(&vec![0.1; 32_000]).unwrap();
+        audio.extend(encoder.finish().unwrap());
+        std::fs::write(dir.path().join("audio.aac"), &audio).unwrap();
+        let pieces = dir.path().join("audio-recovery");
+        std::fs::create_dir(&pieces).unwrap();
+        let half = audio.len() / 2;
+        std::fs::write(
+            pieces.join("1-1000-2000-1000.gap"),
+            format!("{half} {}", audio.len()),
+        )
+        .unwrap();
+
+        let mut sink = create_disk_sink(dir.path()).unwrap();
+        finalize_disk_sink(&mut sink).unwrap();
+
+        assert!(!dir.path().join("audio.aac").exists());
+        // A gap points into the AAC file, so its sound has to be saved before that file goes.
+        assert!(!pieces.join("1-1000-2000-1000.gap").exists());
+        assert_eq!(
+            std::fs::read(pieces.join("1-1000-2000-1000.aac")).unwrap(),
+            audio[half..]
+        );
+        let wav = dir.path().join("check.wav");
+        takeaway_mp3::decode_to_wav(&dir.path().join(FINAL_AUDIO_FILE), &wav).unwrap();
+        assert!(hound::WavReader::open(wav).unwrap().duration() >= 32_000);
     }
 
     #[test]
