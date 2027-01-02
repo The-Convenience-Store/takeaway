@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use takeaway_recording_store::{
     ChunkedSink, Error, Format, PersistConfig, SAMPLE_RATE, StorageHealth,
-    list_recovery_chunks_after, recover_interrupted_captures_except, was_cut_off,
+    list_recovery_chunks_after, recover_interrupted_captures_except,
 };
 use takeaway_resampler::{Async, FixedAsync, PolynomialDegree, RubatoChunkResampler};
 
@@ -304,12 +304,36 @@ impl Recording {
 
 /// Saves what a crash or a forced quit left half written. Nothing may be recording.
 pub fn recover(sessions: &Path) {
+    mark_cut_off(sessions);
     let none = HashSet::new();
     // A damaged folder must not hide the other recordings, so it is only logged.
     if let Err(error) =
         recover_interrupted_captures_except(sessions, &none, &none, &mut |_, _, _| {})
     {
         tracing::warn!(?error, "recording_recovery_incomplete");
+    }
+}
+
+/// Left in a note's folder when one of its recordings stopped early. It outlives the sound.
+const CUT_OFF: &str = "cut-off";
+
+/// Whether a recording in this note's folder stopped early.
+pub fn cut_off(folder: &Path) -> bool {
+    folder.join(CUT_OFF).is_file()
+}
+
+/// A half-written piece is what a forced quit leaves. Best effort: recovery goes on without the mark.
+fn mark_cut_off(sessions: &Path) {
+    for folder in std::fs::read_dir(sessions).into_iter().flatten().flatten() {
+        let folder = folder.path();
+        let half_written = std::fs::read_dir(folder.join("audio-recovery"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|entry| entry.path().extension().is_some_and(|end| end == "part"));
+        if half_written && let Err(error) = std::fs::File::create(folder.join(CUT_OFF)) {
+            tracing::warn!(?error, "cut_off_not_marked");
+        }
     }
 }
 
@@ -330,7 +354,6 @@ pub fn waiting(sessions: &Path) -> std::io::Result<Vec<Waiting>> {
     for entry in std::fs::read_dir(sessions)? {
         let entry = entry?;
         let (mut after, mut started_at, mut saved_ms) = (None, None, 0);
-        let mut cut_off = false;
         loop {
             let page = list_recovery_chunks_after(&entry.path(), after)?;
             let Some(last) = page.last() else { break };
@@ -340,14 +363,13 @@ pub fn waiting(sessions: &Path) -> std::io::Result<Vec<Waiting>> {
                 .iter()
                 .map(|piece| piece.end_ms - piece.start_ms)
                 .sum::<u64>();
-            cut_off |= page.iter().any(|piece| was_cut_off(Path::new(&piece.path)));
         }
         if let Some(started_at) = started_at {
             waiting.push(Waiting {
                 note_id: entry.file_name().to_string_lossy().into_owned(),
                 started_at,
                 saved_ms,
-                cut_off,
+                cut_off: cut_off(&entry.path()),
             });
         }
     }

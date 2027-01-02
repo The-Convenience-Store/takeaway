@@ -1,5 +1,5 @@
 //! The shared core as a Kotlin class calls it: open, one call that returns text, close.
-//! Kotlin side: `com.takeaway.core.TakeawayCore`.
+//! Kotlin side: `ai.theconveniencestore.takeaway.core.TakeawayCore`.
 
 use std::ffi::{CStr, CString, c_char};
 
@@ -7,7 +7,7 @@ use ios_core::{
     TakeawayCore, takeaway_close, takeaway_list_notes, takeaway_open, takeaway_string_free,
 };
 use jni::JNIEnv;
-use jni::objects::{JClass, JString};
+use jni::objects::{JObject, JString};
 use jni::sys::{jint, jlong, jstring};
 
 /// Takes a string the core returned, and frees it.
@@ -60,9 +60,9 @@ fn thrown<T: Default>(env: &mut JNIEnv, result: Result<T, String>) -> T {
 
 /// The handle to pass to the other calls. Close it once, after every other call has returned.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_takeaway_core_TakeawayCore_open(
+pub extern "system" fn Java_ai_theconveniencestore_takeaway_core_TakeawayCore_open(
     mut env: JNIEnv,
-    _class: JClass,
+    _this: JObject,
     application_support: JString,
     documents: JString,
 ) -> jlong {
@@ -80,9 +80,9 @@ pub extern "system" fn Java_com_takeaway_core_TakeawayCore_open(
 
 /// A JSON array of notes, newest first.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_takeaway_core_TakeawayCore_listNotes(
+pub extern "system" fn Java_ai_theconveniencestore_takeaway_core_TakeawayCore_listNotes(
     mut env: JNIEnv,
-    _class: JClass,
+    _this: JObject,
     handle: jlong,
     limit: jint,
     offset: jint,
@@ -99,9 +99,9 @@ pub extern "system" fn Java_com_takeaway_core_TakeawayCore_listNotes(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_takeaway_core_TakeawayCore_close(
+pub extern "system" fn Java_ai_theconveniencestore_takeaway_core_TakeawayCore_close(
     _env: JNIEnv,
-    _class: JClass,
+    _this: JObject,
     handle: jlong,
 ) {
     unsafe { takeaway_close(handle as *mut TakeawayCore) };

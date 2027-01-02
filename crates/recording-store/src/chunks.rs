@@ -963,11 +963,6 @@ pub fn gap_extension(gap: &Path) -> &'static str {
     }
 }
 
-/// Whether recovery had to save this piece half written: the recording stopped early there.
-pub fn was_cut_off(piece: &Path) -> bool {
-    piece.with_extension("cut").exists()
-}
-
 /// Turns each `.gap` cut from `audio.aac` into a piece of its own, before that file is replaced.
 #[cfg(feature = "mp3")]
 pub(crate) fn fill_gaps(session_dir: &Path) -> std::io::Result<()> {
@@ -1055,10 +1050,7 @@ pub fn acknowledge_recovery_chunk(session_dir: &Path, id: &str) -> std::io::Resu
     {
         return Err(std::io::Error::other("Invalid recovery chunk"));
     }
-    let piece = session_dir.join(RECOVERY_DIR).join(id);
-    // The mark goes with its piece; one left behind names nothing.
-    let _ = std::fs::remove_file(piece.with_extension("cut"));
-    match std::fs::remove_file(piece) {
+    match std::fs::remove_file(session_dir.join(RECOVERY_DIR).join(id)) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         result => result,
     }
@@ -1191,10 +1183,10 @@ fn recover_partial_chunks(session_dir: &Path) -> std::io::Result<()> {
             continue;
         }
         let extension = extension_of(&entry.path())?;
-        let piece = dir.join(format!("{capture}-{start}-{end}-{audio_start}.{extension}"));
-        // Before the rename, so a quit between the two marks it again.
-        File::create(piece.with_extension("cut"))?.sync_all()?;
-        std::fs::rename(entry.path(), piece)?;
+        std::fs::rename(
+            entry.path(),
+            dir.join(format!("{capture}-{start}-{end}-{audio_start}.{extension}")),
+        )?;
     }
     Ok(())
 }
@@ -1961,9 +1953,6 @@ mod tests {
 
         let chunks = list_recovery_chunks(&dir).unwrap();
         assert_eq!(chunks.len(), 2);
-        assert!(!was_cut_off(Path::new(&chunks[0].path)));
-        assert!(was_cut_off(Path::new(&chunks[1].path)));
-
         let joined = root.path().join("joined.mp3");
         let mut bytes = std::fs::read(&chunks[0].path).unwrap();
         bytes.extend(std::fs::read(&chunks[1].path).unwrap());
@@ -1981,9 +1970,6 @@ mod tests {
         let (kept, channels) = played(&dir.join("audio.mp3"));
         assert_eq!(channels, 1);
         assert!((69.0..=70.2).contains(&kept), "{kept}");
-
-        acknowledge_recovery_chunk(&dir, &chunks[1].id).unwrap();
-        assert!(!was_cut_off(Path::new(&chunks[1].path)));
     }
 
     fn recovers_a_partial_chunk(name: &str) {

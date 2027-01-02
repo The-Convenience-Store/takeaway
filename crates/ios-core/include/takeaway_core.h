@@ -24,6 +24,7 @@ char *takeaway_list_notes(const TakeawayCore *core, uint32_t limit, uint32_t off
 // memo_text is the memo as plain text, one line per block, for takeaway_save_memo. clean_copy is the
 // transcript without filler words, as speaker and text. A summary has template_id and
 // template_title, null when it has none.
+// ok.cut_off is true when one of the note's recordings stopped early.
 char *takeaway_read_note(const TakeawayCore *core, const char *note_id);
 // ok is false when nothing changed because the note no longer holds the item: read it again.
 char *takeaway_set_action_item_done(const TakeawayCore *core, const char *item_id, bool done);

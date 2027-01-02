@@ -4,7 +4,7 @@ The shared core as an Android library: open, list the notes as JSON, close. Erro
 as exceptions.
 
 ```kotlin
-package com.takeaway.core
+package ai.theconveniencestore.takeaway.core
 
 object TakeawayCore {
     init { System.loadLibrary("android_core") }
@@ -15,6 +15,10 @@ object TakeawayCore {
 ```
 
 Call these off the main thread. Close a handle once, and use it no more after that.
+
+## Licence
+
+This build writes MP3 with LAME, which is under the LGPL. The app's licence screen must name LAME.
 
 ## Building
 

@@ -115,6 +115,7 @@ impl TakeawayCore {
                 "created_at": note.created_at,
                 "started_at": note.started_at,
                 "ended_at": note.ended_at,
+                "cut_off": recorder::cut_off(&self.sessions.join(id)),
                 "memo": note.note.as_ref().map(|memo| memo.markdown.as_str()).unwrap_or_default(),
                 "memo_text": takeaway_tiptap::document_text(&memo),
                 "summaries": note.summaries.iter().map(|summary| json!({

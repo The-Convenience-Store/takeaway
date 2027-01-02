@@ -369,6 +369,72 @@ fn force_quit(container: &Path, note: &str) {
     std::fs::write(unfinished, &bytes[..(frames[cut] + frames[cut + 1]) / 2]).unwrap();
 }
 
+/// A finished recording of three seconds; its note's id.
+fn record_tone(core: *mut TakeawayCore) -> String {
+    let tone: Vec<f32> = (0..48_000).map(|at| (at as f32 / 8.).sin() / 4.).collect();
+    let id = parsed(unsafe { takeaway_recording_start(core, c("Standup").as_ptr(), null()) });
+    let id = id["ok"].as_str().unwrap().to_string();
+    for buffer in tone.chunks(4_096) {
+        assert!(unsafe {
+            takeaway_recording_write(
+                core,
+                buffer.as_ptr(),
+                buffer.len(),
+                16_000,
+                takeaway_clock_ms(),
+            )
+        });
+    }
+    parsed(unsafe { takeaway_recording_stop(core) });
+    id
+}
+
+/// `cut_off` as the waiting list and the note give it.
+fn waiting_and_note(core: *mut TakeawayCore, id: &str) -> (Value, Value) {
+    let waiting = parsed(unsafe { takeaway_waiting_recordings(core) });
+    let note = parsed(unsafe { takeaway_read_note(core, c(id).as_ptr()) });
+    (
+        waiting["ok"][0]["cut_off"].clone(),
+        note["ok"]["cut_off"].clone(),
+    )
+}
+
+#[test]
+fn a_recording_stopped_as_usual_is_not_cut_off() {
+    let container = tempfile::tempdir().unwrap();
+    let core = open(container.path());
+    let id = record_tone(core);
+    assert_eq!(waiting_and_note(core, &id), (json!(false), json!(false)));
+    unsafe { takeaway_close(core) };
+}
+
+#[test]
+fn the_cut_off_answer_outlives_the_sound() {
+    let container = tempfile::tempdir().unwrap();
+    let core = open(container.path());
+    let id = record_tone(core);
+    force_quit(container.path(), &id);
+    assert_eq!(waiting_and_note(core, &id), (json!(true), json!(true)));
+    // The piece goes, as it does when its transcript is in.
+    std::fs::remove_file(only_piece(container.path(), &id)).unwrap();
+    assert_eq!(waiting_and_note(core, &id), (Value::Null, json!(true)));
+    unsafe { takeaway_close(core) };
+}
+
+#[test]
+fn a_mark_that_cannot_be_written_never_costs_the_sound() {
+    let container = tempfile::tempdir().unwrap();
+    let core = open(container.path());
+    let id = record_tone(core);
+    force_quit(container.path(), &id);
+    let folder = container.path().join("Documents/sessions").join(&id);
+    std::fs::create_dir(folder.join("cut-off")).unwrap();
+    assert_eq!(waiting_and_note(core, &id), (json!(false), json!(false)));
+    let piece = only_piece(container.path(), &id);
+    assert_eq!(piece.extension().unwrap(), SAVED.0);
+    unsafe { takeaway_close(core) };
+}
+
 #[test]
 fn a_recording_cut_off_by_a_forced_quit_is_found_at_the_next_launch() {
     let container = tempfile::tempdir().unwrap();
@@ -458,21 +524,10 @@ fn a_cut_off_piece_from_the_phone_plays_and_transcribes_through_the_mac_code() {
     }
     parsed(unsafe { takeaway_recording_stop(core) });
     force_quit(container.path(), id);
-    let waiting = parsed(unsafe { takeaway_waiting_recordings(core) });
-    assert_eq!(waiting["ok"][0]["cut_off"], true, "{waiting}");
+    assert_eq!(waiting_and_note(core, id), (json!(true), json!(true)));
     unsafe { takeaway_close(core) };
-    // Beside the piece is the mark that it was cut off.
-    let piece = std::fs::read_dir(
-        container
-            .path()
-            .join("Documents/sessions")
-            .join(id)
-            .join("audio-recovery"),
-    )
-    .unwrap()
-    .map(|entry| entry.unwrap().path())
-    .find(|path| path.extension().unwrap() == SAVED.0)
-    .unwrap();
+    let piece = only_piece(container.path(), id);
+    assert_eq!(piece.extension().unwrap(), SAVED.0);
 
     let mut playing = takeaway_audio_utils::source_from_path(&piece).unwrap();
     let played: Vec<f32> = playing.by_ref().collect();
